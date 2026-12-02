@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentLifecycleStatus } from "@perch/shared";
+import { dismissBot } from "../closeGuard";
 import { isBotLead, usePerchStore } from "../store";
 import { socket } from "../ws";
 import { agentHostLost, openAgentTerminal, readAgentLifecycle, sizedByOtherDevice, takeBackAllSizes } from "../agentTerminals";
@@ -54,7 +55,7 @@ class AgentView extends KeptTerminal<ViewState> {
   private binding: ReturnType<typeof openAgentTerminal>;
   private stop: () => void;
 
-  constructor(sessionId: string, agent: string, container: HTMLElement, target: AgentTarget) {
+  constructor(private readonly sessionId: string, private readonly agent: string, container: HTMLElement, target: AgentTarget) {
     super(OPENING, container);
     const remote = target.hostId !== "local";
     let attachedId: string | null = null;
@@ -131,6 +132,7 @@ class AgentView extends KeptTerminal<ViewState> {
         ownsInput = owned;
         ownsResize = resizing;
         this.set({ status: snapshot, controlling: owned, resizing });
+        if (this.endedOffScreen()) return;
         updateInput();
         if (ownsResize) created.fit();
         void claimUnownedResize();
@@ -157,8 +159,7 @@ class AgentView extends KeptTerminal<ViewState> {
       this.inputId = null;
       created.term.options.disableStdin = true;
       this.set({ controlling: false, writable: false, exitCode: message.code });
-      // A bot's next Start runs another process in the same session: a view off screen of the ended one is no view of it.
-      if (!this.mounted && leadsBot(sessionId)) forgetTerminal(keyOf(sessionId, agent));
+      this.endedOffScreen();
     });
     // A remote host going away voids this view's leases and its stream: it turns read-only, and nothing is typed,
     // sized or reopened until the agent's state is read again (`PersistentAgentTerminal`).
@@ -171,6 +172,15 @@ class AgentView extends KeptTerminal<ViewState> {
       agentHostLost(target.hostId);
     }) : () => {};
     this.stop = () => { opened.release(); input.dispose(); stopExit(); stopHost(); created.dispose(); };
+  }
+
+  /** A bot's agent ended with its terminal off screen: its tab closes as on screen, and the ended terminal is never
+   * shown for the bot's next run. */
+  private endedOffScreen(): boolean {
+    if (this.mounted || this.state.exitCode === null || this.state.status?.state !== "exited" || !leadsBot(this.sessionId)) return false;
+    forgetTerminal(keyOf(this.sessionId, this.agent));
+    dismissBot(this.sessionId);
+    return true;
   }
 
   /** The reconnect read found something other than this same process alive. */

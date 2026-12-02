@@ -186,6 +186,11 @@ fn window(rig: &mut Rig) {
     // Its row opens the tab again, on the same process.
     open(&mut h, &lead);
     assert_eq!(launches().len(), 3, "nothing was launched by opening it");
+    assert!(
+        launches()[2].contains(&format!("--resume {conversation}")),
+        "{}",
+        launches()[2]
+    );
 
     // Stop while another workspace is on screen: its tab is gone from its own strip too.
     let home = h.ws(|ws, cx| {

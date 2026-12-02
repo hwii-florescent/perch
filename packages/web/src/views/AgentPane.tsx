@@ -1,6 +1,7 @@
 import { useEffect, useId } from "react";
 import { dismissBot } from "../closeGuard";
 import { isBotLead, usePerchStore } from "../store";
+import { socket } from "../ws";
 import { useChatMode } from "../chatMode";
 import { StockView } from "../components/mod-root";
 // The phone keeps its own screens until they follow `perch mod use`: the stock chat source, compiled in.
@@ -50,6 +51,15 @@ export function AgentPane({ sessionId: sessionIdProp, phone = false }: { session
   // start panel, never a surprise agent process.
   const startedLocally = usePerchStore((s) => (sessionId ? (s.cliStartedSessions[sessionId] ?? false) : false));
   const ready = !!sessionId && (startedLocally || (session?.cliStarted ?? false));
+
+  // A bot's agent ended in its chat: the tab closes, as from its terminal (`onClose` below), and the bot keeps the session.
+  const botChat = chatMode === "ui" && isBotLead(session);
+  useEffect(() => {
+    if (!botChat || !sessionId) return;
+    return socket.onMessage((message) => {
+      if (message.type === "agent.lifecycle.changed" && message.status.key.sessionId === sessionId && message.status.key.agentId === cliAgent && message.status.state === "exited") dismissBot(sessionId);
+    });
+  }, [botChat, sessionId, cliAgent]);
 
   return (
     <div className="chat">
