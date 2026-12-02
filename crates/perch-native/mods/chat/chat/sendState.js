@@ -1,4 +1,5 @@
 // sendState.ts of Perch's stock screen "stock:chat", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
+import { BOT_STOPPED } from "./nowLine.js";
 const LABEL = {
     send: "Send",
     queue: "Queue message",
@@ -10,7 +11,7 @@ const LABEL = {
 export function sendState(input) {
     const reason = !input.connected ? "Reconnecting…"
         : input.exited ? "The CLI exited"
-            : !input.ready ? "Connecting to CLI…"
+            : !input.ready ? (input.stopped ? BOT_STOPPED : "Connecting to CLI…")
                 : !input.controlling ? "Take control to send"
                     : input.uploading ? "Uploading attachment…"
                         : null;

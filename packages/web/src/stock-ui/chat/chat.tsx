@@ -114,7 +114,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   function restoreUnconfirmed() {
     if (chat.restoreUnconfirmed()) field.current?.focus();
   }
-  const sendable = sendState({ draft: text, attachments: images.length, uploading: chat.uploading, connected, ready: !!snapshot, controlling, exited, working: !!snapshot?.running, sending: outbox?.phase === "sending", stopping: chat.stopping, whileWorking: chat.whileWorking });
+  const sendable = sendState({ draft: text, attachments: images.length, uploading: chat.uploading, connected, ready: !!snapshot, stopped: chat.inbound.state.stopped === true, controlling, exited, working: !!snapshot?.running, sending: outbox?.phase === "sending", stopping: chat.stopping, whileWorking: chat.whileWorking });
   // The snapshot is what this view renders; the lifecycle's blocked state (from title evidence) can lag it.
   const waiting = snapshot?.blocked === true;
   const lastTurn = chat.lastTurn;
@@ -194,7 +194,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   ];
   // How the CLI stands, for tests and clones to read off the root: what the toolbar status said before the now line.
   const state = !connected ? "reconnecting" : exited ? "exited" : !snapshot ? "connecting" : waiting ? "waiting" : snapshot.running ? "working" : "ready";
-  const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
+  const now = nowLine({ connected, exited, ready: !!snapshot, stopped: chat.inbound.state.stopped === true, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
   // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
   const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
   // A bot's lead: its posts that wait for the person are Pending decisions too. All but the held replies are also rows in

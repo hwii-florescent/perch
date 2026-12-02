@@ -11,9 +11,13 @@ export interface NowLine {
   tone: "quiet" | "needs" | "alert";
 }
 
-export function nowLine(state: { connected: boolean; exited: boolean; ready: boolean; waiting: boolean; asking: boolean; working: boolean; activity?: string }): NowLine | null {
+/** Why a stopped bot's chat has no CLI to connect to, and how to start one (the Terminal's refusal says the same). */
+export const BOT_STOPPED = "This bot is stopped. Start it from its menu in the sidebar or in Settings > Bots.";
+
+export function nowLine(state: { connected: boolean; exited: boolean; ready: boolean; stopped?: boolean; waiting: boolean; asking: boolean; working: boolean; activity?: string }): NowLine | null {
   if (!state.connected) return { text: "Reconnecting…", tone: "alert" };
   if (state.exited) return { text: "CLI exited", tone: "alert" };
+  if (!state.ready && state.stopped) return { text: BOT_STOPPED, tone: "quiet" };
   if (!state.ready) return { text: "Connecting to CLI…", tone: "quiet" };
   if (state.waiting) return { text: state.asking ? "Waiting for you — answer below" : "Waiting for you — answer in Terminal", tone: "needs" };
   if (state.working) return { text: "Working", detail: state.activity || undefined, tone: "quiet" };
