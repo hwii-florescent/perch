@@ -1,7 +1,7 @@
 //! The SDK's dropdown (`stock:select`) opened by a click and recorded on every frame GPUI draws: the list is drawn at
 //! its settled place and size from its first frame (never unplaced at the window's top, never moved or resized a frame
-//! later), it stays inside the window, and it is as wide as its labels plus the menu's padding, not the field's width.
-//! Cases: the parity demo (and its field at the right edge), and the review's Compare and file pickers with 88 files in
+//! later), it stays inside the window, and it is as wide as its widest row (a label or a description, and the tick of the chosen row) plus the menu's padding, not the field's width.
+//! Cases: the parity demo (its field at the right edge, and options with descriptions), and the review's Compare and file pickers with 88 files in
 //! a review tab and in the 420 px drawer.
 //!
 //! Offscreen: no window is shown or focused and no core runs.
@@ -121,10 +121,9 @@ fn check(
             *need += ROW_GAP + f32::from(r.bounds.size.width);
         }
     }
-    let content = rows_need.values().copied().fold(f32::MIN, f32::max);
-    // The list scrolls when its rows (and the menu's inset above and below them) are taller than it: the Compare list's
-    // seven rows now carry a description each and come to 320.5 px, past the 320 px the list is cut at. `Some` is a list
-    // that must (or must not) scroll; `None` takes what its rows need, which this reads from their own boxes.
+    let content = rows_need.values().copied().fold(f32::MIN, f32::max); // The list scrolls when its rows (and the menu's inset above and below them) are taller than it: the Compare list's
+                                                                        // seven rows now carry a description each and come to 320.5 px, past the 320 px the list is cut at. `Some` is a list
+                                                                        // that must (or must not) scroll; `None` takes what its rows need, which this reads from their own boxes.
     let rows = last
         .iter()
         .filter(|(name, _)| name.starts_with("select-option:"));
@@ -155,6 +154,17 @@ fn check(
         (room - want).abs() <= 1.5,
         "{state}: the list ends a row padding after its widest content, not {room} px after it"
     );
+    // The tick sits one row padding (and the scrollbar of a list that scrolls) in from the list's edge.
+    for (name, r) in last
+        .iter()
+        .filter(|(n, _)| n.starts_with("select-option-check:"))
+    {
+        let gap = right(&settled) - right(&r.bounds);
+        assert!(
+            (gap - want).abs() <= 1.5,
+            "{name}: the tick is a row padding in from the list's edge, not {gap} px"
+        );
+    }
     println!(
         "{state}: {} frames drew the list, all at {settled:?}",
         lists.len()
