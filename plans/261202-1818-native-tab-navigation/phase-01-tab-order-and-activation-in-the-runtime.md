@@ -86,9 +86,10 @@ dialog's Enter) is fixed at its source, for both clients.
      last);
    - call `next.scrollIntoView({ block: "nearest" })`, then `handle.focus(next.id)`. A press must cause exactly one
      describe. Today `handle.focus` renders at once, and `HostDocument.focus` also queues a restyle that renders again
-     in a microtask (`dom.mjs:434-451`, `renderer.mjs:471-480`). Make the queued one skip when nothing changed since
-     the last describe (the renderer's `version`/`drawn` counters), and test the count after microtasks and timers
-     have run;
+     in a microtask (`dom.mjs:434-451`, `renderer.mjs:471-480`). Add an explicit dirty marker: `document.dirty` is set
+     by `touch`, `touchState` and `restyled`, and cleared by `render()` when it describes. The queued restyle
+     describes only when `dirty` is still set. Count describes with a counter in the renderer (`handle.describes`),
+     separate from `perch.render` calls, and test the count after microtasks and timers have run;
    - past the end, or before the start: with `tabs: "wrap"`, go round. With `tabs: "edge"`, leave the focus, return
      `"edge-next"` or `"edge-prev"` (truthy, so callers keep stopping propagation), and render nothing;
    - return `true` after a move.
@@ -112,8 +113,15 @@ dialog's Enter) is fixed at its source, for both clients.
      `cx.timer.after(0)`, as `copy.onFocus` does. Escape still reaches the window first (`workspace.rs` `key()`),
      and `focus_back` (`screens.rs:553`) still restores the earlier focus on close. A source that focuses its own
      element (an `autoFocus` field) still wins through the existing `onFocus` path. In the timer, check again before
-     focusing: the copy is not closed, `copy.host.isTopModal()` is true (a reader of `screens.top_modal()`), and
-     still nothing of the screen has the focus. A modal opened above it, or a close, then wins.
+     focusing: the copy is not closed, `copy.host.isTopModal()` is true, and still nothing of the screen has the
+     focus. `isTopModal()` compares opening identity, not the screen id: its closure captures the copy's load
+     (`perch.loads(id)`, as `holdKeyboard`'s does) and it is true only when the top floating screen has this id and
+     this load. A replacement copy of the same screen (a second confirm) is therefore not "top" for the old copy. When
+     no workspace is attached (a standalone test view), it is true. Apply the same check in the existing
+     `copy.onFocus` timer (`screen.js:148-159`) for modal screens.
+   - The entry runs on every render while the conditions hold, not once. When a modal above it closes, the window
+     refreshes the new top modal's view (as `look_again_when_focus_moves` refreshes a holder), so a Settings whose
+     entry was skipped while a confirm was up takes the keys after the confirm closes.
    - When the render-time let-go blurs an element (`screen.js:280-292`), keep its id as `this.lastFocused` for
      `focusEdge("restore")`.
    - On a result starting with `"edge-"`, stop propagation and keep it as `this.edge`. Phase 1 does nothing more with
@@ -125,16 +133,20 @@ dialog's Enter) is fixed at its source, for both clients.
    focused sets that element's `pointerFocus = true` and touches `focus-visible` without moving the focus. This
    includes a press on the focused element itself: change `pressFocus` so its early return comes after this step. So
    a click hides the ring, as in a browser.
-   The web's ring rule (`base.css:76`) covers buttons, links, `summary` and `[role=button|menuitem]`. Check boxes,
-   radios and selects get WebKit's own user-agent ring there. Natively, add the user-agent rule
-   `input:is([type=checkbox],[type=radio]):focus-visible, select:focus-visible { outline: 2px solid var(--accent);
-   outline-offset: 1px }` to the runtime's user-agent defaults, so they show a ring too. It is an approximation of
+   The web's ring rule (`base.css:76`) covers buttons, links, `select`, `summary` and `[role=button|menuitem]`. Check
+   boxes and radios get WebKit's own user-agent ring there. Natively, add the user-agent rule
+   `input:is([type=checkbox],[type=radio]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }` to
+   the runtime's user-agent defaults, so they show a ring too. It is an approximation of
    WebKit's system ring; note it in a comment. Phase 2 draws it.
-7. **The confirm dialog.** In `confirm/main.tsx` `handleKeyDown`, Enter confirms only when the event was not
+7. **The confirm dialog.** In `confirm/main.tsx`, split the effect: focus `confirmRef` once, on mount (an effect with
+   no dependencies). Today it refocuses Stop every time `onConfirm` changes, which ticking "Don't ask again" does
+   (`close-guard/main.tsx:24-52`). Keep the listener in its own effect with the current dependencies. In
+   `handleKeyDown`, Enter confirms only when the event was not
    prevented and `document.activeElement` is the body, the dialog's own container or `confirmRef.current`. On any
    other control (Cancel, the close guard's "Don't ask again" check box at `close-guard/main.tsx:51`, a sub-session
    button) it returns and leaves the key to that control. In `confirm.test.tsx`, focus Cancel and dispatch Enter:
-   `onConfirm` does not run. Do the same with the check box. jsdom does not press a focused button on Enter, so also
+   `onConfirm` does not run. Do the same with the check box. Tick the check box (a click in jsdom): the focus stays on
+   it, not on Stop. jsdom does not press a focused button on Enter, so also
    add the runtime test below, which does. Then check the other document-level `keydown` listeners in `stock-ui`
    (`grep -rn 'addEventListener("keydown"' packages/web/src/stock-ui`: 18 hits). For each that acts on Enter or
    Space whatever has the focus, apply the same rule and add a test. List the ones checked in the phase report.
@@ -142,8 +154,9 @@ dialog's Enter) is fixed at its source, for both clients.
    `node crates/perch-native/mods-runtime/react/build.mjs --check` must pass before commit. Run `npm run build` once
    for the stock-ui change, so the web export is current.
 9. **Focus report for tests.** While `probing()` is on (`perch-react`'s `probing`), `screen.js` calls
-   `copy.host.reportFocus({ active, order })` after each render: `active` is the key of `document.activeElement` (or
-   null for the body), and `order` is the keys of `tabbables`. The key is `data-testid`, else the parity name, else
+   `copy.host.reportFocus({ active, order, describes })` after each render: `active` is the key of
+   `document.activeElement` (or null for the body), `order` is the keys of `tabbables`, and `describes` is step 2's
+   counter. The key is `data-testid`, else the parity name, else
    `<tag>:<aria-label or trimmed text, first 40 chars>`. `Perch::focus_report(key)` returns the latest report for a
    screen key. With probing off, it does nothing. Phases 3 and 4 assert focus with it, without needing the ring.
 
@@ -171,7 +184,7 @@ small trees with `runtime.mount` from `support.mjs`'s `loadSidebar` and drive `h
   `workspace-bots-collapse`, and Return flips its `aria-expanded`.
 
 - The close guard's export mounted in the runtime: Shift-Tab to Cancel, Return. `onCancel` runs (its click) and
-  `onStop` does not. Tab to "Don't ask again", Return: nothing confirms. Space ticks it.
+  `onStop` does not. Tab to "Don't ask again", Space: it is ticked and keeps the focus. Return: nothing confirms.
 - From `[tabIndex=2]` at the top of the document, with `[tabIndex=1]` and a button below: Tab gives 1, 2, button.
 - `focusEdge("first")` right after a press in the same screen shows the ring.
 
@@ -179,7 +192,9 @@ In `packages/web/src/stock-ui/confirm/confirm.test.tsx`: Enter with Cancel or th
 
 In the floating window test (headless, probing on): open Settings, which focuses nothing. The first `tab` makes
 `focus_report("settings")` name its first stop. Open a confirm over it from the test, then close it: Settings's timer
-did not take the focus from the confirm while the confirm was up.
+did not take the focus from the confirm while the confirm was up, and after the confirm closes a `tab` reaches
+Settings's first stop again. A replacement confirm opened before the old copy's timer runs gets the keys; the old
+copy does not.
 
 ## Acceptance
 

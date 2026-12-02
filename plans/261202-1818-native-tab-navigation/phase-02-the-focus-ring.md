@@ -68,8 +68,12 @@ screens set with `focus-visible:[outline...]` utilities. Owner decision 2 (recom
 - `toGpui` with a fake `kit` (the existing `gpui.test.mjs` pattern) appends exactly one absolute child with
   `border(2)` and insets of 0. A second render with the focus moved draws the ring on the new element only, including
   through `kit.reuse`.
-- `node e2e/native-parity/compare.mjs` after the capture tests: no new failure. At rest nothing has the focus, so
-  nothing changes.
+- The visual parity gate, from the repository root, with fresh outputs: `rm -rf e2e/artifacts-native-parity/web
+  e2e/artifacts-native-parity/native`, `(cd e2e && npx playwright test -c native-parity/playwright.config.ts)`,
+  `cargo test -p perch-native --test mods_sidebar --test mods_chrome_capture --test mods_floating_gate`, then
+  `node e2e/native-parity/compare.mjs --web-dir e2e/artifacts-native-parity/web --native-dir
+  e2e/artifacts-native-parity/native --out e2e/artifacts-native-parity/report`. No new failure: at rest nothing has
+  the focus, so nothing changes.
 
 ## Acceptance
 

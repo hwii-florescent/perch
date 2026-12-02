@@ -48,6 +48,9 @@ app, because a person's pass on a lit screen is required before UI work is calle
      shell again.
    - Press Cmd-, to open Settings, Tab around (it wraps), and flip a switch with Space. Escape closes Settings.
    - Click a sidebar button. Typing still goes to the terminal, and no ring shows.
+   - Open a browser tab on a page with links and click into the page. Tab moves between the page's links. F6 leaves
+     the page (the next part shows its ring), and Shift-F6 comes back through the toolbar to the page, where Tab
+     works again.
 
 ## Acceptance
 

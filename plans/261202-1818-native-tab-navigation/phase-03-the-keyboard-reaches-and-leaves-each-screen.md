@@ -51,13 +51,16 @@ If the owner answers decision 3 with "every screen wraps", skip step 6 and pass 
 - Modify `crates/perch-native/src/keymap.rs`: two shortcuts.
 - Create `crates/perch-native/src/workspace/regions.rs` (beside the other split-out parts of `workspace/`) for the
   region order and moves. Keep only the calls in `workspace.rs`.
-- Modify `crates/perch-native/src/mods/perch.rs`: `focusRequest` (reader), `focusDone` and `leaveKeyboard`
-  (functions), and a new part `FOCUS`.
+- Modify `crates/perch-native/src/mods/perch.rs`: the `transfer` state, `focusRequest` (reader), `focusDone` and
+  `leaveKeyboard` (functions), a new part `FOCUS`, and `pub fn request_focus(&self, key, edge)` for tests.
 - Modify `crates/perch-native/mods/react-runtime/screen.js`, and `crates/perch-native/mods/react-runtime/host.js`
   (where `copy.host` is defined; add `focusRequest`, `focusDone` and `leaveKeyboard` beside `holdKeyboard`, line 633).
 - Modify `main.js` of `pane-header`, `status`, `agent-control`, `start`, `project-home` and `browser` (the drawer's
   Browser screen, which has buttons) under `crates/perch-native/mods/`: add `keyboard: "in-flow"`. Check each one draws only buttons and fields that should
   hold the keyboard. List any you leave out, with the reason, in the report. `toast` and `tab-drag` stay out.
+- Modify `packages/web/src/stock-ui/pane-header/main.tsx`: in the "hover" reveal mode the header is `opacity-0` until
+  the pointer is over the pane (line 42). Add `focus-within:opacity-100` beside `group-hover:opacity-100`, so a
+  keyboard focus inside it shows it on both clients. Run `npm run build:mods-runtime` and `npm test`.
 - Tests: `keymap.rs` unit tests, and `crates/perch-native/tests/workspace_keys_window.rs` (extend).
 
 ## Steps
@@ -70,7 +73,7 @@ If the owner answers decision 3 with "every screen wraps", skip step 6 and pass 
    | 1 | `sidebar` | screen | the sidebar is shown |
    | 2 | `tabs` | screen | always |
    | 3 | `pane-header#<active>` | screen | the active pane has a header |
-   | 4 | the active pane's content | `Pane(id)` for a terminal, editor or browser view; a screen for `chat#<id>`, `agent-control#<id>`, Files or Review | a tab is active |
+   | 4 | the active pane's content | `Pane(id)` for a terminal or editor; for a browser tab, its `browser-toolbar#<key>` copy then `Pane(id)` for the page; a screen for `chat#<id>`, `agent-control#<id>`, Files or Review | a tab is active |
    | 4' | `start` or `project-home` | screen | no tab is active |
    | 5 | the drawer's screen (`files`, `review` or `browser`), then its `browser-toolbar` copy and its page | screen, screen, `Pane` | the drawer is open |
    | 6 | `status` | screen | always |
@@ -89,41 +92,44 @@ If the owner answers decision 3 with "every screen wraps", skip step 6 and pass 
    In `run_command` (which has the `Window`), they call `move_region(dir, window, cx)`. They do nothing while a modal
    screen is up (`key()` already returns before the keymap then). If a test compares the native command list with the
    web's, list these two there as native-only, with the reason.
-4. **Moving.** `move_region(from, dir, window, cx)` runs inside a window command, so it has the `Window`. It takes the
-   region after `from` (or before it), wrapping round, and does the whole transfer in that one call:
-   - **Let go of the old holder.** If `keyboard_held` names a screen other than the target, set it to `None`, move
-     GPUI focus to `root_focus` at once, and refresh that screen's script view. Its next render sees its own handle
-     unfocused, blurs its element (so a rename ends) and calls `hold(false)` (`screen.js:280-292`). This does not
-     depend on the order of renders.
-   - **A pane.** For `Pane(id)`, focus that view: a terminal's or engine's GPUI handle, as the draw-time hand-off
-     does; a browser page through its engine's `focus()` (`browser/view.rs`, `makeFirstResponder`).
-   - **A screen.** Set `self.focus_request = Some(FocusRequest { key, load, edge, serial })`. `load` is
-     `perch.loads(key)`; `edge` is `"first"` going forward and `"last"` going back; `serial` increases each time.
-     Notify the `FOCUS` part.
-   - **Stale requests.** Clear `focus_request` when a modal opens, when `focus_pane` runs (a click on a pane), when
-     `keyboard_held` changes to another key, when the target leaves `inflow_wanted`, and in `render` when the window's
-     focused handle is no longer `root_focus` (the person clicked something). A queued request then cannot pull the
-     keyboard back.
-5. **The screen's side.** The `focusRequest` reader returns the request only when its key and `load` are the
-   copy's (the closure captures both, as `holdKeyboard`'s does), else null. In `screen.js` `render`, on a request with
-   a newer serial, on `cx.timer.after(0)`:
-   - read `focusRequest()` again, and stop unless it is the same serial (this is the transfer-time check);
-   - call `this.handle.focusEdge(edge)`, then `this.hold(true)` and `this.keys.focus()` in the same turn, so no
-     second timer can act later. The existing `onFocus` timer then finds the keys already focused and does nothing.
-     Call `copy.host.focusDone(serial)`, which clears the request;
-   - if `focusEdge` returned false (no stops), call `copy.host.leaveKeyboard(dir)` so the window skips this region.
-     The window stops after one full round with no stops; never loop.
+4. **One pending transfer.** All moves go through one state, `Perch::transfer: Option<Transfer>`, kept in
+   `perch.rs` so standalone test views can use it too (phase 4). `Transfer { from: Option<Region>, from_load, to: key,
+   to_load, edge, serial }` records where the keyboard comes from and where it goes; `*_load` are `perch.loads(key)`.
+   `move_region(from, dir, window, cx)` runs inside a window command, so it has the `Window`:
+   - **A screen target.** Set `transfer`, then move GPUI focus to `root_focus` at once, whatever had it (a terminal,
+     a page, an old holder). This stops the old place from taking keys. If an old holder exists, set `keyboard_held` to
+     `None` and refresh its script view: it sees its handle unfocused, blurs its element (so a rename ends) and
+     calls `hold(false)` (`screen.js:280-292`). Notify the `FOCUS` part.
+   - **While a transfer is pending**, the draw-time hand-off (`workspace.rs:5645-5675`) does not give the keyboard to
+     the terminal, and nothing else clears the transfer except the events below.
+   - **A pane target.** No transfer. Release a browser page that has first responder (`release_focus()`,
+     `browser/view.rs`) if it is the source, then focus the target: a terminal's or engine's GPUI handle, or a page
+     through its engine's `focus()` (`makeFirstResponder`).
+   - **Cancelling.** Clear `transfer` (and let the normal hand-off resume) when a modal opens, when `focus_pane` runs (a
+     click on a pane), when `keyboard_held` becomes another key, when the target leaves `inflow_wanted` or its load
+     changes, and after 30 drawn frames without completion (a screen that never answers).
+5. **The screen's side.** The `focusRequest` reader returns the transfer only when `to` and `to_load` are the copy's
+   own (the closure captures both, as `holdKeyboard`'s does), else null. In `screen.js` `render`, on a newer serial,
+   on `cx.timer.after(0)`:
+   - read `focusRequest()` again and stop unless it is the same serial (the execution-time check);
+   - call `this.handle.focusEdge(edge)`, then `this.hold(true)` and `this.keys.focus()` in the same turn, then
+     `copy.host.focusDone(serial)`. That clears `transfer` and the hand-off resumes, now seeing the hold. The existing
+     `onFocus` timer then finds the keys focused and does nothing;
+   - if `focusEdge` returned false (no stops), call `copy.host.leaveKeyboard(dir)` instead. The window then moves on,
+     and stops after one full round with no stops; it never loops.
 6. **Tab past the end.** When `handle.key` returns `"edge-next"` or `"edge-prev"` in an in-flow screen:
    - blur the element (`this.handle.blur()`), keep it as `this.lastFocused`, and call `hold(false)`;
-   - call `copy.host.leaveKeyboard("next" | "prev")`. This goes through the window-command path (`in_window`, a
-     command `focus.region.leave` with `{ from: <key>, dir }`), never `in_workspace`, because moving focus needs the
-     `Window`. The command runs later, so it checks again when it runs: no modal is up, `keyboard_held` is `None`
-     or `from`, and no pane view has the focus. If any of these fails, it does nothing.
-7. **A modal over a holding screen.** When a modal opens while a screen holds the keyboard, keep that key as
-   `restore_after_modal` before the screen lets go. When the last modal closes (after `focus_back`,
-   `workspace.rs:1439`), if that screen is still drawn, issue a focus request with edge `"restore"`. Phase 1's
-   `focusEdge("restore")` refocuses the element the screen last had. A modal over a terminal still returns to the
-   terminal through `focus_back`, as today.
+   - call `copy.host.leaveKeyboard("next" | "prev")`. Its closure captures the copy's key and load, and it goes
+     through the window-command path (`in_window`, a command `focus.region.leave` with `{ from, load, dir }`), never
+     `in_workspace`, because moving focus needs the `Window`. The command runs later, so it checks when it runs: no
+     modal is up, `perch.loads(from) == load`, `keyboard_held` is `None` or `from`, and no pane view or page has
+     the focus. If any check fails, it does nothing.
+7. **A modal over a holding screen.** When a modal opens while a screen holds the keyboard, keep that key and load as
+   `restore_after_modal` before the screen lets go. When the last modal closes, after `focus_back`
+   (`workspace.rs:1439`), if that screen is still drawn with the same load, start a transfer to it with edge
+   `"restore"`. The transfer moves focus to `root_focus` first, so a `focus_back` that restored the screen's own
+   handle cannot make the request look stale. Phase 1's `focusEdge("restore")` refocuses the element the screen last
+   had. A modal over a terminal still returns to the terminal through `focus_back`, as today.
 8. **Escape.** In an in-flow screen, when `handle.key` returned false for `Escape` and the active element is not a
    text field (`isTextField` from `dom.mjs`): blur, `hold(false)`, then call `copy.host.leaveKeyboard("pane")`. That
    focuses `Pane(active)` when there is one, else the window's root focus.
@@ -155,12 +161,19 @@ If the owner answers decision 3 with "every screen wraps", skip step 6 and pass 
   - Escape in the sidebar (a button focused) gives the keyboard back to the terminal.
   - The sidebar holding (a button focused), open Settings with `cmd-,`, then Escape: the sidebar holds again and
     `focus_report("sidebar").active` is the same button.
+  - A terminal focused, drawer open: F6. The drawer's screen holds, and the terminal did not take the keyboard back
+    in between (no key typed in that window reaches the PTY).
   - A same-key reload between F6 and the next draw (bump the sidebar's load in the test): the request is dropped and
     nothing holds.
+  - A Tab-edge leave whose copy reloads before the command runs: nothing moves.
   - A modal opened between F6 and the next draw: the request is dropped, and the modal has the keyboard.
-  - A browser tab (the `browser_pane.rs` set-up): F6 from the page moves the keyboard to the next region, and Shift-F6
-    gives the page its first responder again (`has_focus()`).
+  - A browser tab (the `browser_pane.rs` set-up, a fake page): F6 from the page releases it (`has_focus()` false) and
+    moves the keyboard to the next region. Shift-F6 twice comes back through the toolbar to the page (`has_focus()`).
+    A real page is covered by the owner's check (phase 5) unless `tests/browser_webkit.rs` can run it without
+    activating a window.
   - A click on a sidebar button leaves the terminal focused, as before.
+  - Split panes with the header in "hover" mode and the pointer outside the pane: F6 into `pane-header#<id>`; its
+    description has opacity 1 while it holds.
 
 ## Acceptance
 

@@ -14,7 +14,10 @@ created: 2026-12-02
 # Keyboard navigation in the native stock screens
 
 **Status: plan only, waiting for the owner's answers to the decisions below.** The goal is owner approved
-(2026-12-02). Written against `main` at `d3ca2dc9`. Scout findings with file and line evidence:
+(2026-12-02). Reviewed by pi (`openai-codex/gpt-6.2-sol`) in three rounds, each REQUEST_CHANGES
+([1](../reports/review-261202-native-tab-navigation-round-1.md), [2](../reports/review-261202-native-tab-navigation-round-2.md),
+[3](../reports/review-261202-native-tab-navigation-round-3.md)). Every finding was checked against the code and
+fixed in the plan; round 3's fixes were not reviewed again. Written against `main` at `d3ca2dc9`. Scout findings with file and line evidence:
 [reports/scout-report.md](reports/scout-report.md).
 
 ## Today and proposed
