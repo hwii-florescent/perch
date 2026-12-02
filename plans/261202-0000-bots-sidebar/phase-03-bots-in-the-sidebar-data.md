@@ -1,13 +1,16 @@
 ---
 phase: 3
 title: "Bots in the sidebar's data"
-status: in-progress
+status: done
 priority: P2
 effort: "2d"
 dependencies: []
 ---
 
 # Phase 3: Bots in the sidebar's data
+
+Status: done, reviewed by the code-review skill (REQUEST_CHANGES, round 3; pi had reached its usage limit in every round), every
+finding fixed, the last round's fixes not reviewed again, 2026-12-02
 
 ## Goal
 
