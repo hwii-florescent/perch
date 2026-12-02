@@ -199,6 +199,8 @@ pub struct WindowState {
     pub worktree_request: Value,
     /// The drawer's browser pages by workspace (`useBrowserPages`).
     pub browser_pages: Value,
+    /// The Projects whose agents may use local pages until Perch quits (`[{id, name}]`), for Settings.
+    pub local_access: Value,
 }
 
 /// The tab a drag `slide` holds off the strip (the strip dims it, as the web's), null when none.
@@ -625,7 +627,7 @@ impl Perch {
             let window = WindowState {
                 strip: ws.drawn_strip(cx),
                 previews: tabs.previews().to_vec(),
-                browser_tabs: ws.browser_tabs(),
+                browser_tabs: ws.browser_tabs(cx),
                 shown: tabs.shown(),
                 active: tabs.active().map(str::to_string),
                 zoomed: tabs.zoomed(),
@@ -636,6 +638,7 @@ impl Perch {
                 add_project_at: ws.add_project_asks().1,
                 worktree_request: ws.worktree_request().clone(),
                 browser_pages: ws.browser_drawer_state(cx),
+                local_access: ws.local_access(),
                 terminals: ws.terminal_states(cx),
                 dragging: dragging(&ws.tab_slide()),
                 notifications: ws
@@ -1957,6 +1960,13 @@ impl Perch {
                     .get(workspace)
                     .cloned()
                     .unwrap_or_else(|| json!({ "pages": [], "shownId": null, "tabCount": 0 }))
+            }),
+        )
+        // The Projects whose agents may use local pages until Perch quits; `browser.endLocalAccess` ends one.
+        .function(
+            "localAccess",
+            reader(WINDOW, |perch, _| {
+                perch.0.data.borrow().window.local_access.clone()
             }),
         )
         // The window's requests to a screen, as counts that grow by one per request.

@@ -5,13 +5,16 @@
 //! takes the answers and ends the grants of runs that ended.
 //!
 //! A grant belongs to one agent run (its token's incarnation, `agent_identity.rs`) and ends with it, or at once when
-//! the person presses Stop. A card names the agent, the workspace, what it would reach and why, waits at most
+//! the person presses Stop. One answer reaches further (DECISIONS 2026-12-02): on a local page's card the person may allow
+//! every run of that Project its local pages, until the window they answered in goes, Stop or Settings ends it. Each run
+//! of the Project is then given [`Grant::LocalPages`] as it comes ([`Consents::enter`]), so bars, Stop and checks know
+//! one kind of grant; nothing of it is written down. A card names the agent, the workspace, what it would reach and why, waits at most
 //! [`CARD_TTL`], and is answered once: the first answer from any viewer that shows cards wins and closes it everywhere.
 //! The card and the agent bar are drawn by the host, never by a screen a person can clone (DECISIONS 2026-11-30).
 
 use crate::agent_identity::AgentIdentity;
 use crate::browser_agent::Refusal;
-use crate::protocol::{ConsentGrant, ConsentTarget, ServerMessage};
+use crate::protocol::{ConsentGrant, ConsentProject, ConsentTarget, ServerMessage};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -19,6 +22,8 @@ use tokio::sync::oneshot;
 
 /// The capability of a core that asks the person through `agent.consent.request` and takes the answers.
 pub const CAPABILITY: &str = "agent.consent.v1";
+/// The capability of a window that offers a local page's card's answer for its whole Project, and keeps it itself.
+pub const PROJECT_CAPABILITY: &str = "agent.consent.project.v1";
 
 /// The consent socket's file in the core's daemon directory, beside `core.json`: the only way a window shows and
 /// answers cards (`server/agent_consent.rs`, `listen`).
@@ -222,7 +227,7 @@ pub fn decide(question: Question, grants: &BTreeSet<Grant>, who: Who) -> Decisio
             target: grant.target(),
             title: format!("Let {agent} use browser pages in {workspace}?"),
             detail: format!(
-                "{agent} wants to {wants} a local page ({origin}). Allowing lets it read and act in the local pages of this workspace (localhost, 127.0.0.1, ::1) until this run ends; any other site asks again."
+                "{agent} wants to {wants} a local page ({origin}). Allowing lets it read and act in the local pages of this workspace (localhost, 127.0.0.1, ::1) until this run ends; any other site asks again. Local means every port on this Mac."
             ),
             allow: "Allow local pages".into(),
             grant: Some(grant),
@@ -285,6 +290,33 @@ struct Run {
     agent: String,
     workspace_id: String,
     grants: BTreeMap<Grant, u64>,
+    /// Its workspace's Project.
+    project: Option<ConsentProject>,
+    /// It has its local pages from the Project's answer, and loses them with it.
+    by_project: bool,
+    /// The window holding its page has no such answer (`Consents::forget`): the person is asked for this run.
+    asks: bool,
+}
+
+impl Run {
+    fn new(session_id: &str, agent: &str, workspace_id: &str) -> Self {
+        Run {
+            session_id: session_id.into(),
+            agent: agent.into(),
+            workspace_id: workspace_id.into(),
+            grants: BTreeMap::new(),
+            project: None,
+            by_project: false,
+            asks: false,
+        }
+    }
+}
+
+/// A Project whose runs the person allowed its local pages.
+struct Allowed {
+    name: String,
+    /// The windows they said so in: it ends when the last of them goes.
+    windows: HashSet<String>,
 }
 
 struct Waiting {
@@ -297,6 +329,8 @@ struct Waiting {
     workspace_id: String,
     class: Class,
     card: Card,
+    /// The Project the card may be answered for: its run's, on a local page's card.
+    project: Option<ConsentProject>,
     expires_at: u64,
     waiters: Vec<oneshot::Sender<Outcome>>,
 }
@@ -305,11 +339,65 @@ struct Waiting {
 struct Inner {
     /// By incarnation.
     runs: HashMap<String, Run>,
+    /// By Project id.
+    projects: BTreeMap<String, Allowed>,
     /// Cards waiting for the person, by request id.
     cards: HashMap<String, Waiting>,
     /// How often each run was stopped or ended (by incarnation): an action keeps the count it began with, so an
     /// approval given before a Stop never comes back with a later grant.
     stops: HashMap<String, u64>,
+}
+
+impl Inner {
+    /// The person's answer to a waiting card, whose grant its run now has. What to broadcast but the grants, and the
+    /// run it was given to (none when the answer gave nothing).
+    fn settle(
+        &mut self,
+        request_id: &str,
+        allow: bool,
+        now: u64,
+    ) -> Option<(ServerMessage, Option<&mut Run>)> {
+        let waiting = self.cards.remove(request_id)?;
+        // An answer after the card's time is up (before its timer closed it) grants nothing.
+        let outcome = if now >= waiting.expires_at {
+            Outcome::NotAnswered
+        } else if allow {
+            Outcome::Allowed
+        } else {
+            Outcome::NotNow
+        };
+        let mut run = None;
+        if let (Outcome::Allowed, Some(grant)) = (outcome, waiting.card.grant.clone()) {
+            let given = self
+                .runs
+                .entry(waiting.incarnation.clone())
+                .or_insert_with(|| {
+                    Run::new(&waiting.session_id, &waiting.agent, &waiting.workspace_id)
+                });
+            given.asks &= grant != Grant::LocalPages;
+            given.grants.entry(grant).or_insert(now);
+            run = Some(given);
+        }
+        for waiter in waiting.waiters {
+            let _ = waiter.send(outcome);
+        }
+        Some((closed(request_id, outcome), run))
+    }
+
+    /// Project `id`'s answer ends, with what it gave its runs; whether there was one.
+    fn end_project(&mut self, id: &str) -> bool {
+        if self.projects.remove(id).is_none() {
+            return false;
+        }
+        for (incarnation, run) in &mut self.runs {
+            if run.by_project && run.project.as_ref().is_some_and(|project| project.id == id) {
+                run.by_project = false;
+                run.grants.remove(&Grant::LocalPages);
+                *self.stops.entry(incarnation.clone()).or_default() += 1;
+            }
+        }
+        true
+    }
 }
 
 /// A verb waiting on a card.
@@ -334,6 +422,37 @@ impl Consents {
             .get(incarnation)
             .map(|run| run.grants.keys().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// `identity`'s run, of `project`, starts a verb: it gets its local pages when the person allowed them to the whole
+    /// Project. What to broadcast.
+    pub fn enter(
+        &self,
+        identity: &AgentIdentity,
+        project: Option<ConsentProject>,
+        now: u64,
+    ) -> Vec<ServerMessage> {
+        let mut inner = self.0.lock().unwrap();
+        let allowed = project
+            .as_ref()
+            .is_some_and(|project| inner.projects.contains_key(&project.id));
+        let run = inner
+            .runs
+            .entry(identity.incarnation.clone())
+            .or_insert_with(|| {
+                Run::new(
+                    &identity.session_id,
+                    &identity.provider_id,
+                    &identity.workspace_id,
+                )
+            });
+        run.project = project;
+        if !allowed || run.asks || run.grants.contains_key(&Grant::LocalPages) {
+            return Vec::new();
+        }
+        run.grants.insert(Grant::LocalPages, now);
+        run.by_project = true;
+        vec![grants_message(&inner)]
     }
 
     /// Asks the person `card` for `identity`'s run. A card for the same grant already waiting for this run is joined,
@@ -366,7 +485,13 @@ impl Consents {
             }
         }
         let request_id = uuid::Uuid::new_v4().to_string();
+        let project = inner
+            .runs
+            .get(&identity.incarnation)
+            .filter(|_| card.grant == Some(Grant::LocalPages))
+            .and_then(|run| run.project.clone());
         let waiting = Waiting {
+            project,
             incarnation: identity.incarnation.clone(),
             window: window.map(str::to_string),
             session_id: identity.session_id.clone(),
@@ -390,37 +515,72 @@ impl Consents {
     /// nothing. What to broadcast: the card closed, and the grants when an Allow added one.
     pub fn answer(&self, request_id: &str, allow: bool, now: u64) -> Vec<ServerMessage> {
         let mut inner = self.0.lock().unwrap();
-        let Some(waiting) = inner.cards.remove(request_id) else {
+        let Some((closed, run)) = inner.settle(request_id, allow, now) else {
             return Vec::new();
         };
-        // An answer after the card's time is up (before its timer closed it) grants nothing.
-        let outcome = if now >= waiting.expires_at {
-            Outcome::NotAnswered
-        } else if allow {
-            Outcome::Allowed
-        } else {
-            Outcome::NotNow
-        };
-        let mut out = vec![closed(request_id, outcome)];
-        if let (Outcome::Allowed, Some(grant)) = (outcome, waiting.card.grant.clone()) {
-            inner
-                .runs
-                .entry(waiting.incarnation.clone())
-                .or_insert_with(|| Run {
-                    session_id: waiting.session_id.clone(),
-                    agent: waiting.agent.clone(),
-                    workspace_id: waiting.workspace_id.clone(),
-                    grants: BTreeMap::new(),
-                })
-                .grants
-                .entry(grant)
-                .or_insert(now);
+        let given = run.is_some();
+        let mut out = vec![closed];
+        if given {
             out.push(grants_message(&inner));
         }
-        for waiter in waiting.waiters {
-            let _ = waiter.send(outcome);
-        }
         out
+    }
+
+    /// The person answered card `request_id` in `window` for its whole Project: its run and every other run of the
+    /// Project, waiting on such a card there or still to come, may use local pages, and nothing else. What to broadcast;
+    /// nothing for a card that names no Project.
+    pub fn allow_project(&self, request_id: &str, window: &str, now: u64) -> Vec<ServerMessage> {
+        let mut inner = self.0.lock().unwrap();
+        let Some((project, expires_at)) = inner
+            .cards
+            .get(request_id)
+            .and_then(|waiting| Some((waiting.project.clone()?, waiting.expires_at)))
+        else {
+            return Vec::new();
+        };
+        let mut cards = vec![request_id.to_string()];
+        if now < expires_at {
+            inner
+                .projects
+                .entry(project.id.clone())
+                .or_insert_with(|| Allowed {
+                    name: project.name.clone(),
+                    windows: HashSet::new(),
+                })
+                .windows
+                .insert(window.to_string());
+            cards.extend(
+                inner
+                    .cards
+                    .iter()
+                    .filter(|(id, waiting)| {
+                        // One shown only in another window is answered there: that window checks its own Allow.
+                        id.as_str() != request_id
+                            && waiting.window.as_deref().is_none_or(|at| at == window)
+                            && waiting.project.as_ref().is_some_and(|p| p.id == project.id)
+                    })
+                    .map(|(id, _)| id.clone()),
+            );
+        }
+        let mut out = Vec::new();
+        for id in cards {
+            if let Some((closed, run)) = inner.settle(&id, true, now) {
+                if let Some(run) = run {
+                    run.by_project = true;
+                }
+                out.push(closed);
+            }
+        }
+        out.push(grants_message(&inner));
+        out
+    }
+
+    /// Settings: Project `id`'s answer ends, with what it gave its runs. What to broadcast.
+    pub fn end_project(&self, id: &str) -> Vec<ServerMessage> {
+        let mut inner = self.0.lock().unwrap();
+        inner.end_project(id);
+        // Always, as after a Stop: a window takes it as the core's answer.
+        vec![grants_message(&inner)]
     }
 
     /// Forgets what of `incarnation`'s grants reaches the page at `url`: its site, local pages, pictures of its site. A
@@ -439,6 +599,11 @@ impl Consents {
         });
         if run.grants.len() == before {
             return Vec::new();
+        }
+        // The window has no answer for the Project either: this run asks for itself.
+        if !run.grants.contains_key(&Grant::LocalPages) && crate::browser_agent::is_loopback(url) {
+            run.by_project = false;
+            run.asks = true;
         }
         vec![grants_message(&inner)]
     }
@@ -474,10 +639,22 @@ impl Consents {
     }
 
     /// Stop: every grant of the runs of `session` (of every run, without one) ends at once, and their waiting cards
-    /// close. What to broadcast.
+    /// close. Their Projects' answers end too, or the next verb would have the grant back. What to broadcast.
     pub fn stop(&self, session: Option<&str>) -> Vec<ServerMessage> {
         let mut inner = self.0.lock().unwrap();
         let hit = |id: &str| session.is_none_or(|session| session == id);
+        let projects: Vec<String> = match session {
+            None => inner.projects.keys().cloned().collect(),
+            Some(_) => inner
+                .runs
+                .values()
+                .filter(|run| hit(&run.session_id))
+                .filter_map(|run| Some(run.project.as_ref()?.id.clone()))
+                .collect(),
+        };
+        for id in projects {
+            inner.end_project(&id);
+        }
         let ended: Vec<String> = inner
             .runs
             .iter()
@@ -607,10 +784,10 @@ impl Consents {
     }
 
     /// Window `viewer`'s link closed: its cards show in every window from now on (it may come back under another
-    /// name), as these messages say again.
+    /// name), as these messages say again, and the Project answers given only in it end.
     pub fn unpin(&self, viewer: &str) -> Vec<ServerMessage> {
         let mut inner = self.0.lock().unwrap();
-        inner
+        let mut out: Vec<ServerMessage> = inner
             .cards
             .iter_mut()
             .filter(|(_, waiting)| waiting.window.as_deref() == Some(viewer))
@@ -618,7 +795,22 @@ impl Consents {
                 waiting.window = None;
                 request_message(id, waiting)
             })
-            .collect()
+            .collect();
+        let gone: Vec<String> = inner
+            .projects
+            .iter_mut()
+            .filter_map(|(id, allowed)| {
+                let last = allowed.windows.remove(viewer) && allowed.windows.is_empty();
+                last.then(|| id.clone())
+            })
+            .collect();
+        for id in &gone {
+            inner.end_project(id);
+        }
+        if !gone.is_empty() {
+            out.push(grants_message(&inner));
+        }
+        out
     }
 
     /// The sessions whose agent waits on the person's answer to a card.
@@ -645,6 +837,7 @@ fn request_message(request_id: &str, waiting: &Waiting) -> ServerMessage {
         detail: waiting.card.detail.clone(),
         allow_label: waiting.card.allow.clone(),
         expires_at: waiting.expires_at,
+        project: waiting.project.clone(),
     }
 }
 
@@ -677,7 +870,15 @@ fn grants_message(inner: &Inner) -> ServerMessage {
         })
         .collect();
     grants.sort_by(|a, b| (a.since, &a.session_id).cmp(&(b.since, &b.session_id)));
-    ServerMessage::AgentConsentGrants { grants }
+    let projects = inner
+        .projects
+        .iter()
+        .map(|(id, allowed)| ConsentProject {
+            id: id.clone(),
+            name: allowed.name.clone(),
+        })
+        .collect();
+    ServerMessage::AgentConsentGrants { grants, projects }
 }
 
 #[cfg(test)]
@@ -946,7 +1147,7 @@ mod tests {
             matches!(&told[0], ServerMessage::AgentConsentClosed { outcome, .. } if outcome == "allowed")
         );
         assert!(
-            matches!(&told[1], ServerMessage::AgentConsentGrants { grants } if grants.len() == 1)
+            matches!(&told[1], ServerMessage::AgentConsentGrants { grants, .. } if grants.len() == 1)
         );
         assert_eq!(first.answer.await.unwrap(), Outcome::Allowed);
         assert_eq!(second.answer.await.unwrap(), Outcome::Allowed);
@@ -1069,7 +1270,7 @@ mod tests {
         let told = consents.stop(Some("s1"));
         assert!(told.iter().any(|m| matches!(m, ServerMessage::AgentConsentClosed { outcome, .. } if outcome == "stopped")));
         assert!(told.iter().any(
-            |m| matches!(m, ServerMessage::AgentConsentGrants { grants } if grants.len() == 1)
+            |m| matches!(m, ServerMessage::AgentConsentGrants { grants, .. } if grants.len() == 1)
         ));
         assert_eq!(waiting.answer.await.unwrap(), Outcome::Stopped);
         assert!(consents.grants("run1").is_empty(), "Stop ends them at once");
@@ -1112,7 +1313,7 @@ mod tests {
         let now = consents.current("any");
         assert!(matches!(now[0], ServerMessage::AgentConsentRequest { .. }));
         assert!(
-            matches!(&now[1], ServerMessage::AgentConsentGrants { grants } if grants.is_empty())
+            matches!(&now[1], ServerMessage::AgentConsentGrants { grants, .. } if grants.is_empty())
         );
     }
 
@@ -1162,5 +1363,192 @@ mod tests {
             !covers(&granted, "https://example.com/"),
             "it reaches no page by itself"
         );
+    }
+
+    fn demo(id: &str) -> Option<ConsentProject> {
+        Some(ConsentProject {
+            id: id.into(),
+            name: format!("Project {id}"),
+        })
+    }
+
+    fn local_card() -> Card {
+        let target = Target::page("http://localhost:3000/").unwrap();
+        let question = Question {
+            class: Class::Act,
+            target: &target,
+            field: Field::Plain,
+            file: None,
+        };
+        match decide(question, &BTreeSet::new(), WHO) {
+            Decision::Ask(card) => card,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_answer_for_a_project_gives_every_run_of_it_local_pages_and_nothing_else() {
+        let table = Consents::default();
+        let (lead, waiting, other) = (
+            identity("s1", "i1"),
+            identity("s2", "i2"),
+            identity("s3", "i3"),
+        );
+        table.enter(&lead, demo("p1"), 1);
+        table.enter(&waiting, demo("p1"), 1);
+        table.enter(&other, demo("p2"), 1);
+        let ask = |run: &AgentIdentity| table.ask(run, Class::Act, local_card(), None, 1);
+        let mut asked = [ask(&lead), ask(&waiting), ask(&other)];
+        let Some(ServerMessage::AgentConsentRequest { project, .. }) = &asked[0].card else {
+            panic!("a card");
+        };
+        assert_eq!(
+            project,
+            &demo("p1"),
+            "the card names the Project it may be answered for"
+        );
+        // One of the Project's runs asks about a page only window B has: that window has no Allow to check.
+        let there = identity("s7", "i7");
+        table.enter(&there, demo("p1"), 1);
+        let mut elsewhere = table.ask(&there, Class::Act, local_card(), Some("B"), 1);
+        let told = table.allow_project(&asked[0].request_id, "A", 2);
+        assert!(
+            elsewhere.answer.try_recv().is_err(),
+            "a card only another window shows is answered there"
+        );
+        assert!(told.iter().any(|m| matches!(
+            m,
+            ServerMessage::AgentConsentGrants { projects, .. } if projects == &vec![demo("p1").unwrap()]
+        )));
+        assert_eq!(asked[0].answer.try_recv(), Ok(Outcome::Allowed));
+        assert_eq!(
+            asked[1].answer.try_recv(),
+            Ok(Outcome::Allowed),
+            "a run of the Project that waited on the same question goes on"
+        );
+        assert!(
+            asked[2].answer.try_recv().is_err(),
+            "another Project's run still asks"
+        );
+        // A later run, a sub-session's say, has them without a card; another Project's does not.
+        let later = identity("s4", "i4");
+        assert_eq!(table.enter(&later, demo("p1"), 3).len(), 1);
+        let grants = table.grants("i4");
+        assert_eq!(grants, BTreeSet::from([Grant::LocalPages]));
+        assert!(covers(&grants, "http://127.0.0.1:8080/"));
+        assert!(
+            !covers(&grants, "https://example.com/"),
+            "never another site"
+        );
+        let target = Target::page("http://localhost:3000/").unwrap();
+        let upload = Question {
+            class: Class::Upload,
+            target: &target,
+            field: Field::Plain,
+            file: Some("a.txt"),
+        };
+        assert!(
+            matches!(decide(upload, &grants, WHO), Decision::Ask(_)),
+            "every upload still asks"
+        );
+        assert!(table.enter(&identity("s5", "i5"), demo("p2"), 3).is_empty());
+        assert!(table.enter(&identity("s6", "i6"), None, 3).is_empty());
+        assert!(table.grants("i5").is_empty() && table.grants("i6").is_empty());
+    }
+
+    #[test]
+    fn a_projects_answer_ends_with_stop_settings_and_the_window_it_was_given_in() {
+        let allowed = || {
+            let table = Consents::default();
+            table.enter(&identity("s1", "i1"), demo("p1"), 1);
+            let asked = table.ask(&identity("s1", "i1"), Class::Act, local_card(), None, 1);
+            table.allow_project(&asked.request_id, "A", 2);
+            // A second run of the Project, and one with an Allow of its own.
+            table.enter(&identity("s2", "i2"), demo("p1"), 3);
+            assert!(!table.grants("i2").is_empty());
+            table
+        };
+        let ended = |table: &Consents, how: &str| {
+            assert!(table.grants("i1").is_empty(), "{how}");
+            assert!(
+                table.grants("i2").is_empty(),
+                "{how}: every run it gave local pages"
+            );
+            assert!(
+                table.stops("i2") > 0,
+                "{how}: what it began goes no further"
+            );
+            assert!(
+                table.enter(&identity("s2", "i2"), demo("p1"), 9).is_empty(),
+                "{how}: the next verb asks again"
+            );
+        };
+        let table = allowed();
+        table.stop(Some("s1"));
+        ended(&table, "Stop on one of its runs");
+        let table = allowed();
+        table.stop(None);
+        ended(&table, "Stop for every run");
+        let table = allowed();
+        table.end_project("p2");
+        assert!(
+            !table.grants("i1").is_empty(),
+            "another Project's end changes nothing"
+        );
+        table.end_project("p1");
+        ended(&table, "Settings");
+        let table = allowed();
+        table.unpin("B");
+        assert!(
+            !table.grants("i1").is_empty(),
+            "another window's going changes nothing"
+        );
+        assert!(table
+            .unpin("A")
+            .iter()
+            .any(|m| matches!(m, ServerMessage::AgentConsentGrants { projects, .. } if projects.is_empty())));
+        ended(&table, "the window went");
+    }
+
+    #[test]
+    fn a_run_whose_window_lacks_the_projects_answer_asks_for_itself() {
+        let table = Consents::default();
+        let run = identity("s1", "i1");
+        table.enter(&run, demo("p1"), 1);
+        let asked = table.ask(&run, Class::Act, local_card(), None, 1);
+        table.allow_project(&asked.request_id, "A", 2);
+        // Its page is in window B, which refused: without this every verb would be given the grant and refused again.
+        table.forget("i1", "http://localhost:3000/");
+        assert!(table.enter(&run, demo("p1"), 3).is_empty());
+        assert!(table.grants("i1").is_empty());
+        let asked = table.ask(&run, Class::Act, local_card(), Some("B"), 4);
+        table.allow_project(&asked.request_id, "B", 5);
+        assert!(!table.grants("i1").is_empty());
+        // Given in both windows, it lasts until both went.
+        table.unpin("A");
+        assert!(!table.grants("i1").is_empty());
+        table.unpin("B");
+        assert!(table.grants("i1").is_empty());
+    }
+
+    #[test]
+    fn a_late_answer_for_a_project_and_a_card_without_one_give_nothing() {
+        let table = Consents::default();
+        let run = identity("s1", "i1");
+        table.enter(&run, demo("p1"), 1);
+        let mut asked = table.ask(&run, Class::Act, local_card(), None, 1);
+        table.allow_project(&asked.request_id, "A", 1 + CARD_TTL.as_millis() as u64);
+        assert_eq!(asked.answer.try_recv(), Ok(Outcome::NotAnswered));
+        assert!(table.enter(&run, demo("p1"), 2).is_empty());
+        // Any other card names no Project, and an answer for one does nothing to it.
+        let mut card = local_card();
+        card.grant = Some(Grant::Origin("https://example.com".into()));
+        let mut asked = table.ask(&run, Class::Act, card, None, 2);
+        assert!(matches!(
+            asked.card,
+            Some(ServerMessage::AgentConsentRequest { project: None, .. })
+        ));
+        assert!(table.allow_project(&asked.request_id, "A", 3).is_empty());
+        assert!(asked.answer.try_recv().is_err(), "it still waits");
     }
 }

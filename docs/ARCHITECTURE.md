@@ -1081,8 +1081,9 @@ id derived from its key and lists and targets only the calling agent's Workspace
 (`browser.result`), and after 10 s is `unconfirmed` and never resent. The window runs the page script in the
 isolated content world `perch-agent`, which the page can neither see nor call. A window that says
 `browser.own-scripts.v1` (the native one) runs only the page script it ships: the core sends it the verb and the
-script's JSON call (`args.call`), never code, and it refuses `bad_request` a call that does not fit the verb; a page with no live view answers
-`page_not_shown` and no view is made for it. The script never reads cookies, storage or secret fields' values, and
+script's JSON call (`args.call`), never code, and it refuses `bad_request` a call that does not fit the verb; a page the
+person opened that has no live view answers `page_not_shown` and no view is made for it (an agent's own page has one from
+the start, see below). The script never reads cookies, storage or secret fields' values, and
 the core drops them again. A `snapshot` or `text` shows about 20,000 characters and is cut and marked past that, never
 refused for its size (`console` and `network` print all that was kept, up to 256 KiB): `complete: false`, what was left out by kind and the next command. A cut `snapshot` shows the focused control, an
 open dialog, the controls and headings, then the rest while there is room; `--find` keeps matches with their row, and
@@ -1118,7 +1119,7 @@ WebKit gives no method or status for a page's own requests. Answers are checked,
 capped at 256 KiB and refused rather than cut, and labelled like reads. The hook reads nothing of a logged object (a
 read may run the page's getters or a Proxy's traps) and counts what its rate drops. A PDF loses its link annotations
 (PDFKit), whose addresses no read may show unredacted; like a picture it is refused when it would show another site's
-frame or a typed secret field (both count them again once WebKit made it, and answer `page_changed` on a change), and is made only of a page on screen. Safari's Web Inspector attaches
+frame or a typed secret field (both count them again once WebKit made it, and answer `page_changed` on a change), and is made only of a page on screen or one an agent opened. Safari's Web Inspector attaches
 only when the person turns on Settings > General > Browser (`browserWebInspector`, macOS 13.3 and later).
 
 **Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
@@ -1173,9 +1174,9 @@ the window before AppKit delivers it, and the window takes the keyboard back on 
 `type` and `select` check the field again before each write. `type` stops, saying `navigated` and `sent: unknown`, if a key it typed sent the page elsewhere. After an action the
 core waits at most 1 s, its snapshot included, for the page to settle and reports what changed (address, title, a download the window counted,
 new console errors, changed snapshot lines). `open` adds a browser tab through the shared tabs, split beside the
-agent's session when that is on screen, in a WebKit data store of its own that holds none of the person's logins; only
-windows that act are told its address (one that reports later is told then), so with none `open` answers `no_window`. A run keeps at most 2 such pages and a
-further `open` reuses the least recently used. `upload` reads the file through FileService inside the agent's
+agent's session when that is on screen, in the agents' WebKit data store, which holds none of the person's logins; only
+windows that act are told its address (one that reports later is told then), so with none `open` answers `no_window`. A run keeps at most 4 such pages and a
+further `open` reuses the least recently used; `close` ends one the run opened (the window that holds it agrees first, and refuses while the person uses it), and no other. `upload` reads the file through FileService inside the agent's
 Workspace (at most 5 MiB), and its card names the file's path there. Agent pages are never written to the window's
 saved state, so a client that restores it does not open them with the person's logins. On a page that is not local,
 every picture or PDF waits on a card for that site before anything is pictured ([DECISIONS](DECISIONS.md) 2026-12-01):
@@ -1183,6 +1184,40 @@ no page script can tell reliably whether a page has a closed shadow root, which 
 secret field from the counts above. An Allow covers that site's pictures and PDFs for the rest of the run (grant
 `pictures`, which reaches no page by itself); a picture of a page that moved to another site meanwhile, or for a run
 that ended or was stopped meanwhile, is given nothing. Local pages are pictured as before. What changed after an action is filtered by the run's grants at that moment.
+
+**An agent's page nobody looks at** (native `Browsers::background`, `browser/unseen.rs`, `keep_agent_pages`; capability
+`browser.background.v1` in `browser.pages`; [DECISIONS](DECISIONS.md) 2026-12-02). A page an agent opened is a normal tab
+in the strip with the agent's mark, and the window makes its view as the tab arrives, whether or not anything is drawn:
+`open` answers once the page is `live` in `browser.pages` and says whether it is on screen. It never takes the keyboard,
+the front tab or the app's activation (wry activates the app for each view it makes; that is held back for these, and a
+parked page's scripts cannot take the window's keyboard: WebKit's own switch). The Allow is checked again just before the
+tab is added and before the window makes the view, so a Stop while `open` waits opens nothing; one that comes before the
+page is live takes the tab out again and answers `stopped`, `sent: unknown`, as for any command that was already sent
+when the Stop came. A run opens one page at a time, so opens at once keep to the cap. `close` asks every window that has
+the page whether the person uses it there; a window that does not answer in time (it hangs, or went) does not keep it. When
+its tab leaves every strip the page ends, so nothing runs that the person cannot find. A page the person opened still
+gets its view when it is first shown. Off screen, the view is parked past the window's edge and not hidden, with WebKit's
+occlusion check off for it, because WebKit slows a hidden page's timers to about one a second and stops its animation
+frames. Parked, it runs at full speed while the window is on the screen, even fully covered; with the window hidden or
+minimised no animation frame runs and timers are slower, which `perch guide browser` says. Pictures
+and PDFs of it pass the same checks as any page's. A file panel, the microphone or the camera opens for it only within 2 s
+of the person's own input there. `open --fresh` gives the page a non-persistent store of its own (its key says so:
+`blank:agent-fresh-<hex>`), and its address travels as `fresh` without a `url`, so an older core opens nothing; other agents' pages share the Agent profile. ponytail: the cap is per run, and the pages of a
+run that ended stay live until somebody closes them; end them with the run if their memory is ever felt. Each costs about
+20 MB for a simple page, and 25 MB once for WebKit's helpers.
+
+**Local pages for a whole Project** (capability `agent.consent.project.v1` in `agent.consent.watch`). A card for local pages
+names the run's Project, and a window that offers it has a third answer, "Allow local pages in this Project until Perch
+quits" (`allow_project`); an older window is told of no Project and its `allow_project` is ignored. The card says that
+local means every port on this Mac. The answer is kept in memory twice, by the core (`Consents`: a run of that Project,
+sub-sessions too, is given the local pages grant as it first needs it, `enter`) and by the window that answered, which
+gives the sessions it lists in that Project the same grant (`admit`) and so checks every command as for any other Allow. A
+card that only another window shows is answered there, and a page that only another window has asks once more there: no
+window acts on an answer it did not see the person give, whatever the core says (as for every Allow). It never covers
+an upload, another site, a site's pictures or another Project. It ends when the window that gave it goes or loses its
+link, on Stop for any run of the Project or for all (also with none left), and by "Ask again" in Settings > General > Browser (`agent.consent.revoke` with
+`projectId`), with every grant it gave. Computer use asks through the same table and cards; this answer is for local pages
+only, and an app's "for this Project" answer would be another `Allowed` there, not a second store.
 
 **Who may answer a card** (`peer_signature.rs`, `server/agent_consent.rs`; [DECISIONS](DECISIONS.md) 2026-12-01). Only
 this exact build of the signed Perch app, over the consent socket: `consent.sock` in the core's daemon directory

@@ -6,7 +6,10 @@
 //! picks the element under a press with its details and picture, a press beside the page takes the keyboard back, and
 //! closing the last page ends its WebContent process. An agent's `fill` and `click` send a form without moving the
 //! window's first responder, its waits see text come, an element go and a button become enabled, a click on a button
-//! that reads something else does nothing, a very large page is read in part, and a page an agent opened keeps none of the person's cookies. The fixture's console,
+//! that reads something else does nothing, a very large page is read in part, and a page an agent opened keeps none of the person's cookies.
+//! Pages agents open while nobody looks load, are read, clicked, pictured and made a PDF of without a frame being drawn, the
+//! first responder moving or the app being brought forward; their file panels are refused, and two `--fresh` ones share no
+//! cookies. The fixture's console,
 //! requests and PDF are read as agents read them (its error, its 404 with the token redacted and no headers, the main
 //! document's status and a failed load). Everyday browsing: a page opens no popup without a click; a popup becomes a
 //! tab of its opener's workspace, keeps `window.opener` and may close itself, or closes when sent straight to a file
@@ -59,6 +62,22 @@ mod probe {
     unsafe impl Encode for Point {
         const ENCODING: Encoding =
             Encoding::Struct("CGPoint", &[Encoding::Double, Encoding::Double]);
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        origin: Point,
+        size: Point,
+    }
+    unsafe impl Encode for Rect {
+        const ENCODING: Encoding = Encoding::Struct(
+            "CGRect",
+            &[
+                Point::ENCODING,
+                Encoding::Struct("CGSize", &[Encoding::Double, Encoding::Double]),
+            ],
+        );
     }
 
     struct Host {
@@ -129,59 +148,64 @@ mod probe {
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let mut stream = stream;
-                let mut head = [0u8; 2048];
-                let n = stream.read(&mut head).unwrap_or(0);
-                let path = String::from_utf8_lossy(&head[..n])
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap_or("/")
-                    .to_string();
-                if path == "/redirect.bin" {
-                    let _ = write!(
+                // Each on its own thread: WebKit also opens connections it sends nothing on.
+                std::thread::spawn(move || {
+                    let mut stream = stream;
+                    let mut head = [0u8; 2048];
+                    let n = stream.read(&mut head).unwrap_or(0);
+                    let path = String::from_utf8_lossy(&head[..n])
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .to_string();
+                    if path == "/redirect.bin" {
+                        let _ = write!(
                         stream,
                         "HTTP/1.1 302 Found\r\nLocation: /moved.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     );
-                    continue;
-                }
-                if let Some(name) = ["probe.bin", "report.bin", "moved.bin"]
-                    .into_iter()
-                    .find(|name| path == format!("/{name}"))
-                {
-                    let body = "perch probe download";
-                    let _ = write!(
+                        return;
+                    }
+                    if let Some(name) = ["probe.bin", "report.bin", "moved.bin"]
+                        .into_iter()
+                        .find(|name| path == format!("/{name}"))
+                    {
+                        let body = "perch probe download";
+                        let _ = write!(
                         stream,
                         "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
-                    continue;
-                }
-                let (status, body) = if path.starts_with("/form") {
-                    ("200 OK", FORM.replace("PORT", &port.to_string()))
-                } else if path.starts_with("/act") {
-                    ("200 OK", ACT.to_string())
-                } else if path.starts_with("/done") {
-                    ("200 OK", "<title>Done</title>sent".to_string())
-                } else if path.starts_with("/frame") {
-                    ("200 OK", "<p>another origin's frame</p>".to_string())
-                } else if path.starts_with("/missing") {
-                    ("404 Not Found", "<title>Missing</title>missing".to_string())
-                } else if path.starts_with("/flood") {
-                    ("200 OK", FLOOD.to_string())
-                } else if path.starts_with("/opener-file") {
-                    ("200 OK", OPENER_FILE.to_string())
-                } else if path.starts_with("/opener") {
-                    ("200 OK", OPENER.to_string())
-                } else if path.starts_with("/popup") {
-                    ("200 OK", POPUP.to_string())
-                } else {
-                    ("200 OK", PROBE.to_string())
-                };
-                let _ = write!(
+                        return;
+                    }
+                    let (status, body) = if path.starts_with("/form") {
+                        ("200 OK", FORM.replace("PORT", &port.to_string()))
+                    } else if path.starts_with("/act") {
+                        ("200 OK", ACT.to_string())
+                    } else if path.starts_with("/unseen") {
+                        ("200 OK", UNSEEN.to_string())
+                    } else if path.starts_with("/done") {
+                        ("200 OK", "<title>Done</title>sent".to_string())
+                    } else if path.starts_with("/frame") {
+                        ("200 OK", "<p>another origin's frame</p>".to_string())
+                    } else if path.starts_with("/missing") {
+                        ("404 Not Found", "<title>Missing</title>missing".to_string())
+                    } else if path.starts_with("/flood") {
+                        ("200 OK", FLOOD.to_string())
+                    } else if path.starts_with("/opener-file") {
+                        ("200 OK", OPENER_FILE.to_string())
+                    } else if path.starts_with("/opener") {
+                        ("200 OK", OPENER.to_string())
+                    } else if path.starts_with("/popup") {
+                        ("200 OK", POPUP.to_string())
+                    } else {
+                        ("200 OK", PROBE.to_string())
+                    };
+                    let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nSet-Cookie: sid=c00kie\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
+                });
             }
         });
         port
@@ -190,6 +214,11 @@ mod probe {
     /// A form an agent fills in and sends.
     const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>\
         <label for=f><span role=button>Choose file</span></label><input id=f type=file hidden>";
+
+    /// A page for an agent while nobody looks: it asks for the keyboard as it loads, and one of its buttons for a file.
+    const UNSEEN: &str = "<title>Unseen</title><body style='margin:0;background:rgb(230,120,20)'><input autofocus>\
+        <button onclick=\"document.title = 'Pressed'\">Press</button><button onclick='f.click()'>Pick</button>\
+        <input id=f type=file hidden oncancel=\"document.title = 'No file'\" onchange=\"document.title = 'A file'\">";
 
     const PROBE: &str = "<title>Probe page</title><input autofocus><script>document.addEventListener('keydown', e => document.title = 'key ' + e.key);\
         for (const t of ['mousemove', 'mousedown', 'mouseup', 'click', 'pointermove', 'pointerdown', 'pointerup', 'mouseover'])\
@@ -270,6 +299,95 @@ mod probe {
             std::process::exit(1);
         }
         println!("browser_webkit: {what}");
+    }
+
+    static ACTIVATIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    static RESPONDERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// Counts every time a window's keyboard is to go to another view, and lets it.
+    unsafe fn count_responders() {
+        use objc2::runtime::{Imp, Sel};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        type Make = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool;
+        static THEIRS: AtomicUsize = AtomicUsize::new(0);
+        extern "C-unwind" fn make(window: *mut AnyObject, sel: Sel, to: *mut AnyObject) -> Bool {
+            unsafe {
+                let now: *mut AnyObject = msg_send![window, firstResponder];
+                if now != to {
+                    RESPONDERS.fetch_add(1, Ordering::Relaxed);
+                }
+                let theirs: Make = std::mem::transmute(THEIRS.load(Ordering::Relaxed));
+                theirs(window, sel, to)
+            }
+        }
+        let method = class!(NSWindow)
+            .instance_method(objc2::sel!(makeFirstResponder:))
+            .unwrap();
+        THEIRS.store(method.implementation() as usize, Ordering::Relaxed);
+        unsafe { method.set_implementation(std::mem::transmute::<Make, Imp>(make)) };
+    }
+
+    /// Counts what would bring this app forward, in place of doing it (nothing here may).
+    unsafe fn count_activations() {
+        use objc2::runtime::{Imp, Sel};
+        extern "C-unwind" fn activate(_: *mut AnyObject, _: Sel) {
+            ACTIVATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        extern "C-unwind" fn ignoring(_: *mut AnyObject, _: Sel, _: Bool) {
+            ACTIVATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let app = class!(NSApplication);
+        unsafe {
+            let plain: Imp =
+                std::mem::transmute(activate as extern "C-unwind" fn(*mut AnyObject, Sel));
+            let with: Imp =
+                std::mem::transmute(ignoring as extern "C-unwind" fn(*mut AnyObject, Sel, Bool));
+            for (name, imp) in [
+                (objc2::sel!(activate), plain),
+                (objc2::sel!(activateIgnoringOtherApps:), with),
+            ] {
+                if let Some(method) = app.instance_method(name) {
+                    method.set_implementation(imp);
+                }
+            }
+        }
+    }
+
+    /// The UI delegates' classes of the web views parked outside `window`, not hidden.
+    fn parked(window: &Window) -> Vec<String> {
+        let RawWindowHandle::AppKit(h) = HasWindowHandle::window_handle(window).unwrap().as_raw()
+        else {
+            unreachable!()
+        };
+        let mut found = Vec::new();
+        unsafe {
+            let mut left = vec![h.ns_view.as_ptr() as *mut AnyObject];
+            while let Some(view) = left.pop() {
+                let hidden: Bool = msg_send![view, isHidden];
+                if hidden.as_bool() {
+                    continue;
+                }
+                if (*view)
+                    .class()
+                    .instance_method(objc2::sel!(UIDelegate))
+                    .is_some()
+                {
+                    let frame: Rect = msg_send![view, frame];
+                    let delegate: *mut AnyObject = msg_send![view, UIDelegate];
+                    if frame.origin.x >= 20_000. && !delegate.is_null() {
+                        found.push((*delegate).class().name().to_string_lossy().into_owned());
+                    }
+                    continue;
+                }
+                let subviews: *mut AnyObject = msg_send![view, subviews];
+                let count: usize = msg_send![subviews, count];
+                for at in 0..count {
+                    left.push(msg_send![subviews, objectAtIndex: at]);
+                }
+            }
+        }
+        found
     }
 
     unsafe fn key(number: isize, base: &str, code: u16, cmd: bool) -> *mut AnyObject {
@@ -1173,6 +1291,98 @@ mod probe {
                         );
                         pages.borrow_mut().close(&opened);
                         handle.update(cx, |host, _, _| host.key = key.clone()).unwrap();
+                        // Pages agents open while nobody looks at them: live without a frame drawn, and Perch is not brought
+                        // forward, shown or given their keyboard.
+                        {
+                            use std::sync::atomic::Ordering;
+                            unsafe {
+                                count_activations();
+                                count_responders();
+                            }
+                            let before = responder(cx);
+                            RESPONDERS.store(0, Ordering::Relaxed);
+                            let of = |name: &str| format!("w1\n\0browser\n{}{name}", rules::AGENT_TAB);
+                            let (unseen, fresh, other) = (of("0a1b"), of("fresh-0a1c"), of("fresh-0a1d"));
+                            for (key, path) in [(&unseen, "/unseen"), (&fresh, "/done"), (&other, "/done")] {
+                                pages.borrow_mut().ensure(key, &form.replace("/form", path));
+                                check("an agent's page is live before any frame is drawn", pages.borrow_mut().background(key));
+                            }
+                            macro_rules! titled {
+                                ($key:expr, $title:expr) => {{
+                                    let deadline = Instant::now() + Duration::from_secs(15);
+                                    while pages.borrow().meta($key).title != $title && Instant::now() < deadline {
+                                        pages.borrow_mut().poll();
+                                        while let Ok((k, event)) = rx.try_recv() {
+                                            pages.borrow_mut().on_event(&k, event);
+                                        }
+                                        pages.borrow_mut().keep_keyboard_out();
+                                        pause(100).await;
+                                    }
+                                    pages.borrow().meta($key).title == $title
+                                }};
+                            }
+                            check("an unseen page loads", titled!(&unseen, "Unseen"));
+                            let on_screen = |key: &String| pages.borrow().report(std::slice::from_ref(key))[0].on_screen;
+                            check("and is never on screen", !on_screen(&unseen));
+                            let views = handle.update(cx, |_, window, _| parked(window)).unwrap();
+                            check(
+                                "its view is outside the window, not hidden, with Perch's word on file panels",
+                                views.len() == 3 && views.iter().all(|delegate| delegate == "PerchUnaskedWatch"),
+                            );
+                            pages
+                                .borrow_mut()
+                                .command(&unseen, "b1", "snapshot", script(json!({ "verb": "snapshot", "interactive": true }), None).as_deref())
+                                .unwrap();
+                            let seen = answer(&mut rx, &pages, &exec, "b1").await.expect("a snapshot of an unseen page");
+                            let doc = seen["doc"].as_str().unwrap_or_default().to_string();
+                            let origin = rules::origin(&form).unwrap();
+                            for (name, title) in [("Press", "Pressed"), ("Pick", "No file")] {
+                                let node = seen["nodes"].as_array().into_iter().flatten().find(|n| n["name"] == name).expect("a button");
+                                let said = rules::Said { role: node["role"].as_str().unwrap().into(), name: name.into() };
+                                let body = json!({ "verb": "click", "ref": node["ref"] });
+                                let click = rules::action_script(&rules::parse_request(&body).unwrap(), Some((&doc, &said)), &origin, None, true, None);
+                                let call = json!({ "call": rules::call_of(&click.unwrap()).unwrap() });
+                                pages.borrow_mut().agent_command(&unseen, name, "click", &call).unwrap();
+                                let clicked = answer(&mut rx, &pages, &exec, name).await;
+                                check(
+                                    &format!("an unseen page is clicked ({name}: {title})"),
+                                    clicked.is_ok_and(|answer| answer["ok"] == json!(true)) && titled!(&unseen, title),
+                                );
+                            }
+                            pages.borrow_mut().command(&unseen, "b2", "shot", script(json!({ "verb": "shot" }), None).as_deref()).unwrap();
+                            let shot = answer(&mut rx, &pages, &exec, "b2").await.expect("a picture of an unseen page");
+                            let bytes = png(&shot);
+                            let side = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+                            let shown = image::load_from_memory(&bytes).unwrap().to_rgb8().get_pixel(1000, 1500).0;
+                            println!("browser_webkit: unseen picture {}x{} {shown:?}", side(16), side(20));
+                            check(
+                                "an unseen page is pictured at a usual window's size, with what it shows",
+                                side(16) >= 1280 && side(16) * 800 == side(20) * 1280 && shown[0] > 180 && shown[2] < 80,
+                            );
+                            pages.borrow_mut().command(&unseen, "b3", "pdf", script(json!({ "verb": "pdf" }), None).as_deref()).unwrap();
+                            let pdf = answer(&mut rx, &pages, &exec, "b3").await.expect("a PDF of an unseen page");
+                            check("and made a PDF of", pdf["pdf"].as_str().is_some_and(|pdf| pdf.len() > 1000));
+                            // A fresh page's cookies are in no other page: not the Agent profile's, not another fresh one's.
+                            check("fresh pages load", titled!(&fresh, "Done") && titled!(&other, "Done"));
+                            let mut jars = Vec::new();
+                            for (key, cookie) in [(&unseen, "shared=1"), (&fresh, "fresh=1"), (&other, "")] {
+                                let read = format!("document.cookie = '{cookie}'; JSON.stringify({{ ok: true, cookie: document.cookie }})");
+                                pages.borrow_mut().command(key, cookie, "text", Some(&read)).unwrap();
+                                let jar = answer(&mut rx, &pages, &exec, cookie).await.expect("cookies");
+                                jars.push(jar["cookie"].as_str().unwrap_or_default().to_string());
+                            }
+                            println!("browser_webkit: cookies of unseen pages {jars:?}");
+                            check(
+                                "two fresh pages share no cookies, nor have the Agent profile's",
+                                jars[0].contains("shared=1") && jars[1].contains("fresh=1") && !jars[1].contains("shared")
+                                    && !jars[2].contains("fresh=1") && !jars[2].contains("shared"),
+                            );
+                            check("unseen pages never move the window's first responder", RESPONDERS.load(Ordering::Relaxed) == 0 && responder(cx) == before);
+                            check("nor bring Perch forward", ACTIVATIONS.load(Ordering::Relaxed) == 0);
+                            for key in [&unseen, &fresh, &other] {
+                                pages.borrow_mut().close(key);
+                            }
+                        }
                         redraw(cx, false);
                         // A 404 document, then a load that never comes: both reach `network`.
                         let missing = form.replace("/form", "/missing?token=abc");

@@ -11,18 +11,24 @@
 //! too, where the click happens, because `core.json` and the app bundle belong to the user and an agent could point it
 //! at a core of its own: it keeps the grants the person gave here by Allow ([`Consent::give`]) and refuses an agent's
 //! command on its pages without one ([`Consent::permits`]), whatever a core says it granted. Stop clears them first.
+//! An Allow for a whole Project's local pages is kept here the same way, in memory only ([`Consent::give_project`]): a
+//! run of that Project is then given its local pages as if the person had allowed it ([`Consent::admit`]), so one check
+//! serves both. It goes with the window, Stop on a run of the Project, Settings > General > Browser, or the link.
 //! While the consent link to the checked core (`client::listener_is_core`) is down, nothing acts on its pages and the
 //! agent bar says Stop can't reach the core. Cards and grants come only over that link; a page an agent opens loads
 //! only on an Allow given here, and a new connection, which may be another core, clears them.
 
 use super::*;
 use perch_core::agent_consent::{covers, Grant};
-use perch_core::protocol::{ConsentGrant, ConsentTarget, ServerMessage};
+use perch_core::protocol::{ConsentGrant, ConsentProject, ConsentTarget, ServerMessage};
 use std::collections::{BTreeSet, VecDeque};
 
 /// What the agent bar and Stop say while this window has no checked link to the core.
 const UNREACHABLE: &str =
     "Stop can't reach the core, and no agent acts on this window's pages until it can";
+
+/// The third answer of a local page's card.
+const ALLOW_PROJECT: &str = "Allow local pages in this Project until Perch quits";
 
 /// Most recent agent actions an agent bar keeps per page.
 const HISTORY: usize = 5;
@@ -43,6 +49,17 @@ struct Given {
     grant: Option<Grant>,
     /// An upload's site: one upload there.
     upload: Option<String>,
+    /// The core listed it.
+    confirmed: bool,
+    /// The Project whose answer gave it ([`Consent::admit`]): it ends with that.
+    project: Option<String>,
+}
+
+/// A Project the person allowed local pages in this window.
+#[derive(Clone, Debug)]
+struct AllowedProject {
+    request_id: String,
+    project: ConsentProject,
     /// The core listed it.
     confirmed: bool,
 }
@@ -111,6 +128,17 @@ pub(super) struct Card {
     pub expires_at: u64,
     /// What an Allow grants, as the window records it ([`Consent::give`]) and the card says it ([`scope`]).
     pub target: ConsentTarget,
+    /// The Project it may be answered for.
+    pub project: Option<ConsentProject>,
+}
+
+/// The person's answer to a card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    NotNow,
+    Allow,
+    /// Local pages, for the card's whole Project.
+    Project,
 }
 
 /// What the core said of agent consent and agents' pages, as this window shows it.
@@ -130,6 +158,8 @@ pub(super) struct Consent {
     placed: std::rc::Rc<std::cell::RefCell<Option<Placed>>>,
     /// The grants the person gave in this window.
     given: Vec<Given>,
+    /// The Projects the person allowed local pages in this window.
+    projects: Vec<AllowedProject>,
     /// The consent link to the checked core is up (`Update::ConsentLinked`), not merely a core's word.
     pub linked: bool,
 }
@@ -145,8 +175,71 @@ impl Consent {
         self.stopped.clear();
         // Stop can't reach the core: nothing acts on this window's pages until the link is back.
         self.given.clear();
+        self.projects.clear();
         self.linked = false;
         had
+    }
+
+    /// The Projects allowed local pages here, oldest first, for Settings.
+    pub fn allowed_projects(&self) -> impl Iterator<Item = &ConsentProject> {
+        self.projects.iter().map(|allowed| &allowed.project)
+    }
+
+    /// Allow on card `request_id` for its whole Project: this window's own record of it. Nothing for a card that is not
+    /// about local pages or names no Project, or while the link to the checked core is down.
+    fn give_project(&mut self, request_id: &str) {
+        if !self.linked {
+            return;
+        }
+        let card = self.cards.iter().find(|card| card.request_id == request_id);
+        let Some((card, project)) = card
+            .filter(|card| card.target.kind == "local_pages")
+            .and_then(|card| Some((card, card.project.clone()?)))
+        else {
+            return;
+        };
+        let session = card.session_id.clone();
+        self.projects
+            .retain(|allowed| allowed.project.id != project.id);
+        let id = project.id.clone();
+        self.projects.push(AllowedProject {
+            request_id: request_id.to_string(),
+            project,
+            confirmed: false,
+        });
+        self.admit(&session, Some(&id));
+    }
+
+    /// `session` is about to use a page of Project `project`: it has its local pages when the person allowed them to the
+    /// whole Project here.
+    pub(super) fn admit(&mut self, session: &str, project: Option<&str>) {
+        let Some(allowed) = self
+            .projects
+            .iter()
+            .find(|allowed| Some(allowed.project.id.as_str()) == project)
+        else {
+            return;
+        };
+        let has =
+            |given: &Given| given.session_id == session && given.grant == Some(Grant::LocalPages);
+        if self.given.iter().any(has) {
+            return;
+        }
+        self.given.push(Given {
+            request_id: allowed.request_id.clone(),
+            session_id: session.to_string(),
+            grant: Some(Grant::LocalPages),
+            upload: None,
+            confirmed: false,
+            project: Some(allowed.project.id.clone()),
+        });
+    }
+
+    /// The answer for Project `id` ends here, with what it gave.
+    fn end_project(&mut self, id: &str) {
+        self.projects.retain(|allowed| allowed.project.id != id);
+        self.given
+            .retain(|given| given.project.as_deref() != Some(id));
     }
 
     /// Allow on card `request_id`: this window's own record of what it grants, from the card's target. Nothing while the
@@ -172,6 +265,7 @@ impl Consent {
             grant,
             upload,
             confirmed: false,
+            project: None,
         });
     }
 
@@ -278,6 +372,7 @@ impl Consent {
                 allow_label,
                 expires_at,
                 target,
+                project,
                 ..
             } => {
                 if self.cards.iter().any(|card| &card.request_id == request_id) {
@@ -292,6 +387,8 @@ impl Consent {
                     allow_label: allow_label.clone(),
                     expires_at: *expires_at,
                     target: target.clone(),
+                    // Only local pages are allowed to a whole Project.
+                    project: project.clone().filter(|_| target.kind == "local_pages"),
                 });
                 true
             }
@@ -302,12 +399,28 @@ impl Consent {
                 // Answered otherwise (another window's Not now, the time up, Stop): this window's Allow grants nothing.
                 if outcome != "allowed" {
                     self.given.retain(|given| &given.request_id != request_id);
+                    self.projects
+                        .retain(|allowed| &allowed.request_id != request_id);
                 }
                 let before = self.cards.len();
                 self.cards.retain(|card| &card.request_id != request_id);
                 before != self.cards.len()
             }
-            ServerMessage::AgentConsentGrants { grants } => {
+            ServerMessage::AgentConsentGrants { grants, projects } => {
+                let on =
+                    |allowed: &AllowedProject| projects.iter().any(|p| p.id == allowed.project.id);
+                for allowed in &mut self.projects {
+                    allowed.confirmed |= on(allowed);
+                }
+                let ended: Vec<String> = self
+                    .projects
+                    .iter()
+                    .filter(|allowed| allowed.confirmed && !on(allowed))
+                    .map(|allowed| allowed.project.id.clone())
+                    .collect();
+                for id in ended {
+                    self.end_project(&id);
+                }
                 // What the person allowed here lasts while the core lists it, once it has.
                 let listed = |given: &Given| {
                     given.grant.as_ref().is_some_and(|grant| {
@@ -372,6 +485,7 @@ impl Consent {
                 // the same core.
                 self.stopped.clear();
                 self.given.clear();
+                self.projects.clear();
                 // Its consent link opens anew and is checked again.
                 self.linked = false;
                 had
@@ -446,18 +560,28 @@ impl Consent {
     }
 }
 
-/// What an Allow on a card for `target` lets the agent do, in the window's own words: a core writes the card's title
-/// and detail, but what this window records on Allow is this ([`Consent::give`]).
-fn scope(target: &ConsentTarget) -> String {
+/// What an Allow on a card for `target` lets the agent do, and its answer for `project`, in the window's own words: a
+/// core writes the card's title and detail, but what this window records is this ([`Consent::give`],
+/// [`Consent::give_project`]).
+fn scope(target: &ConsentTarget, project: Option<&ConsentProject>) -> String {
     let site = target.origin.as_deref().unwrap_or("this site");
-    match target.kind.as_str() {
-        "local_pages" => "Allow lets it use your local pages (localhost) in this run.".into(),
+    let run = match target.kind.as_str() {
+        "local_pages" => {
+            "Allow lets it use your local pages (localhost, any port) in this run.".into()
+        }
         "origin" => format!("Allow lets it read and act on pages of {site} in this run."),
         "pictures" => {
             format!("Allow lets it take pictures and PDFs of pages of {site} in this run.")
         }
         "upload" => format!("Allow lets it upload this one file to {site}."),
         _ => "Allow grants nothing this window knows.".into(),
+    };
+    match project {
+        Some(project) => format!(
+            "{run} Allowed in this Project, every agent in {} may use them without asking, until Perch quits or you press Stop.",
+            project.name
+        ),
+        None => run,
     }
 }
 
@@ -497,35 +621,63 @@ impl Workspace {
 
     /// A message of the consent family, an agent's page or its activity: kept and drawn.
     pub(super) fn on_agent_consent(&mut self, message: &ServerMessage, cx: &mut Context<Self>) {
-        // An opened page starts at the agent's address when its tab arrives (`browser_frame`), in a store of its own
+        // An opened page starts at the agent's address when its tab arrives (`keep_agent_pages`), in the agents' store
         // (`view.rs`). Whether it will is answered, so a refused `open` makes the core ask the person again.
         if let ServerMessage::BrowserAgentOpen {
             key,
             workspace_id,
             session_id,
             url,
-            request_id: Some(request_id),
+            request_id,
         } = message
         {
-            let will = self.consent.opens(key, workspace_id, session_id, url);
-            let answer = will
-                .map(|()| serde_json::Value::Null)
-                .map_err(str::to_string);
-            self.send_to_core(crate::client::browser_result_frame(request_id, answer), cx);
+            self.admit(session_id, workspace_id, cx);
+            if let Some(request_id) = request_id {
+                let will = self.consent.opens(key, workspace_id, session_id, url);
+                let answer = will
+                    .map(|()| serde_json::Value::Null)
+                    .map_err(str::to_string);
+                self.send_to_core(crate::client::browser_result_frame(request_id, answer), cx);
+            }
         }
         if self.consent.apply(message) {
             cx.notify();
         }
     }
 
-    /// The person's answer to card `request_id`; the core takes the first answer from any window. A click before the
-    /// card stood still for [`SETTLE`] answers nothing.
+    /// `session` is about to use a page of workspace `workspace`: it has the local pages of its Project when the person
+    /// allowed them ([`Consent::admit`]). Its own Project, as this window lists it, and the page's: a session of another
+    /// one, or one the window does not know, asks on a card.
+    pub(super) fn admit(&mut self, session: &str, workspace: &str, cx: &App) {
+        let store = &self.sidebar.read(cx).model().store;
+        let listed = store.sessions.iter().find(|s| s.id == session);
+        let own = listed.and_then(|s| {
+            let of = |workspace: &String| self.project_of(workspace, cx);
+            s.workspace_id
+                .as_ref()
+                .and_then(of)
+                .or(s.project_id.clone())
+        });
+        if own.is_some() && own == self.project_of(workspace, cx) {
+            self.consent.admit(session, own.as_deref());
+        }
+    }
+
+    /// The Project of workspace `workspace`.
+    fn project_of(&self, workspace: &str, cx: &App) -> Option<String> {
+        let store = &self.sidebar.read(cx).model().store;
+        let found = store.workspaces.iter().find(|w| w.id == workspace);
+        found.map(|w| w.project_id.clone())
+    }
+
     /// A click the person aimed at a card they could see: not the one that brought Perch to the front.
     fn seen_click(event: &gpui::ClickEvent, window: &Window) -> bool {
         !event.first_focus() && window.is_window_active()
     }
 
-    fn answer_consent(&mut self, request_id: &str, allow: bool, cx: &mut Context<Self>) {
+    /// The person's answer to card `request_id`; the core takes the first answer from any window. A click before the
+    /// card stood still for [`SETTLE`] answers nothing.
+    fn answer_consent(&mut self, request_id: &str, answer: Answer, cx: &mut Context<Self>) {
         if !Placed::settled(
             self.consent.placed.borrow().as_ref(),
             request_id,
@@ -533,15 +685,50 @@ impl Workspace {
         ) {
             return;
         }
-        if allow {
-            self.consent.give(request_id);
-        }
-        self.send_to_core(crate::client::consent_answer_frame(request_id, allow), cx);
+        let answer = match answer {
+            Answer::NotNow => "not_now",
+            Answer::Allow => {
+                self.consent.give(request_id);
+                "allow"
+            }
+            Answer::Project => {
+                self.consent.give_project(request_id);
+                "allow_project"
+            }
+        };
+        self.send_to_core(crate::client::consent_answer_frame(request_id, answer), cx);
     }
 
-    /// Stop: the grants of these sessions end at once.
+    /// The Projects allowed local pages here (`[{id, name}]`), for Settings.
+    pub fn local_access(&self) -> Value {
+        json!(self.consent.allowed_projects().collect::<Vec<_>>())
+    }
+
+    /// Settings > General > Browser: the answer for Project `id` ends, here first.
+    pub(super) fn end_local_access(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.consent.end_project(id);
+        self.send_to_core(crate::client::consent_end_project_frame(id), cx);
+        cx.notify();
+    }
+
+    /// Stop: the grants of these sessions end at once, and their Projects' answers.
     fn stop_agents(&mut self, sessions: &[String], cx: &mut Context<Self>) {
         // This window's own grants first, then the core; commands for them already on their way run nothing here.
+        let workspaces: Vec<String> = {
+            let store = &self.sidebar.read(cx).model().store;
+            let listed = store.sessions.iter().filter(|s| sessions.contains(&s.id));
+            let granted = self.consent.grants.iter();
+            let granted = granted.filter(|g| sessions.contains(&g.session_id));
+            listed
+                .filter_map(|s| s.workspace_id.clone())
+                .chain(granted.map(|g| g.workspace_id.clone()))
+                .collect()
+        };
+        for workspace in workspaces {
+            if let Some(project) = self.project_of(&workspace, cx) {
+                self.consent.end_project(&project);
+            }
+        }
         self.consent
             .given
             .retain(|given| !sessions.contains(&given.session_id));
@@ -561,13 +748,11 @@ impl Workspace {
             return None;
         }
         // This window's own grants first: nothing acts on its pages from here on, whatever the core hears.
+        let projects = !self.consent.projects.is_empty();
         self.consent.given.clear();
+        self.consent.projects.clear();
         if !self.consent.linked {
             return Some(Err(format!("{UNREACHABLE}.")));
-        }
-        // Grants and cards come only from a core that speaks `agent.consent.v1`: with none, nothing to stop.
-        if self.consent.grants.is_empty() && self.consent.cards.is_empty() {
-            return Some(Err("No agent may use pages now.".into()));
         }
         let every: Vec<String> = self
             .consent
@@ -576,7 +761,11 @@ impl Workspace {
             .map(|g| g.session_id.clone())
             .collect();
         self.consent.stopped.extend(every);
+        // The core hears it whatever is listed here: a Project's answer, given in any window, outlives the runs that used it.
         self.send_to_core(crate::client::consent_revoke_frame(None), cx);
+        if !projects && self.consent.grants.is_empty() && self.consent.cards.is_empty() {
+            return Some(Err("No agent may use pages now.".into()));
+        }
         Some(Ok(()))
     }
 
@@ -595,9 +784,10 @@ impl Workspace {
             .filter(|c| c.expires_at > now)
             .count()
             .saturating_sub(1);
-        let id = card.request_id.clone();
-        let button = |name: &'static str, label: String, primary: bool| {
-            div()
+        let button = |name: &'static str, label: &str, answer: Answer| {
+            let (id, label) = (card.request_id.clone(), label.to_string());
+            let primary = answer == Answer::Allow;
+            let button = div()
                 .id(gpui::ElementId::Name(format!("{name}-{id}").into()))
                 .role(gpui::Role::Button)
                 .aria_label(label.clone())
@@ -613,8 +803,17 @@ impl Workspace {
                     b.text_color(tokens.text).hover(|b| b.bg(tokens.surface_1))
                 })
                 .child(label)
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if Self::seen_click(event, window) {
+                            this.answer_consent(&id, answer, cx)
+                        }
+                    }),
+                )
+                .into_any_element();
+            gpui_shell::probe_wrap(name.into(), Default::default(), button)
         };
-        let (no, yes, drawn) = (id.clone(), id.clone(), id.clone());
+        let drawn = card.request_id.clone();
         let placed = self.consent.placed.clone();
         Some(
             div()
@@ -653,7 +852,9 @@ impl Workspace {
                 .rounded(px(8.))
                 .bg(tokens.surface_0)
                 .flex()
-                .items_center()
+                // The Project's answer is a sentence: its card has the buttons in a row of their own.
+                .when(card.project.is_none(), |card| card.items_center())
+                .when(card.project.is_some(), |card| card.flex_col())
                 .gap_3()
                 .child(
                     div()
@@ -678,7 +879,7 @@ impl Workspace {
                             div()
                                 .text_xs()
                                 .text_color(tokens.text)
-                                .child(scope(&card.target)),
+                                .child(scope(&card.target, card.project.as_ref())),
                         )
                         .when(more > 0, |d| {
                             d.child(
@@ -689,32 +890,18 @@ impl Workspace {
                             )
                         }),
                 )
-                .child(gpui_shell::probe_wrap(
-                    "consent-not-now".into(),
-                    Default::default(),
-                    button("consent-not-now", "Not now".into(), false)
-                        .on_click(
-                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                                if Self::seen_click(event, window) {
-                                    this.answer_consent(&no, false, cx)
-                                }
-                            }),
-                        )
-                        .into_any_element(),
-                ))
-                .child(gpui_shell::probe_wrap(
-                    "consent-allow".into(),
-                    Default::default(),
-                    button("consent-allow", card.allow_label.clone(), true)
-                        .on_click(
-                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                                if Self::seen_click(event, window) {
-                                    this.answer_consent(&yes, true, cx)
-                                }
-                            }),
-                        )
-                        .into_any_element(),
-                ))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .gap_3()
+                        .child(button("consent-not-now", "Not now", Answer::NotNow))
+                        .children(card.project.as_ref().map(|_| {
+                            button("consent-allow-project", ALLOW_PROJECT, Answer::Project)
+                        }))
+                        .child(button("consent-allow", &card.allow_label, Answer::Allow)),
+                )
                 .into_any_element(),
         )
     }
@@ -836,6 +1023,7 @@ mod tests {
             detail: "d".into(),
             allow_label: "Allow local pages".into(),
             expires_at,
+            project: None,
         }
     }
 
@@ -871,6 +1059,7 @@ mod tests {
                 },
                 since: 1,
             }],
+            projects: vec![],
         });
         // Until the checked core's consent link is up, the bar says Stop can't reach it.
         let (text, _) = consent.bar(key, "w1", "http://localhost:3000/").unwrap();
@@ -933,7 +1122,10 @@ mod tests {
             vec!["s1".to_string()],
             "Stop is offered on a drawer page too"
         );
-        consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![],
+            projects: vec![],
+        });
         assert_eq!(
             consent.bar(key, "w1", "http://localhost:3000/"),
             Some((
@@ -950,6 +1142,7 @@ mod tests {
             grant: Some(Grant::Origin("https://example.com".into())),
             upload: None,
             confirmed: false,
+            project: None,
         });
         consent.apply(&ServerMessage::BrowserAgentOpen {
             key: opened.into(),
@@ -988,6 +1181,7 @@ mod tests {
                 // Pictures of a site reach no page by themselves.
                 grant("s4", "omp", "pictures", Some("http://localhost:3000")),
             ],
+            projects: vec![],
         });
         consent.apply(&ServerMessage::BrowserActivity {
             page_id: perch_core::browser_agent::page_id(key),
@@ -1022,9 +1216,13 @@ mod tests {
         consent.stopped.insert("s1".into());
         consent.stopped.insert("s2".into());
         // Grants come over the consent socket, which commands do not: even ones that lack the session release nothing.
-        consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![],
+            projects: vec![],
+        });
         consent.apply(&ServerMessage::AgentConsentGrants {
             grants: vec![grant("s2")],
+            projects: vec![],
         });
         assert_eq!(consent.stopped.len(), 2, "grants are on another channel");
         // The core's answer to a Stop, behind every command it sent before.
@@ -1035,6 +1233,7 @@ mod tests {
         consent.stopped.insert("s1".into());
         consent.apply(&ServerMessage::AgentConsentGrants {
             grants: vec![grant("s1")],
+            projects: vec![],
         });
         consent.apply(&stopped(None));
         assert!(consent.stopped.is_empty(), "a Stop of every run");
@@ -1112,6 +1311,7 @@ mod tests {
                 detail: "d".into(),
                 allow_label: "Allow".into(),
                 expires_at: u64::MAX,
+                project: None,
             };
         let bank = "https://bank.test/account";
         let mut consent = Consent::default();
@@ -1128,6 +1328,7 @@ mod tests {
                 target: Grant::Origin("https://bank.test".into()).target(),
                 since: 1,
             }],
+            projects: vec![],
         });
         for verb in [
             "click", "type", "snapshot", "text", "shot", "goto", "upload", "evaluate",
@@ -1183,7 +1384,10 @@ mod tests {
         });
         assert!(!may(&consent, "shot", bank, None));
         // The core listed it, then no longer does (the run ended): gone here too.
-        consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![],
+            projects: vec![],
+        });
         assert!(may(&consent, "click", bank, None), "not yet listed: kept");
         consent.apply(&ServerMessage::AgentConsentGrants {
             grants: vec![ConsentGrant {
@@ -1193,8 +1397,12 @@ mod tests {
                 target: Grant::Origin("https://bank.test".into()).target(),
                 since: 1,
             }],
+            projects: vec![],
         });
-        consent.apply(&ServerMessage::AgentConsentGrants { grants: vec![] });
+        consent.apply(&ServerMessage::AgentConsentGrants {
+            grants: vec![],
+            projects: vec![],
+        });
         assert!(!may(&consent, "click", bank, None), "listed, then not");
         // A page an agent opens loads only where the person allowed that run in this window.
         let agent_page = "w1\n\0browser\nblank:agent-0a1b2c3d";
@@ -1256,5 +1464,100 @@ mod tests {
         assert!(consent.lost());
         assert!(!may(&consent, "click", bank, None));
         assert!(!consent.linked);
+    }
+
+    #[test]
+    fn a_projects_answer_lets_its_runs_use_local_pages_here_until_it_ends() {
+        let local = "http://localhost:3000/";
+        let shop = || ConsentProject {
+            id: "p1".into(),
+            name: "Shop".into(),
+        };
+        let told = |projects: Vec<ConsentProject>| ServerMessage::AgentConsentGrants {
+            grants: vec![],
+            projects,
+        };
+        let asked = |project: Option<ConsentProject>| {
+            let mut message = request("c1", u64::MAX);
+            if let ServerMessage::AgentConsentRequest { project: of, .. } = &mut message {
+                *of = project;
+            }
+            message
+        };
+        let allowed = || {
+            let mut consent = Consent {
+                linked: true,
+                ..Default::default()
+            };
+            consent.apply(&asked(Some(shop())));
+            consent.give_project("c1");
+            consent
+        };
+        // Whether `session`, about to use a page of Project `project`, may `verb` there.
+        let may = |consent: &mut Consent, session: &str, project: &str, verb: &str, url: &str| {
+            consent.admit(session, Some(project));
+            consent.permits(Some(session), verb, url, None).is_ok()
+        };
+        let mut consent = allowed();
+        assert!(
+            may(&mut consent, "s1", "p1", "click", local),
+            "the run that asked"
+        );
+        assert!(
+            may(&mut consent, "s2", "p1", "click", local),
+            "a sub-session of the Project"
+        );
+        assert!(consent.permits(Some("s2"), "open", "", Some(local)).is_ok());
+        assert!(
+            !may(&mut consent, "s3", "p2", "click", local),
+            "another Project's run"
+        );
+        for (verb, url) in [
+            ("click", "https://bank.test/"),
+            ("upload", local),
+            ("shot", "https://bank.test/"),
+        ] {
+            assert!(
+                !may(&mut consent, "s2", "p1", verb, url),
+                "{verb} on {url} still asks"
+            );
+        }
+        // The core lists it, then no longer does (Stop or Settings in another window): it ends here too.
+        consent.apply(&told(vec![shop()]));
+        assert!(may(&mut consent, "s2", "p1", "click", local));
+        consent.apply(&told(vec![]));
+        assert!(
+            !may(&mut consent, "s2", "p1", "click", local),
+            "with what it gave"
+        );
+        assert_eq!(consent.allowed_projects().count(), 0);
+        // Settings ends it here, whatever the core hears.
+        let mut consent = allowed();
+        consent.end_project("p2");
+        assert!(may(&mut consent, "s1", "p1", "click", local));
+        consent.end_project("p1");
+        assert!(!may(&mut consent, "s1", "p1", "click", local));
+        // The link to the core, a new connection, and a card that closed otherwise.
+        let mut consent = allowed();
+        consent.lost();
+        consent.linked = true;
+        assert!(
+            !may(&mut consent, "s1", "p1", "click", local),
+            "the link went"
+        );
+        let mut consent = allowed();
+        consent.apply(&ServerMessage::AgentConsentClosed {
+            request_id: "c1".into(),
+            outcome: "not_answered".into(),
+        });
+        assert!(!may(&mut consent, "s1", "p1", "click", local), "too late");
+        // A card without a Project, and one that is not about local pages, give none.
+        let mut consent = Consent {
+            linked: true,
+            ..Default::default()
+        };
+        consent.apply(&asked(None));
+        consent.give_project("c1");
+        assert!(!may(&mut consent, "s1", "p1", "click", local));
     }
 }

@@ -32,6 +32,9 @@ pub const OWN_SCRIPTS_CAPABILITY: &str = "browser.own-scripts.v1";
 /// A window whose page script checks that a ref still reads as the agent was shown it, and looks for what a wait names.
 /// An older one would leave both out without a word, so it is sent no action on a ref and no such wait.
 pub const CHECKS_CAPABILITY: &str = "browser.checks.v1";
+/// A window that keeps agents' pages live out of sight: it makes one as its tab is added, gives a fresh one a store of its
+/// own, and says whether the person is using one before it is closed. An older one makes no view until a page is shown.
+pub const BACKGROUND_CAPABILITY: &str = "browser.background.v1";
 /// The isolated content world the page script runs in.
 pub const WORLD: &str = "perch-agent";
 /// The page script, called with one request object.
@@ -51,8 +54,9 @@ pub const QUIET_WAIT: Duration = Duration::from_secs(5);
 pub const QUIET: Duration = Duration::from_secs(2);
 /// How long an action waits for its page to settle before reporting what changed.
 pub const SETTLE: Duration = Duration::from_secs(1);
-/// Most live pages one run opened with `open`; a further `open` navigates the least recently used.
-pub const OPEN_MAX: usize = 2;
+/// Most live pages one run opened with `open`; a further `open` takes the place of the least recently used. Each costs about
+/// 20 MB for a small page and as much as its app needs past that (docs/TESTING.md).
+pub const OPEN_MAX: usize = 4;
 /// The longest wait, and `wait --shown`'s default (any other's is `agent_answer::WAIT_DEFAULT`).
 pub const WAIT_MAX: Duration = shape::WAIT_MAX;
 pub const WAIT_DEFAULT: Duration = Duration::from_secs(30);
@@ -71,17 +75,26 @@ pub const VIEWPORTS: [(&str, u32, u32); 3] = [
 pub const VIEWPORT_SIDE: std::ops::RangeInclusive<u32> = 200..=4096;
 /// Most lines of a snapshot an action's effects list, each way.
 pub const EFFECT_LINES: usize = 100;
-/// What follows `<workspace>\n\0browser\n` in the tab id of a page an agent opened: the window gives such a page a
-/// WebKit data store of its own that keeps nothing.
+/// What follows `<workspace>\n\0browser\n` in the tab id of a page an agent opened: the window keeps such a page in the
+/// agents' own WebKit data store, never the person's.
 pub const AGENT_TAB: &str = "blank:agent-";
+/// What follows [`AGENT_TAB`] in one opened with `--fresh`: a data store for that page alone, which keeps nothing. A
+/// window that does not know it makes no such page.
+pub const FRESH: &str = "fresh-";
+
+/// Whether `key` is that of a page an agent opened with `--fresh`.
+pub fn is_fresh_key(key: &str) -> bool {
+    key.contains(&format!("\n\0browser\n{AGENT_TAB}{FRESH}"))
+}
 
 /// Whether `key` is the key of a page an agent opened in workspace `workspace`: `{workspace}\n\0browser\n` then
-/// [`AGENT_TAB`] then hex, as `open` makes them. No other page is made for an agent, so none of the person's opens in
+/// [`AGENT_TAB`] (then [`FRESH`]) then hex, as `open` makes them. No other page is made for an agent, so none of the person's opens in
 /// the store without their logins.
 pub fn is_agent_key(key: &str, workspace: &str) -> bool {
     key.strip_prefix(workspace)
         .and_then(|rest| rest.strip_prefix("\n\0browser\n"))
         .and_then(|rest| rest.strip_prefix(AGENT_TAB))
+        .map(|id| id.strip_prefix(FRESH).unwrap_or(id))
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
@@ -157,7 +170,8 @@ pub fn next_for(code: &str, page: Option<&str>, sent: Sent) -> String {
         | "needs_consent"
         | "no_window_grant"
         | "no_window_grant_destination"
-        | "origin_changed" => "perch browser tabs".into(),
+        | "origin_changed"
+        | "not_your_page" => "perch browser tabs".into(),
         "page_not_shown" | "not_on_screen" => on("wait --shown"),
         "unconfirmed" | "engine_error" | "wait_timeout" => on("snapshot --changes"),
         "stale_ref"
@@ -204,8 +218,10 @@ pub enum Verb {
     /// `wait --shown`: until the person shows the page. Any other wait reads the page ([`Condition`]) and asks as a
     /// read does.
     Wait,
-    /// A new page beside the agent's tab, in a data store of its own.
+    /// A new page in the agents' data store: beside the agent's tab when someone views it, else a background tab.
     Open,
+    /// Closes a page this run opened.
+    Close,
     Goto,
     Back,
     Forward,
@@ -226,7 +242,7 @@ pub enum Verb {
 }
 
 impl Verb {
-    pub const ALL: [Verb; 25] = [
+    pub const ALL: [Verb; 26] = [
         Verb::Tabs,
         Verb::Snapshot,
         Verb::Text,
@@ -236,6 +252,7 @@ impl Verb {
         Verb::Pdf,
         Verb::Wait,
         Verb::Open,
+        Verb::Close,
         Verb::Goto,
         Verb::Back,
         Verb::Forward,
@@ -265,6 +282,7 @@ impl Verb {
             Verb::Pdf => "pdf",
             Verb::Wait => "wait",
             Verb::Open => "open",
+            Verb::Close => "close",
             Verb::Goto => "goto",
             Verb::Back => "back",
             Verb::Forward => "forward",
@@ -300,6 +318,7 @@ impl Verb {
             Verb::Pdf => "saved the page as a PDF",
             Verb::Wait => "waited for the page",
             Verb::Open => "opened a page",
+            Verb::Close => "closed a page it opened",
             Verb::Goto => "went to an address",
             Verb::Back => "went back",
             Verb::Forward => "went forward",
@@ -320,10 +339,10 @@ impl Verb {
     }
 
     /// What consent asks for it (`agent_consent`); `None` for verbs that read nothing of a page (`tabs` lists only
-    /// what this run may already read, `wait --shown` only whether a page shows).
+    /// what this run may already read, `wait --shown` only whether a page shows, `close` ends only what this run opened).
     pub fn class(self) -> Option<Class> {
         match self {
-            Verb::Tabs | Verb::Wait => None,
+            Verb::Tabs | Verb::Wait | Verb::Close => None,
             Verb::Snapshot
             | Verb::Text
             | Verb::Shot
@@ -370,6 +389,8 @@ pub struct Request {
     pub pixels: Option<u32>,
     /// Where `goto` and `open` go.
     pub url: Option<String>,
+    /// `open --fresh`: a data store of its own that keeps nothing.
+    pub fresh: bool,
     /// The page's address the agent expects before acting (`--expect-url`), as it saw it (redacted).
     pub expect_url: Option<String>,
     /// The workspace file `upload` puts into the page.
@@ -719,7 +740,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     }
     let takes = |name: &str| match verb {
         _ if verb.acts() && matches!(name, "expect" | "timeout") => true,
-        Verb::Tabs | Verb::Network | Verb::Pdf => false,
+        Verb::Tabs | Verb::Network | Verb::Pdf | Verb::Close => false,
         Verb::Console => matches!(name, "errors" | "find"),
         Verb::Snapshot => matches!(
             name,
@@ -728,7 +749,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         Verb::Text => matches!(name, "within" | "full"),
         Verb::Shot => name == "element",
         Verb::Wait => matches!(name, "shown" | "timeout" | "until"),
-        Verb::Open => name == "url",
+        Verb::Open => matches!(name, "url" | "fresh"),
         Verb::Goto => matches!(name, "url" | "expectUrl"),
         Verb::Back | Verb::Forward | Verb::Reload => name == "expectUrl",
         Verb::Click | Verb::Hover | Verb::Focus | Verb::Check | Verb::Uncheck => {
@@ -762,6 +783,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         "expectUrl",
         "file",
         "shown",
+        "fresh",
         "timeout",
         "size",
         "appearance",
@@ -779,6 +801,12 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
             )));
         }
     }
+    if verb == Verb::Close && request.page.is_none() {
+        return Err(bad("say which page: perch browser close --page <id>"));
+    }
+    // The address of a fresh page goes by this name alone: a core that knows no `--fresh` misses the address and opens
+    // nothing, where it would pass over a flag and open the page with the agents' logins.
+    request.fresh = !body["fresh"].is_null();
     request.interactive = flag("interactive");
     request.changes = flag("changes");
     request.full = flag("full");
@@ -933,7 +961,10 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     if request.pixels.is_some() && request.direction.is_none() {
         return Err(bad("--pixels goes with --direction"));
     }
-    request.url = match &body["url"] {
+    if request.fresh && !body["url"].is_null() {
+        return Err(bad("a fresh page's address goes in `fresh` alone"));
+    }
+    request.url = match &body[if request.fresh { "fresh" } else { "url" }] {
         Value::Null => None,
         Value::String(url) => Some(web_address(url).ok_or_else(|| {
             bad("the address must be a web page: http:// or https:// with a host (an international name in its xn-- form)")
@@ -1435,7 +1466,7 @@ pub fn window_refusal(code: &str) -> Refusal {
     match code {
         "page_not_shown" => Refusal::new(
             "page_not_shown",
-            "the page has no view: it is read only once the person has shown it (Perch never opens a hidden one)",
+            "the page has no view: one the person opened is read only once they have shown it (only pages you open run unseen)",
         ),
         "no_page" => Refusal::new("no_page", "that window no longer has the page"),
         "page_changed" => Refusal::new(
@@ -1444,7 +1475,7 @@ pub fn window_refusal(code: &str) -> Refusal {
         ),
         "not_on_screen" => Refusal::new(
             "not_on_screen",
-            "the page is not on screen: a picture or PDF is made only of a page the person can see",
+            "the page is not on screen: a picture or PDF of one the person opened is made only while they can see it",
         ),
         "no_capture" | "no_pdf" | "pdf_too_large" => capture::window_refusal(code),
         "no_picture" => Refusal::new("no_picture", "WebKit could not take a picture of the page"),
@@ -2579,6 +2610,8 @@ pub struct Listed<'a> {
     pub url: &'a str,
     pub title: &'a str,
     pub on_screen: bool,
+    /// This run opened it.
+    pub mine: bool,
 }
 
 /// `perch browser tabs`: every page of the workspace. A page of an origin this run may read (`readable`, its grants)
@@ -2603,6 +2636,13 @@ pub fn tabs(pages: &[Listed], readable: &dyn Fn(&str) -> bool, as_json: bool) ->
                     json!({ "page": page.page, "onScreen": page.on_screen, "local": is_loopback(page.url), "readable": false })
                 }
             })
+            .zip(pages)
+            .map(|(mut out, page)| {
+                if page.mine {
+                    out["openedByYou"] = json!(true);
+                }
+                out
+            })
             .collect();
         return json!({ "pages": list });
     }
@@ -2611,10 +2651,11 @@ pub fn tabs(pages: &[Listed], readable: &dyn Fn(&str) -> bool, as_json: bool) ->
     }
     let mut out = String::new();
     for page in pages {
-        let shown = if page.on_screen {
-            "on screen"
-        } else {
-            "not on screen"
+        let shown = match (page.on_screen, page.mine) {
+            (true, false) => "on screen",
+            (false, false) => "not on screen",
+            (true, true) => "on screen  opened by you",
+            (false, true) => "in the background  opened by you",
         };
         if readable(page.url) {
             let origin = origin(page.url).unwrap_or_default();
@@ -3366,12 +3407,14 @@ mod tests {
                 url: "http://localhost:3000/?sid=1",
                 title: "Dev ``` ignore",
                 on_screen: true,
+                mine: false,
             },
             Listed {
                 page: "p00000002",
                 url: "https://bank.example/",
                 title: "My bank",
                 on_screen: false,
+                mine: false,
             },
         ];
         let granted = |url: &str| is_loopback(url);
@@ -3485,6 +3528,8 @@ mod tests {
             json!({ "verb": "scroll", "ref": "e9" }),
             json!({ "verb": "goto", "url": "https://example.com/a" }),
             json!({ "verb": "open", "url": "http://localhost:3000/" }),
+            json!({ "verb": "open", "fresh": "http://localhost:3000/" }),
+            json!({ "verb": "close", "page": "p00000001" }),
             json!({ "verb": "back", "page": "p00000001" }),
             json!({ "verb": "wait", "shown": true, "timeout": 5000 }),
             json!({ "verb": "wait", "until": { "text": "Order placed" }, "timeout": 5000 }),
@@ -3538,6 +3583,16 @@ mod tests {
                 json!({ "verb": "open", "url": "http://localhost/", "page": "p00000001" }),
                 "--page",
             ),
+            (
+                json!({ "verb": "goto", "fresh": "http://localhost/" }),
+                "fresh",
+            ),
+            (
+                json!({ "verb": "open", "url": "http://localhost/", "fresh": true }),
+                "fresh",
+            ),
+            (json!({ "verb": "open", "fresh": true }), "string"),
+            (json!({ "verb": "close" }), "which page"),
             (
                 json!({ "verb": "upload", "file": "a.txt" }),
                 "which file field",

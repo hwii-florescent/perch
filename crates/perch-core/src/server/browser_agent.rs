@@ -14,8 +14,12 @@
 //! window refuses an action within `QUIET` of their input; the core retries for `QUIET_WAIT`), runs once, then waits
 //! for the result it was told to expect ([`watch`]) or for the page to settle, and reports what changed. The element of
 //! its ref must still read as this run was last shown it ([`Seen::shown`]), which the page checks in the step that acts.
-//! `wait` looks for the same conditions, through the window's `text` read, with a read's consent at every look. `open` adds a tab through the shared tabs, beside the agent's
-//! own tab when someone views it.
+//! `wait` looks for the same conditions, through the window's `text` read, with a read's consent at every look.
+//!
+//! `open` adds a tab through the shared tabs, beside the agent's own tab when someone views it and else as a background
+//! tab, and answers once a window has the page live (`browser.background.v1`), whether or not anyone looks at it.
+//! Without `--page` a verb means the page its run opened and used last, so an agent working out of sight never lands
+//! on the person's page by leaving it out. `close` ends only a page its run opened.
 
 use super::agent_consent::Consent;
 use super::*;
@@ -49,6 +53,18 @@ struct Page {
     report: BrowserPageReport,
 }
 
+impl Page {
+    /// Of two windows' reports of one page, the higher is the one to ask: on screen, then live, then the latest shown.
+    fn rank(&self) -> (bool, bool, u64) {
+        let report = &self.report;
+        (
+            report.on_screen,
+            report.live,
+            report.focused_at.unwrap_or(0),
+        )
+    }
+}
+
 struct Window {
     out: Outbox,
     pages: Vec<Page>,
@@ -61,6 +77,8 @@ struct Window {
     own_scripts: bool,
     /// Its page script checks what a ref reads and looks for what a wait names (`browser.checks.v1`).
     checks: bool,
+    /// It keeps agents' pages live out of sight (`browser.background.v1`).
+    background: bool,
 }
 
 struct Waiting {
@@ -95,6 +113,8 @@ struct Inner {
     seen: HashMap<(String, String), Seen>,
     /// The pages each run opened, oldest use first when the run is at `OPEN_MAX`.
     opened: Vec<Opened>,
+    /// Held by a run's `open` until its tab is in ([`Registry::opening`]).
+    opening: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
 /// A page a run opened with `open`.
@@ -106,6 +126,18 @@ struct Opened {
     used_at: u64,
     /// When a window last reported it; never: it still counts (a window may not have made it yet).
     seen_at: Option<u64>,
+}
+
+/// Where an `open` goes.
+#[derive(Debug, PartialEq)]
+enum Slot {
+    /// A new page; at `OPEN_MAX` live pages with a fresh one concerned, `instead` of the least recently used, which closes.
+    New {
+        key: String,
+        instead: Option<String>,
+    },
+    /// The least recently used of `OPEN_MAX` live pages, which goes there.
+    Reuse(String),
 }
 
 /// How long an opened page a window reported counts once none does (a window that reloads reports it again).
@@ -125,8 +157,28 @@ struct Target {
     /// The window builds the page script itself from its call (`rules::OWN_SCRIPTS_CAPABILITY`).
     own_scripts: bool,
     checks: bool,
+    background: bool,
     /// The agent's session the command is for: a window that saw it stopped runs nothing of it.
     session: Option<String>,
+}
+
+impl Target {
+    fn of(conn: &str, window: &Window, page: &Page) -> Self {
+        Target {
+            page: page.id.clone(),
+            key: page.report.key.clone(),
+            window: conn.into(),
+            url: page.report.url.clone(),
+            title: page.report.title.clone(),
+            on_screen: page.report.on_screen,
+            out: window.out.clone(),
+            acts: window.acts,
+            own_scripts: window.own_scripts,
+            checks: window.checks,
+            background: window.background,
+            session: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for Target {
@@ -147,15 +199,21 @@ fn window_name(conn: &str) -> String {
     conn.chars().take(8).collect()
 }
 
-/// A report a window may make: bounded fields, a workspace, and an address.
-fn acceptable(report: &BrowserPageReport) -> bool {
-    !report.key.is_empty()
+/// A report a window may make: bounded fields, a workspace, and an address. What the page itself makes too long is cut,
+/// not refused: a page that went unreported would count no more among its run's.
+fn acceptable(mut report: BrowserPageReport) -> Option<BrowserPageReport> {
+    if report.title.len() > 4096 {
+        report.title = report.title.chars().take(1000).collect();
+    }
+    if report.url.len() > 8192 {
+        report.url = format!("{}/", rules::origin(&report.url)?);
+    }
+    let fits = !report.key.is_empty()
         && report.key.len() <= 4096
         && !report.workspace_id.is_empty()
         && report.workspace_id.len() <= 200
-        && !report.url.is_empty()
-        && report.url.len() <= 8192
-        && report.title.len() <= 4096
+        && !report.url.is_empty();
+    fits.then_some(report)
 }
 
 impl Registry {
@@ -169,6 +227,7 @@ impl Registry {
             &[
                 rules::capture::CAPABILITY.to_string(),
                 rules::ACT_CAPABILITY.to_string(),
+                rules::BACKGROUND_CAPABILITY.to_string(),
             ],
         );
     }
@@ -185,7 +244,7 @@ impl Registry {
     ) {
         let pages: Vec<Page> = pages
             .into_iter()
-            .filter(acceptable)
+            .filter_map(acceptable)
             .take(rules::MAX_PAGES)
             .map(|mut report| {
                 // A title is page content: an address in it is redacted like any other.
@@ -211,27 +270,30 @@ impl Registry {
                     own_scripts: has(rules::OWN_SCRIPTS_CAPABILITY),
                     // A window that runs the script the core sends it runs the one that checks.
                     checks: has(rules::CHECKS_CAPABILITY) || !has(rules::OWN_SCRIPTS_CAPABILITY),
+                    background: has(rules::BACKGROUND_CAPABILITY),
                 },
             )
             .is_none();
         if new && acts {
-            for opened in &inner.opened {
+            let fresh = has(rules::BACKGROUND_CAPABILITY);
+            for opened in (inner.opened.iter()).filter(|o| fresh || !rules::is_fresh_key(&o.key)) {
                 let _ = out.send(opened.told.clone());
             }
         }
     }
 
-    /// Tells each window that acts that an agent opened `told` (`BrowserAgentOpen`), under a request id of its own so
+    /// Tells each window that acts (and, for a `fresh` page, knows them) that an agent opened `told` (`BrowserAgentOpen`), under a request id of its own so
     /// it can say whether it makes the page. The answers, as they come.
     fn tell_open(
         &self,
         told: &ServerMessage,
+        fresh: bool,
     ) -> Vec<(String, oneshot::Receiver<Result<Value, String>>)> {
         let mut inner = self.0.lock().unwrap();
         let windows: Vec<(String, Outbox)> = inner
             .windows
             .iter()
-            .filter(|(_, w)| w.acts)
+            .filter(|(_, w)| w.acts && (w.background || !fresh))
             .map(|(id, w)| (id.clone(), w.out.clone()))
             .collect();
         let mut answers = Vec::new();
@@ -259,15 +321,11 @@ impl Registry {
         answers
     }
 
-    /// The windows that carry out agents' actions.
-    fn acting(&self) -> Vec<Outbox> {
+    /// Whether a window carries out agents' actions, and whether one that does keeps their pages live out of sight.
+    fn acting(&self) -> (bool, bool) {
         let inner = self.0.lock().unwrap();
-        inner
-            .windows
-            .values()
-            .filter(|w| w.acts)
-            .map(|w| w.out.clone())
-            .collect()
+        let acting = || inner.windows.values().filter(|w| w.acts);
+        (acting().next().is_some(), acting().any(|w| w.background))
     }
 
     /// The window closed: its pages go, and every command waiting on it ends `unconfirmed`.
@@ -311,10 +369,9 @@ impl Registry {
             if page.report.workspace_id != workspace {
                 continue;
             }
-            let rank = |p: &Page| (p.report.on_screen, p.report.focused_at.unwrap_or(0));
             best.entry(page.id.clone())
                 .and_modify(|kept| {
-                    if rank(page) > rank(kept) {
+                    if page.rank() > kept.rank() {
                         *kept = page;
                     }
                 })
@@ -400,7 +457,7 @@ impl Registry {
         };
         let (conn, window, page) = mine()
             .filter(|(_, w, p)| p.id == id && (w.capture || !capture))
-            .max_by_key(|(_, _, p)| (p.report.on_screen, p.report.focused_at.unwrap_or(0)))
+            .max_by_key(|(_, _, p)| p.rank())
             .ok_or_else(|| {
                 if capture {
                     Refusal::new(
@@ -411,19 +468,17 @@ impl Registry {
                     Refusal::new("no_page", "no window has that page")
                 }
             })?;
-        Ok(Target {
-            page: id,
-            key: page.report.key.clone(),
-            window: conn.clone(),
-            url: page.report.url.clone(),
-            title: page.report.title.clone(),
-            on_screen: page.report.on_screen,
-            out: window.out.clone(),
-            acts: window.acts,
-            own_scripts: window.own_scripts,
-            checks: window.checks,
-            session: None,
-        })
+        Ok(Target::of(conn, window, page))
+    }
+
+    /// The page with `key` in every window that has it.
+    fn everywhere(&self, key: &str) -> Vec<Target> {
+        let inner = self.0.lock().unwrap();
+        let of = |(conn, window): (&String, &Window)| {
+            let page = window.pages.iter().find(|p| p.report.key == key)?;
+            Some(Target::of(conn, window, page))
+        };
+        inner.windows.iter().filter_map(of).collect()
     }
 
     /// Sends one command to the target's window and waits for its answer, at most `timeout`.
@@ -549,9 +604,19 @@ impl Registry {
         Some((seen.doc.clone(), options, lines))
     }
 
-    /// Where `run`'s next `open` goes: a new page's key, or (at `OPEN_MAX` live pages) the least recently used one's,
-    /// with `true`. A page no window reports any more (the person closed it) no longer counts.
-    fn open_slot(&self, identity: &AgentIdentity, url: &str, now: u64) -> (String, bool) {
+    /// One `open` of a run at a time until its tab is in: another would count, or close, a page that is not there yet.
+    async fn opening(&self, run: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = {
+            let mut inner = self.0.lock().unwrap();
+            inner.opening.retain(|_, turn| Arc::strong_count(turn) > 1);
+            inner.opening.entry(run.into()).or_default().clone()
+        };
+        turn.lock_owned().await
+    }
+
+    /// Where `run`'s next `open` goes ([`Slot`]). A page no window reports any more (the person closed it) no longer
+    /// counts.
+    fn open_slot(&self, identity: &AgentIdentity, url: &str, fresh: bool, now: u64) -> Slot {
         let (run, workspace) = (
             identity.incarnation.as_str(),
             identity.workspace_id.as_str(),
@@ -589,15 +654,22 @@ impl Registry {
                 };
                 (count + 1, keep)
             });
+        let mut instead = None;
         if let (count, Some(oldest)) = lru {
             if count >= rules::OPEN_MAX {
-                oldest.used_at = now;
-                return (oldest.key.clone(), true);
+                // A fresh page's store is its own: it never takes another address for another `open`.
+                if fresh || rules::is_fresh_key(&oldest.key) {
+                    instead = Some(oldest.key.clone());
+                } else {
+                    oldest.used_at = now;
+                    return Slot::Reuse(oldest.key.clone());
+                }
             }
         }
         let key = format!(
-            "{prefix}{}{}",
+            "{prefix}{}{}{}",
             rules::AGENT_TAB,
+            if fresh { rules::FRESH } else { "" },
             &Uuid::new_v4().simple().to_string()[..8]
         );
         inner.opened.push(Opened {
@@ -607,11 +679,30 @@ impl Registry {
             used_at: now,
             seen_at: None,
         });
-        (key, false)
+        Slot::New { key, instead }
     }
 
-    /// A reused page an agent opened went to its new address: a window that reports later starts it there.
-    /// The page at `key` was never made (no window would, or no tab came): it holds no slot.
+    /// The page `run` opened and used last, of those a window has.
+    fn own(&self, run: &str) -> Option<String> {
+        let inner = self.0.lock().unwrap();
+        let has = |key: &str| {
+            let mut pages = inner.windows.values().flat_map(|w| &w.pages);
+            pages.any(|p| p.report.key == key)
+        };
+        let mine = inner.opened.iter().filter(|o| o.run == run && has(&o.key));
+        mine.max_by_key(|o| o.used_at)
+            .map(|o| rules::page_id(&o.key))
+    }
+
+    /// The key of page `page` when `run` opened it.
+    fn opened_by(&self, run: &str, page: &str) -> Option<String> {
+        let inner = self.0.lock().unwrap();
+        let mut mine = inner.opened.iter().filter(|o| o.run == run);
+        mine.find(|o| rules::page_id(&o.key) == page)
+            .map(|o| o.key.clone())
+    }
+
+    /// The page at `key` was never made (no window would, or no tab came) or was closed: it holds no slot.
     fn unslot(&self, key: &str) {
         self.0
             .lock()
@@ -620,6 +711,7 @@ impl Registry {
             .retain(|opened| opened.key != key);
     }
 
+    /// A reused page an agent opened went to its new address: a window that reports later starts it there.
     fn retell(&self, key: &str, told: ServerMessage) {
         let mut inner = self.0.lock().unwrap();
         if let Some(opened) = inner.opened.iter_mut().find(|o| o.key == key) {
@@ -637,17 +729,16 @@ impl Registry {
         }
     }
 
-    /// Whether a window reports the page with `key`, and whether one shows it.
-    fn reported(&self, key: &str) -> Option<bool> {
+    /// Whether a window reports the page with `key`, and then whether one shows it and whether one has it live.
+    fn reported(&self, key: &str) -> Option<(bool, bool)> {
         let inner = self.0.lock().unwrap();
-        let pages: Vec<bool> = inner
-            .windows
-            .values()
-            .flat_map(|w| &w.pages)
-            .filter(|p| p.report.key == key)
-            .map(|p| p.report.on_screen)
-            .collect();
-        (!pages.is_empty()).then(|| pages.contains(&true))
+        let windows = inner.windows.values();
+        windows
+            .flat_map(|w| w.pages.iter().map(|p| (w.background, &p.report)))
+            .filter(|(_, page)| page.key == key)
+            // An older window says nothing of live pages: those it has on screen are.
+            .map(|(background, p)| (p.on_screen, p.live || (p.on_screen && !background)))
+            .reduce(|a, b| (a.0 || b.0, a.1 || b.1))
     }
 
     /// Keeps what this run was just shown of `page`: the refs (with those it was shown before of the same document), and
@@ -774,9 +865,8 @@ pub(super) fn forget(app: &AppState, conn_id: &str) {
 fn status(code: &str) -> StatusCode {
     match code {
         "bad_request" | "bad_selector" | "bad_file" => StatusCode::BAD_REQUEST,
-        "not_your_workspace" | "needs_consent" | "secret_field" | "not_allowed" | "stopped" => {
-            StatusCode::FORBIDDEN
-        }
+        "not_your_workspace" | "not_your_page" | "needs_consent" | "secret_field"
+        | "not_allowed" | "stopped" => StatusCode::FORBIDDEN,
         "no_page" => StatusCode::NOT_FOUND,
         "too_large" | "picture_too_large" | "pdf_too_large" | "file_too_large" => {
             StatusCode::PAYLOAD_TOO_LARGE
@@ -797,6 +887,10 @@ pub(super) trait Host: Sync {
     /// Adds the tab `key` to the workspace's shared tabs: beside `session_id`'s tab when someone views that session
     /// (`true`), else at the end of the strip only (`false`).
     fn add_tab(&self, workspace_id: &str, session_id: &str, key: &str) -> Result<bool, Refusal>;
+    /// Takes the tab `key` out of the workspace's shared tabs (nothing to do when it is not there).
+    fn close_tab(&self, workspace_id: &str, key: &str) -> Result<(), Refusal>;
+    /// The workspace's Project, as a card names it.
+    fn project(&self, workspace_id: &str) -> Option<crate::protocol::ConsentProject>;
     /// A file inside the workspace (FileService confinement): its path in the workspace (what the person is asked
     /// about), name, media type and bytes, at most `UPLOAD_MAX`.
     fn read_file(
@@ -835,6 +929,46 @@ pub(super) struct Ctx<'a> {
 
 struct AppHost<'a>(&'a AppState);
 
+impl AppHost<'_> {
+    /// Changes the workspace's shared tabs (its strip and splits) and tells every window; what `change` says beside them.
+    fn change_tabs<T>(
+        &self,
+        workspace_id: &str,
+        change: impl FnOnce(Vec<String>, Vec<Value>) -> (Vec<String>, Vec<Value>, T),
+    ) -> Result<T, Refusal> {
+        use crate::shared_tabs::Written;
+        let failed = |error: anyhow::Error| {
+            tracing::warn!(%error, "the shared tabs could not be changed for an agent's page");
+            Refusal::new(
+                "window_gone",
+                "Perch could not change the workspace's tabs for the page",
+            )
+        };
+        let _foundation_guard = self.0.foundation_lock.lock().unwrap();
+        let current = crate::shared_tabs::all(&self.0.db)
+            .map_err(failed)?
+            .into_iter()
+            .find(|tabs| tabs.workspace_id == workspace_id);
+        let (revision, strip, sets) = current
+            .map(|tabs| (Some(tabs.revision), tabs.strip, tabs.sets))
+            .unwrap_or_default();
+        let (strip, sets, said) = change(strip, sets);
+        match crate::shared_tabs::set(&self.0.db, workspace_id, revision, &strip, &sets)
+            .map_err(failed)?
+        {
+            Written::Changed(tabs) => {
+                broadcast_foundation(self.0, tabs.message(None, false));
+                Ok(said)
+            }
+            Written::Unchanged(_) => Ok(said),
+            Written::Conflict(_) => Err(Refusal::new(
+                "window_gone",
+                "the workspace's tabs changed while Perch changed them for the page: try again",
+            )),
+        }
+    }
+}
+
 impl Host for AppHost<'_> {
     fn run_live(&self, incarnation: &str) -> bool {
         // An identity table that cannot be read is no proof the run lives: nothing is sent.
@@ -859,6 +993,23 @@ impl Host for AppHost<'_> {
         notify_session_updated(self.0, session_id);
     }
 
+    fn project(&self, workspace_id: &str) -> Option<crate::protocol::ConsentProject> {
+        let db = &self.0.db;
+        let workspace = db.get_workspace(workspace_id).ok().flatten()?;
+        let project = db.get_project(&workspace.project_id).ok().flatten()?;
+        Some(crate::protocol::ConsentProject {
+            id: project.id,
+            name: project.name,
+        })
+    }
+
+    fn close_tab(&self, workspace_id: &str, key: &str) -> Result<(), Refusal> {
+        self.change_tabs(workspace_id, |strip, sets| {
+            let (strip, sets) = crate::shared_tabs::without(&strip, &sets, key);
+            (strip, sets, ())
+        })
+    }
+
     fn add_tab(&self, workspace_id: &str, session_id: &str, key: &str) -> Result<bool, Refusal> {
         let viewed = self
             .0
@@ -867,35 +1018,9 @@ impl Host for AppHost<'_> {
             .unwrap()
             .get(session_id)
             .is_some_and(|set| !set.is_empty());
-        let failed = |error: anyhow::Error| {
-            tracing::warn!(%error, "an agent's page could not be added to the shared tabs");
-            Refusal::new(
-                "window_gone",
-                "Perch could not add the page to the workspace's tabs",
-            )
-        };
-        let _foundation_guard = self.0.foundation_lock.lock().unwrap();
-        let current = crate::shared_tabs::all(&self.0.db)
-            .map_err(failed)?
-            .into_iter()
-            .find(|tabs| tabs.workspace_id == workspace_id);
-        let (revision, strip, sets) = current
-            .map(|tabs| (Some(tabs.revision), tabs.strip, tabs.sets))
-            .unwrap_or_default();
-        let (strip, sets, shown) = beside(strip, sets, session_id, key, viewed);
-        match crate::shared_tabs::set(&self.0.db, workspace_id, revision, &strip, &sets)
-            .map_err(failed)?
-        {
-            crate::shared_tabs::Written::Changed(tabs) => {
-                broadcast_foundation(self.0, tabs.message(None, false));
-                Ok(shown)
-            }
-            crate::shared_tabs::Written::Unchanged(_) => Ok(shown),
-            crate::shared_tabs::Written::Conflict(_) => Err(Refusal::new(
-                "window_gone",
-                "the workspace's tabs changed while Perch added the page: try again",
-            )),
-        }
+        self.change_tabs(workspace_id, |strip, sets| {
+            beside(strip, sets, session_id, key, viewed)
+        })
     }
 
     fn read_file(
@@ -942,8 +1067,9 @@ impl Host for AppHost<'_> {
     }
 }
 
-/// The shared tabs with `key` added: into the split that holds `session` (a plain row of fewer than four), or as a
-/// new row beside it, when someone views the session (`viewed`); else only at the end of the strip. Whether it shows.
+/// The shared tabs with `key` added: into the split that holds `session` (a plain row of fewer than four, with no agent's
+/// page yet), or as a new row beside it, when someone views the session (`viewed`); else only at the end of the strip, a
+/// background tab. Whether it shows.
 fn beside(
     mut strip: Vec<String>,
     mut sets: Vec<Value>,
@@ -963,9 +1089,14 @@ fn beside(
         return (strip, sets, false);
     }
     let shown = match sets.iter_mut().find(|set| holds(set, session)) {
-        // A split with its own tree, or already four, keeps its shape: the page waits in the strip.
+        // A split with its own tree, already four or an agent's page in it, keeps its shape: the page waits in the strip.
         Some(set)
-            if set.get("tree").is_some() || set["ids"].as_array().map_or(4, Vec::len) >= 4 =>
+            if set.get("tree").is_some()
+                || set["ids"].as_array().is_none_or(|ids| {
+                    let page =
+                        |id: &Value| id.as_str().is_some_and(|id| id.contains(rules::AGENT_TAB));
+                    ids.len() >= 4 || ids.iter().any(page)
+                }) =>
         {
             false
         }
@@ -1114,8 +1245,16 @@ fn activity(ctx: &Ctx<'_>, identity: &AgentIdentity, page: &str, verb: Verb) {
 }
 
 async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Value, Refusal> {
-    let request = rules::parse_request(body)?;
+    let mut request = rules::parse_request(body)?;
     let verb = request.verb.unwrap_or(Verb::Tabs);
+    // The person may have allowed this run's whole Project its local pages.
+    let project = ctx.host.project(&identity.workspace_id);
+    for message in ctx.consent.table.enter(identity, project, now_millis()) {
+        let _ = ctx.events.send(Arc::new(message));
+    }
+    if request.page.is_none() && !request.shown && !matches!(verb, Verb::Tabs | Verb::Open) {
+        request.page = ctx.registry.own(&identity.incarnation);
+    }
     match verb {
         Verb::Tabs => {
             let grants = ctx.consent.table.grants(&identity.incarnation);
@@ -1127,6 +1266,10 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
                     url,
                     title,
                     on_screen: *on_screen,
+                    mine: ctx
+                        .registry
+                        .opened_by(&identity.incarnation, page)
+                        .is_some(),
                 })
                 .collect();
             return Ok(rules::tabs(
@@ -1136,6 +1279,7 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
             ));
         }
         Verb::Open => return open(ctx, identity, &request).await,
+        Verb::Close => return close(ctx, identity, &request).await,
         Verb::Wait => {
             return match request.until.clone() {
                 Some(condition) => wait_until(ctx, identity, &request, &condition).await,
@@ -1850,8 +1994,78 @@ async fn settle(
     (Some(now), effects)
 }
 
-/// `open <url>`: a new page in a data store of its own, beside the agent's tab when someone views it; at
-/// `OPEN_MAX` live pages, the least recently used one goes there instead.
+/// `close --page <id>`: ends a page this run opened, and no other. It needs no Allow: it shows the agent nothing and ends
+/// only what the run began.
+async fn close(
+    ctx: &Ctx<'_>,
+    identity: &AgentIdentity,
+    request: &rules::Request,
+) -> Result<Value, Refusal> {
+    let page = request.page.clone().unwrap_or_default();
+    let key = ctx
+        .registry
+        .opened_by(&identity.incarnation, &page)
+        .ok_or_else(|| {
+            Refusal::new(
+                "not_your_page",
+                "you can close only a page you opened in this run (perch browser tabs says which): nothing was closed",
+            )
+        })?;
+    close_page(ctx, identity, &key).await?;
+    activity(ctx, identity, &page, Verb::Close);
+    Ok(if request.json {
+        json!({ "page": page, "closed": true })
+    } else {
+        json!({ "page": page, "text": format!("Closed page {page}.") })
+    })
+}
+
+/// Takes the page with `key`, which this run opened, out of the workspace's tabs, and its window ends it. Not while the
+/// person uses it (as an action: waited out for `QUIET_WAIT`); a window that cannot say (a page that hangs, a window that
+/// went) is no reason to keep it.
+async fn close_page(ctx: &Ctx<'_>, identity: &AgentIdentity, key: &str) -> Result<(), Refusal> {
+    let live = || ctx.host.run_live(&identity.incarnation);
+    if !live() {
+        return Err(consent::Outcome::Stopped.refusal());
+    }
+    // The tab goes from every window that has it, so each says whether the person uses it there.
+    let mut targets = ctx.registry.everywhere(key);
+    if targets.iter().any(|target| !target.background) {
+        return Err(too_old());
+    }
+    let until = tokio::time::Instant::now() + rules::QUIET_WAIT;
+    for target in &mut targets {
+        target.session = Some(identity.session_id.clone());
+        loop {
+            let ask = ctx.registry.ask_if(
+                target,
+                Verb::Close.name(),
+                json!({}),
+                None,
+                rules::COMMAND_TIMEOUT,
+                &live,
+            );
+            match ask.await {
+                Err(refusal)
+                    if refusal.code == "person_is_using_page"
+                        && tokio::time::Instant::now() < until =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                Err(refusal) if matches!(refusal.code, "person_is_using_page" | "stopped") => {
+                    return Err(refusal)
+                }
+                _ => break,
+            }
+        }
+    }
+    ctx.host.close_tab(&identity.workspace_id, key)?;
+    ctx.registry.unslot(key);
+    Ok(())
+}
+
+/// `open <url>`: a new page in the agents' data store (`--fresh`: one of its own), beside the agent's tab when someone
+/// views it and else in the background; at `OPEN_MAX` live pages, the least recently used one goes there instead.
 async fn open(
     ctx: &Ctx<'_>,
     identity: &AgentIdentity,
@@ -1864,20 +2078,35 @@ async fn open(
         .await
         .map_err(nothing)?;
     // The card may have waited minutes: the run must still hold the grant, with no Stop or end meanwhile.
-    if ctx.consent.table.stops(&identity.incarnation) != stops
-        || !ctx.host.run_live(&identity.incarnation)
-        || !consent::covers(&ctx.consent.table.grants(&identity.incarnation), &url)
-    {
+    let allowed = || {
+        ctx.consent.table.stops(&identity.incarnation) == stops
+            && ctx.host.run_live(&identity.incarnation)
+            && consent::covers(&ctx.consent.table.grants(&identity.incarnation), &url)
+    };
+    if !allowed() {
         return Err(nothing(consent::Outcome::Stopped.refusal()));
     }
-    let windows = ctx.registry.acting();
-    if windows.is_empty() {
+    let (acting, background) = ctx.registry.acting();
+    if !acting {
         return Err(nothing(Refusal::new(
             "no_window",
             "no Perch window that can show an agent's page is open, so nothing was opened",
         )));
     }
-    let (key, reused) = ctx.registry.open_slot(identity, &url, now_millis());
+    if request.fresh && !background {
+        return Err(nothing(Refusal::new(
+            "window_too_old",
+            "the Perch window is an older one that gives no page a store of its own, so nothing was opened: update Perch",
+        )));
+    }
+    let turn = ctx.registry.opening(&identity.incarnation).await;
+    let slot = ctx
+        .registry
+        .open_slot(identity, &url, request.fresh, now_millis());
+    let (key, reused, instead) = match slot {
+        Slot::New { key, instead } => (key, false, instead),
+        Slot::Reuse(key) => (key, true, None),
+    };
     let page = rules::page_id(&key);
     let told = ServerMessage::BrowserAgentOpen {
         key: key.clone(),
@@ -1887,6 +2116,7 @@ async fn open(
         request_id: None,
     };
     if reused {
+        drop(turn);
         let mut target = ctx
             .registry
             .target(&identity.workspace_id, Some(&page), false)?;
@@ -1894,7 +2124,7 @@ async fn open(
         let goto = rules::Request {
             verb: Some(Verb::Goto),
             page: Some(page.clone()),
-            url: Some(url),
+            url: Some(url.clone()),
             json: request.json,
             until: request.until.clone(),
             timeout_ms: request.timeout_ms,
@@ -1922,8 +2152,7 @@ async fn open(
     // store; an older window is never told. Each says whether it will: when every one that answers will not (the
     // person allowed the run that site in none of them), nothing is opened and the run's grant for the site is
     // forgotten, so the next try asks again.
-    drop(windows);
-    let answers = ctx.registry.tell_open(&told);
+    let answers = ctx.registry.tell_open(&told, request.fresh);
     let asked: Vec<String> = answers.iter().map(|(id, _)| id.clone()).collect();
     let _forget: Vec<Forget<'_>> = asked.iter().map(|id| Forget(ctx.registry, id)).collect();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -1948,6 +2177,32 @@ async fn open(
             rules::window_refusal(&code),
         )));
     }
+    // Again after each wait: a Stop, or the Project's answer ending, while a window said whether it will, or while the
+    // person used the page that closes for this one.
+    let stopped = || {
+        ctx.registry.unslot(&key);
+        nothing(consent::Outcome::Stopped.refusal())
+    };
+    if !allowed() {
+        return Err(stopped());
+    }
+    if let Some(oldest) = &instead {
+        if let Err(refusal) = close_page(ctx, identity, oldest).await {
+            ctx.registry.unslot(&key);
+            let oldest = rules::page_id(oldest);
+            return Err(nothing(Refusal {
+                message: format!(
+                    "you have {} pages and page {oldest} could not be closed for this one: {}",
+                    rules::OPEN_MAX,
+                    refusal.message
+                ),
+                ..refusal
+            }));
+        }
+    }
+    if !allowed() {
+        return Err(stopped());
+    }
     let shown = ctx
         .host
         .add_tab(&identity.workspace_id, &identity.session_id, &key)
@@ -1955,13 +2210,34 @@ async fn open(
             ctx.registry.unslot(&key);
             nothing(refusal)
         })?;
+    drop(turn);
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    while ctx.registry.reported(&key).is_none() && tokio::time::Instant::now() < until {
+    // Live is enough, whether or not anyone looks; one beside a viewed tab is given a moment to come on screen, so the
+    // answer says where it is. An older window has no page live out of sight, and reports one that is not on screen.
+    let soon = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+    let (on_screen, live) = loop {
+        // Stopped as it opens: it is taken back, though what it loaded by then was loaded.
+        if !allowed() {
+            let _ = ctx.host.close_tab(&identity.workspace_id, &key);
+            return Err(stopped().sent(Sent::Unknown));
+        }
+        let now = tokio::time::Instant::now();
+        let reported = ctx.registry.reported(&key);
+        let done = match reported {
+            Some((true, live)) => live,
+            Some((false, true)) => !shown || now >= soon,
+            Some((false, false)) => !background,
+            None => false,
+        };
+        if done || now >= until {
+            break reported.unwrap_or_default();
+        }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    };
     activity(ctx, identity, &page, Verb::Open);
     let origin = rules::origin(&url).unwrap_or_default();
-    if !shown || ctx.registry.reported(&key) != Some(true) {
+    // On screen is not enough: WebKit may have made no view there.
+    if !live {
         let mut refusal = Refusal::new(
             "page_not_shown",
             format!(
@@ -2008,14 +2284,24 @@ async fn open(
             Err(refusal) => return Err(opened(lost(refusal))),
         });
     }
+    let store = if request.fresh {
+        "in a fresh data store of its own that keeps nothing"
+    } else {
+        "without the person's logins (the agents' data store)"
+    };
+    let place = if on_screen {
+        "beside your tab"
+    } else {
+        "in a background tab (it runs without anyone looking at it)"
+    };
     let mut out = if request.json {
-        json!({ "page": page, "origin": origin, "onScreen": true })
+        json!({ "page": page, "origin": origin, "onScreen": on_screen })
     } else {
         let expected = outcome
             .map(|outcome| format!("\n{}", outcome.lines(&next).trim_end()))
             .unwrap_or_default();
         json!({ "page": page, "text": format!(
-            "Opened page {page} at {origin}, beside your tab, without the person's logins (a data store of its own). perch browser snapshot --page {page} reads it.{expected}"
+            "Opened page {page} at {origin}, {place}, {store}. perch browser snapshot --page {page} reads it.{expected}"
         ) })
     };
     if let Some(outcome) = outcome {
@@ -2260,6 +2546,7 @@ mod tests {
             on_screen,
             focused_at,
             engine: Some("webkit".into()),
+            live: false,
         }
     }
 
@@ -2600,7 +2887,10 @@ mod tests {
         out: Outbox,
         pages: Mutex<Vec<BrowserPageReport>>,
         added: Mutex<Vec<String>>,
+        closed: Mutex<Vec<String>>,
         shown: bool,
+        /// Window A has the pages agents open live, on screen or not.
+        live: bool,
         /// The run's token was revoked (the sweep has not run yet).
         ended: std::sync::atomic::AtomicBool,
     }
@@ -2616,9 +2906,29 @@ mod tests {
         fn add_tab(&self, workspace: &str, _: &str, key: &str) -> Result<bool, Refusal> {
             self.added.lock().unwrap().push(key.into());
             let mut pages = self.pages.lock().unwrap();
-            pages.push(report(key, workspace, "about:blank", self.shown, None));
+            let url = if self.live {
+                "http://localhost:3000/a"
+            } else {
+                "about:blank"
+            };
+            let mut page = report(key, workspace, url, self.shown, None);
+            page.live = self.live || self.shown;
+            pages.push(page);
             self.registry.report("A", &self.out, pages.clone());
             Ok(self.shown)
+        }
+        fn close_tab(&self, _: &str, key: &str) -> Result<(), Refusal> {
+            self.closed.lock().unwrap().push(key.into());
+            let mut pages = self.pages.lock().unwrap();
+            pages.retain(|page| page.key != key);
+            self.registry.report("A", &self.out, pages.clone());
+            Ok(())
+        }
+        fn project(&self, _: &str) -> Option<crate::protocol::ConsentProject> {
+            Some(crate::protocol::ConsentProject {
+                id: "p1".into(),
+                name: "Shop".into(),
+            })
         }
         fn read_file(
             &self,
@@ -2668,7 +2978,9 @@ mod tests {
                 out,
                 pages: Mutex::new(pages),
                 added: Mutex::new(Vec::new()),
+                closed: Mutex::new(Vec::new()),
                 shown: true,
+                live: false,
                 ended: Default::default(),
             },
         });
@@ -2972,7 +3284,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn open_adds_at_most_two_pages_then_reuses_the_least_recently_used() {
+    async fn open_adds_at_most_four_pages_then_reuses_the_least_recently_used() {
         let (fx, mut heard, sent) = fixture(true);
         let frames = window(fx.registry.clone(), sent, |verb, frame| match verb {
             "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
@@ -2980,7 +3292,7 @@ mod tests {
             _ => Err("bad_request".into()),
         });
         let mut pages = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..rules::OPEN_MAX {
             let opened = fx
                 .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
                 .await
@@ -2989,7 +3301,7 @@ mod tests {
             pages.push(opened["page"].as_str().unwrap().to_string());
         }
         let added = fx.host.added.lock().unwrap().clone();
-        assert_eq!(added.len(), 2);
+        assert_eq!(added.len(), 4);
         assert!(
             added
                 .iter()
@@ -3003,7 +3315,7 @@ mod tests {
             .filter(|f| f["type"] == "browser.agent.open")
             .count();
         assert_eq!(
-            announced, 2,
+            announced, 4,
             "the window that acts hears of each new page before its tab"
         );
         assert!(
@@ -3013,19 +3325,21 @@ mod tests {
             )),
             "it is not broadcast"
         );
-        // The second page was used last: a third open goes to the first, by navigating it.
-        fx.run(json!({ "verb": "text", "page": pages[1] }));
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        let third = fx
+        // The others were used last: a fifth open goes to the first, by navigating it.
+        for page in &pages[1..] {
+            fx.run(json!({ "verb": "text", "page": page }));
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let fifth = fx
             .run(json!({ "verb": "open", "url": "http://localhost:3000/b" }))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(fx.host.added.lock().unwrap().len(), 2, "no third page");
+        assert_eq!(fx.host.added.lock().unwrap().len(), 4, "no fifth page");
         assert!(
-            third["text"].as_str().unwrap().contains("Done: open")
-                || third["text"].as_str().unwrap().contains("Done: goto"),
-            "{third}"
+            fifth["text"].as_str().unwrap().contains("Done: open")
+                || fifth["text"].as_str().unwrap().contains("Done: goto"),
+            "{fifth}"
         );
         let goto = frames
             .lock()
@@ -3109,21 +3423,448 @@ mod tests {
         let registry = Registry::default();
         let (out, _sent) = crate::ws_outbox::channel();
         registry.report("A", &out, vec![]);
-        let (first, _) = registry.open_slot(&agent(), "http://localhost:3000/", 0);
-        let (_, reused) = registry.open_slot(&agent(), "http://localhost:3000/", 60_000);
-        assert!(!reused);
-        let (_, reused) = registry.open_slot(&agent(), "http://localhost:3000/", 120_000);
-        assert!(reused, "no window made them yet: they still count");
+        let open = |fresh, now| registry.open_slot(&agent(), "http://localhost:3000/", fresh, now);
+        let Slot::New { key: first, .. } = open(false, 0) else {
+            panic!("a new page");
+        };
+        for at in 1..rules::OPEN_MAX as u64 {
+            assert!(matches!(open(false, at), Slot::New { instead: None, .. }));
+        }
+        let full = open(false, 120_000);
+        assert_eq!(
+            full,
+            Slot::Reuse(first.clone()),
+            "no window made them yet: they still count"
+        );
         // A window reports the first, then the person closes it: its place frees once the grace is over.
         registry.report(
             "A",
             &out,
             vec![report(&first, "w1", "http://localhost:3000/", true, None)],
         );
-        registry.open_slot(&agent(), "http://localhost:3000/", 130_000);
+        open(false, 130_000);
         registry.report("A", &out, vec![]);
-        let (_, reused) = registry.open_slot(&agent(), "http://localhost:3000/", 150_000);
-        assert!(!reused, "the closed page no longer counts");
+        let again = open(false, 150_000);
+        assert!(
+            matches!(again, Slot::New { instead: None, .. }),
+            "the closed page no longer counts: {again:?}"
+        );
+        // A fresh page's store is its own: at the cap it is made in the place of the oldest, never from it.
+        let Slot::New {
+            key,
+            instead: Some(_),
+        } = open(true, 160_000)
+        else {
+            panic!("a new page instead of the oldest");
+        };
+        assert!(
+            rules::is_fresh_key(&key) && rules::is_agent_key(&key, "w1"),
+            "{key}"
+        );
+    }
+
+    #[test]
+    fn a_page_with_a_very_long_title_or_address_still_counts() {
+        let registry = Registry::default();
+        let (out, _sent) = crate::ws_outbox::channel();
+        let key = "w1\n\0browser\nblank:agent-0a1b2c3d";
+        let long = format!("http://localhost:3000/?q={}", "a".repeat(9000));
+        let mut page = report(key, "w1", &long, true, None);
+        page.title = "é".repeat(4096);
+        registry.report("A", &out, vec![page]);
+        let target = registry
+            .target("w1", Some(&rules::page_id(key)), false)
+            .unwrap();
+        assert_eq!(target.url, "http://localhost:3000/");
+        assert_eq!(target.title.chars().count(), 1000);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn opens_at_once_leave_no_more_than_the_pages_a_run_may_have() {
+        let (fx, _heard, mut sent) = unseen();
+        // A window that takes its time to say it will make each page.
+        let slow = format!("{LINK}B");
+        let pages = fx.host.pages.lock().unwrap().clone();
+        fx.registry.report(&slow, &fx.host.out, pages);
+        let registry = fx.registry.clone();
+        tokio::spawn(async move {
+            while let Some((frame, _)) = sent.recv().await {
+                let frame: Value = serde_json::from_str(&frame).unwrap();
+                if let Some(id) = frame["requestId"].as_str() {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    registry.answer("A", id, Ok(json!({ "ok": true })));
+                    registry.answer(&slow, id, Ok(json!({ "ok": true })));
+                }
+            }
+        });
+        let open = json!({ "verb": "open", "fresh": "http://localhost:3000/a" });
+        let opens: Vec<_> = (0..rules::OPEN_MAX + 2)
+            .map(|_| fx.run(open.clone()))
+            .collect();
+        for open in opens {
+            open.await.unwrap().unwrap();
+        }
+        let added = fx.host.added.lock().unwrap().clone();
+        assert_eq!(added.len(), rules::OPEN_MAX + 2);
+        assert_eq!(
+            *fx.host.closed.lock().unwrap(),
+            added[..2],
+            "each past the cap closed a page that was there"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_before_the_page_is_there_takes_its_tab_back() {
+        let (mut fx, _heard, sent) = fixture(true);
+        Arc::get_mut(&mut fx).unwrap().host.shown = false;
+        window(fx.registry.clone(), sent, |_, _| Ok(json!({ "ok": true })));
+        let opening = fx.run(json!({ "verb": "open", "url": "http://localhost:3000/a" }));
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        fx.consent.table.stop(Some("s1"));
+        let refused = opening.await.unwrap().unwrap_err();
+        assert_eq!(
+            (refused.code, refused.sent.word()),
+            ("stopped", "unknown"),
+            "{}",
+            refused.message
+        );
+        let added = fx.host.added.lock().unwrap().clone();
+        assert_eq!((added.len(), &*fx.host.closed.lock().unwrap()), (1, &added));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_the_person_uses_in_one_window_is_not_closed_from_another() {
+        let (fx, _heard, sent) = unseen();
+        window(fx.registry.clone(), sent, |_, _| Ok(json!({ "ok": true })));
+        let opened = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap();
+        // Window B has it too, and the person types in it there.
+        let (out, mut theirs) = crate::ws_outbox::channel();
+        let pages = fx.host.pages.lock().unwrap().clone();
+        fx.registry.report("B", &out, pages);
+        let registry = fx.registry.clone();
+        tokio::spawn(async move {
+            while let Some((frame, _)) = theirs.recv().await {
+                let frame: Value = serde_json::from_str(&frame).unwrap();
+                if let Some(id) = frame["requestId"].as_str() {
+                    registry.answer("B", id, Err("person_is_using_page".into()));
+                }
+            }
+        });
+        let close = json!({ "verb": "close", "page": opened["page"] });
+        let refused = fx.run(close).await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "person_is_using_page");
+        assert!(fx.host.closed.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_while_an_open_waits_on_a_window_adds_no_page() {
+        for (when, pages) in [("browser.agent.open", 0), ("close", rules::OPEN_MAX)] {
+            let (fx, _heard, sent) = unseen();
+            // On its consent link, as only such a window says whether it will make a page.
+            let linked = |registry: &Registry| {
+                let mut inner = registry.0.lock().unwrap();
+                let shown = inner.windows.remove("A").unwrap();
+                inner.windows.insert(format!("{LINK}A"), shown);
+            };
+            let (registry, fxs) = (fx.registry.clone(), fx.clone());
+            let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stops = armed.clone();
+            // Window A stops the run just before it answers: the open itself, then the close that makes room for it.
+            let mut sent = sent;
+            tokio::spawn(async move {
+                while let Some((frame, _)) = sent.recv().await {
+                    let frame: Value = serde_json::from_str(&frame).unwrap();
+                    let what = frame["verb"].as_str().or(frame["type"].as_str()).unwrap();
+                    if what == when && stops.load(std::sync::atomic::Ordering::SeqCst) {
+                        fxs.consent.table.stop(Some("s1"));
+                    }
+                    if let Some(id) = frame["requestId"].as_str() {
+                        for window in ["A".to_string(), format!("{LINK}A")] {
+                            registry.answer(&window, id, Ok(json!({ "ok": true })));
+                        }
+                    }
+                }
+            });
+            let open = json!({ "verb": "open", "fresh": "http://localhost:3000/a" });
+            for _ in 0..pages {
+                fx.run(open.clone()).await.unwrap().unwrap();
+            }
+            linked(&fx.registry);
+            armed.store(true, std::sync::atomic::Ordering::SeqCst);
+            let refused = fx.run(open).await.unwrap().unwrap_err();
+            assert_eq!(
+                (refused.code, refused.sent.word()),
+                ("stopped", "no"),
+                "{when}"
+            );
+            assert_eq!(fx.host.added.lock().unwrap().len(), pages, "{when}");
+        }
+    }
+
+    /// The fixture, with window A keeping agents' pages live and none of them on screen.
+    fn unseen() -> (
+        Arc<Fixture>,
+        tokio::sync::broadcast::Receiver<Arc<ServerMessage>>,
+        Sent,
+    ) {
+        let (mut fx, heard, sent) = fixture(true);
+        let host = &mut Arc::get_mut(&mut fx).unwrap().host;
+        (host.shown, host.live) = (false, true);
+        (fx, heard, sent)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_opened_where_nobody_looks_is_used_like_any_other_and_by_default() {
+        let (fx, _heard, sent) = unseen();
+        let frames = window(fx.registry.clone(), sent, |_, _| {
+            Ok(
+                json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Shop", "text": "hi" }),
+            )
+        });
+        let open = json!({ "verb": "open", "url": "http://localhost:3000/a" });
+        let opened = fx.run(open.clone()).await.unwrap().unwrap();
+        let said = opened["text"].as_str().unwrap();
+        assert!(said.contains("in a background tab"), "{said}");
+        let mut asked = open.clone();
+        asked["json"] = json!(true);
+        let answer = fx.run(asked).await.unwrap().unwrap();
+        assert_eq!(answer["onScreen"], false);
+        // Without --page the run means the page it used last, not the person's on screen.
+        fx.run(json!({ "verb": "text" })).await.unwrap().unwrap();
+        let added = fx.host.added.lock().unwrap().clone();
+        let key = |at: usize| {
+            frames
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|f| f["verb"] == "text")
+                .nth(at)
+                .unwrap()["key"]
+                .clone()
+        };
+        assert_eq!(key(0), added[1]);
+        fx.run(json!({ "verb": "text", "page": rules::page_id(TAB) }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(key(1), TAB, "the person's own when it is named");
+        let tabs = fx.run(json!({ "verb": "tabs" })).await.unwrap().unwrap();
+        assert!(
+            tabs["text"]
+                .as_str()
+                .unwrap()
+                .contains("in the background  opened by you"),
+            "{tabs}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_window_that_makes_no_view_out_of_sight_answers_page_not_shown() {
+        let (mut fx, _heard, sent) = fixture(true);
+        Arc::get_mut(&mut fx).unwrap().host.shown = false;
+        window(fx.registry.clone(), sent, |_, _| Err("bad_request".into()));
+        let refused = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "page_not_shown");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_closes_a_page_it_opened_and_no_other() {
+        let (fx, mut heard, sent) = unseen();
+        let using = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let person = using.clone();
+        let frames = window(fx.registry.clone(), sent, move |verb, _| match verb {
+            "close" if person.load(std::sync::atomic::Ordering::SeqCst) => {
+                Err("person_is_using_page".into())
+            }
+            "close" => Ok(json!({ "ok": true })),
+            _ => Err("bad_request".into()),
+        });
+        let opened = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap();
+        let page = opened["page"].as_str().unwrap().to_string();
+        let close = |page: &str| json!({ "verb": "close", "page": page });
+        let refused = fx
+            .run(close(&rules::page_id(TAB)))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "not_your_page");
+        let other = AgentIdentity {
+            incarnation: "another".into(),
+            ..agent()
+        };
+        let ctx = Ctx {
+            registry: &fx.registry,
+            consent: &fx.consent,
+            events: &fx.events,
+            host: &fx.host,
+        };
+        let refused = run(&ctx, &other, &close(&page)).await.unwrap_err();
+        assert_eq!(
+            refused.code, "not_your_page",
+            "another run's is not its own"
+        );
+        using.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = fx.run(close(&page)).await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "person_is_using_page");
+        assert!(fx.host.closed.lock().unwrap().is_empty(), "none was closed");
+        using.store(false, std::sync::atomic::Ordering::SeqCst);
+        fx.run(close(&page)).await.unwrap().unwrap();
+        assert_eq!(
+            *fx.host.closed.lock().unwrap(),
+            *fx.host.added.lock().unwrap()
+        );
+        let asked = frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["verb"] == "close")
+            .cloned()
+            .collect::<Vec<_>>();
+        assert!(asked
+            .iter()
+            .all(|f| f["key"] != TAB && f["sessionId"] == "s1"));
+        let mut acts = Vec::new();
+        while let Ok(message) = heard.try_recv() {
+            if let ServerMessage::BrowserActivity { verb, .. } = &*message {
+                acts.push(verb.clone());
+            }
+        }
+        assert_eq!(acts, ["open", "close"], "the person is told");
+        let refused = fx.run(close(&page)).await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "not_your_page", "it is gone");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_hangs_is_closed_and_one_of_an_ended_run_is_not() {
+        let (fx, _heard, sent) = unseen();
+        window(fx.registry.clone(), sent, |_, _| Err(SILENT.into()));
+        let opened = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap();
+        let close = json!({ "verb": "close", "page": opened["page"] });
+        let ended = &fx.host.ended;
+        ended.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = fx.run(close.clone()).await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "stopped");
+        ended.store(false, std::sync::atomic::Ordering::SeqCst);
+        fx.run(close).await.unwrap().unwrap();
+        assert_eq!(fx.host.closed.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fresh_page_opens_only_in_a_window_that_gives_it_its_own_store() {
+        let (fx, _heard, sent) = unseen();
+        let frames = window(fx.registry.clone(), sent, |_, _| Ok(json!({ "ok": true })));
+        let open = json!({ "verb": "open", "fresh": "http://localhost:3000/a" });
+        let pages = fx.host.pages.lock().unwrap().clone();
+        let older = [rules::ACT_CAPABILITY.to_string()];
+        fx.registry
+            .report_from("A", &fx.host.out, pages.clone(), &older);
+        let refused = fx.run(open.clone()).await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "window_too_old");
+        assert!(fx.host.added.lock().unwrap().is_empty());
+        assert!(
+            frames.lock().unwrap().is_empty(),
+            "the older window heard nothing"
+        );
+        fx.registry.report("A", &fx.host.out, pages);
+        for _ in 0..rules::OPEN_MAX + 1 {
+            fx.run(open.clone()).await.unwrap().unwrap();
+        }
+        let added = fx.host.added.lock().unwrap().clone();
+        assert!(
+            added.iter().all(|key| rules::is_fresh_key(key)),
+            "{added:?}"
+        );
+        assert_eq!(
+            *fx.host.closed.lock().unwrap(),
+            added[..1],
+            "a fifth fresh page is a new one: the oldest was closed, never sent elsewhere"
+        );
+        // A window that connects later is told of the fresh pages only when it knows them.
+        let told = |capabilities: &[&str]| {
+            let (out, mut sent) = crate::ws_outbox::channel();
+            let capabilities: Vec<String> = capabilities.iter().map(|c| c.to_string()).collect();
+            fx.registry.report_from("B", &out, vec![], &capabilities);
+            fx.registry.forget("B");
+            std::iter::from_fn(|| sent.try_recv().ok()).count()
+        };
+        assert_eq!(told(&[rules::ACT_CAPABILITY]), 0);
+        assert_eq!(
+            told(&[rules::ACT_CAPABILITY, rules::BACKGROUND_CAPABILITY]),
+            rules::OPEN_MAX
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_projects_local_pages_need_no_card_and_its_uploads_and_other_sites_still_do() {
+        let (fx, mut heard, sent) = fixture(false);
+        fx.consent.add_viewer();
+        window(fx.registry.clone(), sent, |_, _| {
+            Ok(
+                json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "text": "hi" }),
+            )
+        });
+        let reading = fx.run(json!({ "verb": "text" }));
+        let request_id = loop {
+            if let ServerMessage::AgentConsentRequest {
+                request_id,
+                project,
+                ..
+            } = &*heard.recv().await.unwrap()
+            {
+                assert_eq!(project.as_ref().unwrap().name, "Shop");
+                break request_id.clone();
+            }
+        };
+        fx.consent
+            .table
+            .allow_project(&request_id, "A", now_millis());
+        reading.await.unwrap().unwrap();
+        // Another run of the Project: a sub-session's.
+        let other = AgentIdentity {
+            session_id: "s2".into(),
+            incarnation: "another".into(),
+            ..agent()
+        };
+        let ctx = Ctx {
+            registry: &fx.registry,
+            consent: &fx.consent,
+            events: &fx.events,
+            host: &fx.host,
+        };
+        run(&ctx, &other, &json!({ "verb": "text" })).await.unwrap();
+        while let Ok(message) = heard.try_recv() {
+            assert!(
+                !matches!(&*message, ServerMessage::AgentConsentRequest { .. }),
+                "no card"
+            );
+        }
+        let site = fx.run(json!({ "verb": "open", "url": "https://shop.test/" }));
+        loop {
+            if let ServerMessage::AgentConsentRequest {
+                target, project, ..
+            } = &*heard.recv().await.unwrap()
+            {
+                assert_eq!((target.kind.as_str(), project), ("origin", &None));
+                break;
+            }
+        }
+        site.abort();
     }
 
     #[test]
@@ -3216,7 +3957,7 @@ mod tests {
             "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
             _ => Err("bad_request".into()),
         });
-        for _ in 0..2 {
+        for _ in 0..rules::OPEN_MAX {
             fx.run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
                 .await
                 .unwrap()
@@ -3237,7 +3978,7 @@ mod tests {
             let frame: Value = serde_json::from_str(&frame).unwrap();
             urls.push(frame["url"].as_str().unwrap().to_string());
         }
-        assert_eq!(urls, ["http://localhost:3000/a", "http://localhost:3000/a"]);
+        assert_eq!(urls, ["http://localhost:3000/a"; rules::OPEN_MAX]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -3714,17 +4455,14 @@ mod tests {
             .await
             .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert!(
-            app.browser_agent.acting().is_empty(),
-            "not before it watches"
-        );
+        assert!(!app.browser_agent.acting().0, "not before it watches");
         write
             .write_all(send(json!({"type": "agent.consent.watch"})).as_bytes())
             .await
             .unwrap();
         write.write_all(send(pages).as_bytes()).await.unwrap();
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        while app.browser_agent.acting().is_empty() {
+        while !app.browser_agent.acting().0 {
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "the link's window acts"
@@ -3738,7 +4476,7 @@ mod tests {
             url: "http://localhost:3000/".into(),
             request_id: None,
         };
-        let mut answers = app.browser_agent.tell_open(&told);
+        let mut answers = app.browser_agent.tell_open(&told, false);
         assert_eq!(answers.len(), 1);
         let (id, answer) = answers.remove(0);
         let frame = loop {
@@ -3770,7 +4508,7 @@ mod tests {
             .expect("the link ends with the window's side")
             .unwrap();
         assert!(
-            app.browser_agent.acting().is_empty(),
+            !app.browser_agent.acting().0,
             "forgotten once the link closed"
         );
         let _ = std::fs::remove_dir_all(&root);

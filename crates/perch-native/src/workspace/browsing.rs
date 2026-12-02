@@ -199,6 +199,8 @@ impl Workspace {
                     );
                 }
             }
+            // No frame tells the core of a page that moved while nothing draws the window.
+            self.report_pages(&pages, cx);
         }
         cx.notify();
     }
@@ -219,9 +221,7 @@ impl Workspace {
         let Some(pages) = self.pages_in(window, cx) else {
             return;
         };
-        for (key, (_, url)) in &self.consent.opened {
-            pages.borrow_mut().ensure(key, url);
-        }
+        self.keep_agent_pages(cx);
         pages.borrow_mut().keep_keyboard_out();
         pages.borrow_mut().begin_frame();
         pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
@@ -244,6 +244,48 @@ impl Workspace {
             window,
             cx,
         );
+    }
+
+    /// The window's pages exist once an agent opened one: no frame is drawn while other windows cover this one, and an
+    /// agent's page waits for none.
+    pub fn agent_pages_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.consent.opened.is_empty() && self.pages_in(window, cx).is_some() {
+            self.keep_agent_pages(cx);
+        }
+    }
+
+    /// Every page an agent opened whose tab is in a strip is live, seen or not (`Browsers::background`), and one whose tab
+    /// left the strips (closed in another window, or by the agent) is ended: nobody could find it any more. So a page
+    /// runs only while it has a tab.
+    pub(super) fn keep_agent_pages(&mut self, cx: &mut Context<Self>) {
+        let Some(pages) = self.browsing.pages.clone() else {
+            return;
+        };
+        let mut changed = false;
+        let mut gone = Vec::new();
+        for (key, (session, url)) in &self.consent.opened {
+            let mut pages = pages.borrow_mut();
+            if self.every_tabs().any(|tabs| tabs.contains(key)) {
+                // Its first load needs the Allow still: a Stop may have come since the window said it would make it.
+                let may = || self.consent.permits(Some(session), "open", "", Some(url));
+                if !pages.has(key) && may().is_err() {
+                    gone.push(key.clone());
+                    continue;
+                }
+                pages.ensure(key, url);
+                changed |= pages.background(key);
+            } else if pages.in_background(key) {
+                gone.push(key.clone());
+            }
+        }
+        for key in gone {
+            pages.borrow_mut().close(&key);
+            self.consent.opened.remove(&key);
+            changed = true;
+        }
+        if changed {
+            self.report_pages(&pages, cx);
+        }
     }
 
     /// Tells the core the window's pages when they changed (`browser.pages`): which an agent may read, and which are
@@ -286,6 +328,27 @@ impl Workspace {
         let stopped = session_id
             .as_ref()
             .is_some_and(|session| self.consent.stopped.contains(session));
+        // An agent closes a page it opened: the core then takes its tab out, and the page ends with it.
+        if verb == "close" {
+            let opener = self.consent.opened.get(key).map(|(session, _)| session);
+            let using = (self.browsing.pages.as_ref()).is_some_and(|p| p.borrow().in_use(key));
+            let answer = match () {
+                _ if stopped => Err("stopped"),
+                _ if opener.is_none() || opener != session_id.as_ref() => Err("no_page"),
+                _ if using => Err("person_is_using_page"),
+                _ => Ok(Value::Null),
+            };
+            let answer = answer.map_err(String::from);
+            self.send_to_core(crate::client::browser_result_frame(request_id, answer), cx);
+            return;
+        }
+        // A run of a Project the person allowed its local pages.
+        if let (Some(session), Some((workspace, _))) = (session_id, key.split_once('\n')) {
+            let home = self.browsing.pages.as_ref();
+            let home = home.and_then(|pages| pages.borrow().workspace_of(key));
+            let home = home.unwrap_or_else(|| workspace.to_string());
+            self.admit(session, &home, cx);
+        }
         // This window's own say, whatever the core says: what the person allowed in it, for the page as it shows it.
         let permitted = self.browsing.pages.as_ref().map(|pages| {
             let pages = pages.borrow();
@@ -818,7 +881,7 @@ impl Workspace {
 
     /// `useWorkspaceTabs`' entry for each browser tab and each tab of a page an agent showed (the web's `tabInfo`),
     /// by tab id.
-    pub fn browser_tabs(&self) -> Value {
+    pub fn browser_tabs(&self, cx: &App) -> Value {
         let pages = self.browsing.pages.as_ref().map(|p| p.borrow());
         let tabs = self.tabs.strip().iter().filter_map(|id| {
             let path = browser_path(id)?;
@@ -832,11 +895,23 @@ impl Workspace {
                     "id": id, "kind": "browser", "label": self.browser_title(id), "title": path,
                     "dirty": false, "preview": false, "path": path, "workspaceId": workspace,
                     "url": (!url.is_empty()).then_some(url), "icon": (!meta.icon.is_empty()).then_some(meta.icon),
-                    "blank": blank,
+                    "blank": blank, "provider": self.opened_by(id, cx),
                 }),
             ))
         });
         Value::Object(tabs.chain(self.visual_tabs()).collect())
+    }
+
+    /// The provider of the agent that opened browser tab `id`, for the mark its tab has (`agent` when it is not known).
+    fn opened_by(&self, id: &str, cx: &App) -> Option<String> {
+        let (session, _) = self.consent.opened.get(id)?;
+        let store = &self.sidebar.read(cx).model().store;
+        let listed = store.sessions.iter().find(|s| s.id == *session);
+        Some(
+            listed
+                .and_then(|s| s.cli_provider_id.clone())
+                .unwrap_or_else(|| "agent".into()),
+        )
     }
 
     /// Close browser tab `id`: its page ends (closing is how its memory returns).
@@ -976,6 +1051,11 @@ impl Workspace {
             return None;
         }
         let text = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str);
+        if name == "browser.endLocalAccess" {
+            // Ending it only takes away, so any screen may: no gesture is asked for.
+            self.end_local_access(text("id").unwrap_or_default(), cx);
+            return Some(Ok(()));
+        }
         if name == "browser.open" {
             let workspace = match text("workspaceId") {
                 Some(id) => self.known_workspace(Some(id), cx),

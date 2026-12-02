@@ -48,6 +48,7 @@ export const SEARCH_ENGINES = [
   { id: "brave", label: "Brave" },
 ];
 const PANE_LABELS = "perch.paneLabels.enabled";
+const NO_LOCAL_ACCESS = Object.freeze([]);
 
 export function useGeneralProps() {
   const { settings, updateSettings } = useSettings();
@@ -56,11 +57,13 @@ export function useGeneralProps() {
   const [paneLabels, setPaneLabels] = useState(() => storage.getItem(PANE_LABELS) !== "0");
   const [sendWhileWorking, setSend] = useState(() => (storage.getItem(SEND_WHILE_WORKING_KEY) === "queue" ? "queue" : "steer"));
   const canStorage = useHostSnapshot((perch) => perch.coreCan("storage.v1"));
+  const localAccess = useHostSnapshot((perch) => perch.localAccess?.() ?? NO_LOCAL_ACCESS);
   return {
     settings, isMobile: false, paneLabels, sendWhileWorking,
     agentChoices: choices.map((choice) => ({ id: choice.id, label: choice.label })),
-    searchEngines: SEARCH_ENGINES,
+    searchEngines: SEARCH_ENGINES, localAccess,
     actions: {
+      endLocalAccess: (id) => { host().command("browser.endLocalAccess", { id }); },
       updateSettings,
       setPaneLabels: (on) => { storage.setItem(PANE_LABELS, on ? "1" : "0"); setPaneLabels(on); },
       setSendWhileWorking: (mode) => { storage.setItem(SEND_WHILE_WORKING_KEY, mode); setSend(mode); },

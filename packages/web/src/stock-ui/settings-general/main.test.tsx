@@ -41,6 +41,17 @@ it("says web links open in Perch until the system browser is picked", () => {
   expect(links().textContent).toContain("System browser");
 });
 
+it("lists the Projects whose agents may use local pages, and ends one", () => {
+  const endLocalAccess = vi.fn();
+  const end = () => host.querySelector<HTMLButtonElement>('[data-testid="settings-browser-local-access-end"]');
+  act(() => root.render(<GeneralSettings {...props({ endLocalAccess })} />));
+  expect(end()).toBeNull();
+  act(() => root.render(<GeneralSettings {...props({ endLocalAccess })} localAccess={[{ id: "p1", name: "Shop" }]} />));
+  expect(host.textContent).toContain("Local pages in Shop");
+  act(() => end()!.click());
+  expect(endLocalAccess).toHaveBeenCalledWith("p1");
+});
+
 it("lists browser profiles only from a core that keeps them, adds one by a free name and removes one after asking", () => {
   const updateSettings = vi.fn();
   const q = (id: string) => [...host.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];

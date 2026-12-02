@@ -3870,6 +3870,8 @@ export interface BrowserPageReport {
   focusedAt?: number;
   /** The engine that runs the page script (`webkit`); absent where none can. */
   engine?: string;
+  /** The page has a live view, on screen or not: it can be read and acted on. An older window never says so. */
+  live?: boolean;
 }
 
 /** The window's browser pages, whole on every change (capability `browser.agent.v1`: sent only to a core that
@@ -3879,7 +3881,8 @@ export interface BrowserPagesMessage {
   pages?: BrowserPageReport[];
   /** What the window does beyond reading: `browser.capture.v1` (it records its pages' console and requests and makes
    * PDFs) and `browser.act.v1` (it carries out agents' actions with their safeguards). An older window says none and
-   * is sent no `console`, `network`, `pdf` or action. */
+   * is sent no `console`, `network`, `pdf` or action. `browser.background.v1`: it keeps the pages agents open live out
+   * of sight, gives a fresh one a store of its own, and is asked before one is closed. */
   capabilities?: string[];
 }
 
@@ -3946,23 +3949,36 @@ export interface ConsentGrant {
   since: number;
 }
 
+/** A Project, as a consent card and Settings name it. */
+export interface ConsentProject {
+  id: string;
+  name: string;
+}
+
 /** This connection shows consent cards and agent bars: it is sent the waiting cards and the grants, then every change.
  * A phone is not (capability `agent.consent.v1`). */
 export interface AgentConsentWatchMessage {
   type: "agent.consent.watch";
+  /** `agent.consent.project.v1`: it offers a local page's card's third answer (`allow_project`) and keeps it. A viewer
+   * without it is told of no Project. */
+  capabilities?: string[];
 }
 
-/** The person answered a card: `allow` or `not_now`. The first answer from any window wins. */
+/** The person answered a card: `allow`, `not_now` or, where the card names a `project`, `allow_project` (local pages
+ * for every run of that Project until this viewer goes, Stop or Settings ends it). The first answer from any window
+ * wins. */
 export interface AgentConsentAnswerMessage {
   type: "agent.consent.answer";
   requestId: string;
   answer: string;
 }
 
-/** Stop on an agent bar: the session's grants (every session's, without one) end at once. */
+/** Stop on an agent bar: the session's grants (every session's, without one) end at once, and so does its Project's
+ * answer. With `projectId` (Settings) only that Project's answer ends, with what it gave. */
 export interface AgentConsentRevokeMessage {
   type: "agent.consent.revoke";
   sessionId?: string | null;
+  projectId?: string;
 }
 
 /** A card waits on the person: the host draws it (never a page or a stock screen) and it never takes focus. */
@@ -3980,6 +3996,9 @@ export interface AgentConsentRequestMessage {
   allowLabel: string;
   /** When the card stops waiting (`not_answered`), in milliseconds since the epoch. */
   expiresAt: number;
+  /** The card may be answered `allow_project`, for this Project: a local page's card, told only to a viewer with
+   * `agent.consent.project.v1`. */
+  project?: ConsentProject;
 }
 
 /** A card ended: `allowed`, `not_now`, `not_answered` or `stopped`. */
@@ -3993,6 +4012,8 @@ export interface AgentConsentClosedMessage {
 export interface AgentConsentGrantsMessage {
   type: "agent.consent.grants";
   grants?: ConsentGrant[];
+  /** The Projects whose runs may use local pages without a card, for a viewer with `agent.consent.project.v1`. */
+  projects?: ConsentProject[];
 }
 
 /** An agent opened a page (`perch browser open`): the window makes the page with `key` at `url`, in a data store of

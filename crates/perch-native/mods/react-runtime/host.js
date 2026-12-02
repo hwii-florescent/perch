@@ -559,6 +559,8 @@ export function copyFor(cx, screen) {
     keybindings: () => snapshot("keybindings", () => perch.keybindings()),
     planUsage: () => snapshot("planUsage", () => perch.planUsage()),
     notifications: () => snapshot("notifications", () => perch.notifications()),
+    // Settings > General > Browser: the Projects whose agents may use local pages until Perch quits.
+    localAccess: () => snapshot("localAccess", () => perch.localAccess()),
     // The window's requests (`perch.requests()`: a count per kind, one more per request), as the web's window events:
     // `listener` runs once for each request made after it subscribed.
     onRequest(kind, listener) {

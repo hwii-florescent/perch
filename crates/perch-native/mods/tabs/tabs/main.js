@@ -435,6 +435,16 @@ function ResourceTab({ tab, tabShape, dragging, separated }) {
                             className: cn("min-w-0 flex-1 truncate", tab.preview && "italic"),
                             children: tab.label
                         }),
+                        browser && tab.provider && (_jsx("span", {
+                            className: "shrink-0",
+                            title: "Opened by an agent",
+                            "aria-label": "opened by an agent",
+                            "data-testid": "browser-tab-agent",
+                            children: _jsx(AgentIcon, {
+                                provider: tab.provider,
+                                size: 12
+                            })
+                        })),
                         tab.dirty && _jsx("span", {
                             className: "shrink-0 text-subtext-0",
                             "aria-label": "unsaved changes",

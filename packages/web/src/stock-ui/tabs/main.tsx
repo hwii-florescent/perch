@@ -405,6 +405,9 @@ function ResourceTab({ tab, tabShape, dragging, separated }: {
       >
         <TabFace icon={browser ? <PageIcon icon={tab.icon} fallback={<BrowserIcon />} /> : review ? <ReviewIcon /> : <FileIcon />} state={state} shortcut={tab.shortcut}>
           <span className={cn("min-w-0 flex-1 truncate", tab.preview && "italic")}>{tab.label}</span>
+          {browser && tab.provider && (
+            <span className="shrink-0" title="Opened by an agent" aria-label="opened by an agent" data-testid="browser-tab-agent"><AgentIcon provider={tab.provider} size={12} /></span>
+          )}
           {tab.dirty && <span className="shrink-0 text-subtext-0" aria-label="unsaved changes">●</span>}
         </TabFace>
       </button>

@@ -16,7 +16,7 @@ use crate::agent_persistence::SqliteConnectionAdapter;
 use crate::db::HistoryDb;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 
 pub const SCHEMA: &str = "
@@ -312,10 +312,84 @@ pub fn set(
     })
 }
 
+/// `strip` and `sets` without tab `id`, as a client closing it leaves them (the web's `leaveSet`): a split left with one
+/// pane is none, a nested row left with one becomes it, and the others keep their proportions.
+pub fn without(strip: &[String], sets: &[Value], id: &str) -> (Vec<String>, Vec<Value>) {
+    let strip = strip.iter().filter(|tab| *tab != id).cloned().collect();
+    let sets = sets
+        .iter()
+        .filter_map(|set| {
+            if !leaves(&set["ids"]).contains(&id) {
+                return Some(set.clone());
+            }
+            let flat;
+            let tree = if set["tree"].is_object() {
+                &set["tree"]
+            } else {
+                flat = json!({ "dir": set["dir"], "kids": set["ids"], "sizes": set["sizes"] });
+                &flat
+            };
+            let rest = prune(tree, id)?;
+            let kids = rest["kids"].as_array()?;
+            Some(if kids.iter().all(Value::is_string) {
+                json!({ "ids": rest["kids"], "sizes": rest["sizes"], "dir": rest["dir"] })
+            } else {
+                let ids = leaves(&rest);
+                let sizes = vec![1.0 / ids.len() as f64; ids.len()];
+                json!({ "ids": ids, "sizes": sizes, "dir": rest["dir"], "tree": rest })
+            })
+        })
+        .collect();
+    (strip, sets)
+}
+
+/// The tab ids of a split's node, or of a list of them.
+fn leaves(node: &Value) -> Vec<&str> {
+    match node {
+        Value::String(id) => vec![id],
+        Value::Array(nodes) => nodes.iter().flat_map(leaves).collect(),
+        node => node.get("kids").map(leaves).unwrap_or_default(),
+    }
+}
+
+/// A split's node without pane `id`; `None` when nothing is left of it.
+fn prune(node: &Value, id: &str) -> Option<Value> {
+    let Some(kids) = node["kids"].as_array() else {
+        return (node.as_str() != Some(id)).then(|| node.clone());
+    };
+    let mut kept: Vec<(Value, f64)> = kids
+        .iter()
+        .enumerate()
+        .filter_map(|(at, kid)| Some((prune(kid, id)?, node["sizes"][at].as_f64().unwrap_or(0.0))))
+        .collect();
+    if kept.len() < 2 {
+        return kept.pop().map(|(kid, _)| kid);
+    }
+    let total: f64 = kept.iter().map(|(_, size)| size).sum();
+    let even = 1.0 / kept.len() as f64;
+    let (mut kids, mut sizes) = (Vec::new(), Vec::new());
+    for (kid, size) in kept {
+        let share = if total > 0.0 { size / total } else { even };
+        // A row in a row is one row.
+        match kid["kids"].as_array() {
+            Some(inner) if kid["dir"] == node["dir"] => {
+                kids.extend(inner.iter().cloned());
+                sizes.extend(
+                    (0..inner.len()).map(|at| kid["sizes"][at].as_f64().unwrap_or(0.0) * share),
+                );
+            }
+            _ => {
+                kids.push(kid);
+                sizes.push(share);
+            }
+        }
+    }
+    Some(json!({ "dir": node["dir"], "kids": kids, "sizes": sizes }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn db_with_workspace() -> (HistoryDb, String) {
         let db = HistoryDb::open(":memory:").unwrap();
@@ -524,5 +598,36 @@ mod tests {
     fn a_remote_workspace_is_refused() {
         let (db, _) = db_with_workspace();
         assert!(set_tabs(&db, "missing", None, &["s1"], &[]).is_err());
+    }
+
+    #[test]
+    fn a_tab_taken_out_leaves_its_split_as_a_client_closing_it_would() {
+        let strip = ids(&["a", "b", "c", "d"]);
+        let flat = json!({ "ids": ["a", "b", "c"], "sizes": [0.5, 0.25, 0.25], "dir": "row" });
+        let (rest, sets) = without(&strip, &[flat], "a");
+        assert_eq!(rest, ids(&["b", "c", "d"]));
+        assert_eq!(
+            sets,
+            vec![json!({ "ids": ["b", "c"], "sizes": [0.5, 0.5], "dir": "row" })]
+        );
+        let pair = json!({ "ids": ["c", "d"], "sizes": [0.5, 0.5], "dir": "col" });
+        assert!(without(&strip, std::slice::from_ref(&pair), "d")
+            .1
+            .is_empty());
+        assert_eq!(
+            without(&strip, std::slice::from_ref(&pair), "a").1,
+            vec![pair]
+        );
+        // a | (b over (c | d)): without b, its column is the row c | d, which joins the outer row.
+        let nested = json!({ "ids": ["a", "b", "c", "d"], "sizes": [0.25, 0.25, 0.25, 0.25], "dir": "row", "tree":
+            { "dir": "row", "sizes": [0.5, 0.5], "kids": ["a",
+                { "dir": "col", "sizes": [0.5, 0.5], "kids": ["b", { "dir": "row", "sizes": [0.5, 0.5], "kids": ["c", "d"] }] }] } });
+        assert_eq!(
+            without(&strip, std::slice::from_ref(&nested), "b").1,
+            vec![json!({ "ids": ["a", "c", "d"], "sizes": [0.5, 0.25, 0.25], "dir": "row" })]
+        );
+        let (_, sets) = without(&strip, &[nested], "d");
+        assert_eq!(sets[0]["ids"], json!(["a", "b", "c"]));
+        assert_eq!(sets[0]["tree"]["kids"][1]["kids"], json!(["b", "c"]));
     }
 }

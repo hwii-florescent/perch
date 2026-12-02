@@ -251,6 +251,8 @@ fn build(
     // on Agent, whose store before macOS 14 is the page's own non-persistent one: it keeps nothing of the person's.
     let profile = if agent_page { AGENT_PROFILE } else { profile };
     let store = browser_store(profile).filter(|_| super::webkit::named_stores());
+    // One opened with `--fresh` has a non-persistent store of its own everywhere: no other page has its cookies.
+    let store = store.filter(|_| !perch_core::browser_agent::is_fresh_key(key));
     let mut builder = WebViewBuilder::new()
         .with_incognito(profile == AGENT_PROFILE && store.is_none())
         .with_bounds(rect(frame))
@@ -298,7 +300,13 @@ fn build(
             None
         }
     };
-    let view = match builder.build_as_child(&window.parent) {
+    let make = || builder.build_as_child(&window.parent);
+    let made = if agent_page {
+        super::unseen::quietly(make)
+    } else {
+        make()
+    };
+    let view = match made {
         Ok(view) => Rc::new(view),
         Err(error) => {
             eprintln!("perch-native: a browser page could not be made: {error}");
@@ -308,6 +316,10 @@ fn build(
     *navigate_to.borrow_mut() = Rc::downgrade(&view);
     let web = view.webview();
     let page_web = Retained::as_ptr(&web) as *mut AnyObject;
+    if agent_page {
+        // SAFETY: main thread, the live WKWebView.
+        unsafe { super::unseen::keep_running(page_web) };
+    }
     // SAFETY: main thread; the class is looked up, not assumed.
     let world = unsafe { content_world() };
     // SAFETY: main thread, the live WKWebView, before its first load.
@@ -335,6 +347,10 @@ fn build(
         world,
         capture,
         _watch: watch,
+        // SAFETY: main thread, the live WKWebView with wry's delegates.
+        _unasked: agent_page
+            .then(|| unsafe { super::unseen::Unasked::watch(page_web) })
+            .flatten(),
         downloads: started,
         highlight: None,
     };
@@ -390,6 +406,9 @@ impl Gone {
 }
 
 impl PageView for Gone {
+    fn made(&self) -> bool {
+        false
+    }
     fn evaluate(&mut self, request: &str, _: &str) {
         self.refuse(request);
     }
@@ -471,6 +490,8 @@ pub struct WryPage {
     capture: Option<super::capture::Capture>,
     /// Its loads, downloads and (a popup's) close, for everyday browsing.
     _watch: Option<super::webkit::Watch>,
+    /// An agent's page opens no panel by itself.
+    _unasked: Option<Retained<super::unseen::Unasked>>,
     /// Downloads the page started; every agent answer says how many (an action's effects).
     downloads: Rc<std::cell::Cell<u64>>,
 }
@@ -862,6 +883,13 @@ impl WryPage {
 impl PageView for WryPage {
     fn set_frame(&mut self, frame: Frame) {
         let _ = self.view.set_bounds(rect(frame));
+        // A parked page is no part of the window to VoiceOver either.
+        let parked = frame.x >= super::PARKED;
+        // SAFETY: main thread, live WKWebView (an NSView).
+        unsafe {
+            let _: () = msg_send![self.web(), setAccessibilityHidden: Bool::new(parked)];
+            super::unseen::keep_keyboard(self.web(), parked);
+        }
     }
 
     fn set_visible(&mut self, visible: bool) {

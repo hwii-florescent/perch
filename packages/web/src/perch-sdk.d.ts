@@ -274,7 +274,7 @@ declare module "@perch/sdk" {
     /** A session's own title; a file's path. */
     title: string;
     state: TabState;
-    /** A session's agent (`claude`, `codex`, `terminal`, …), for `AgentIcon`. */
+    /** A session's agent (`claude`, `codex`, `terminal`, …), for `AgentIcon`; on a browser tab, the agent that opened it. */
     provider?: string;
     /** A session's agent state. */
     activity?: AgentState;
@@ -2262,6 +2262,9 @@ declare module "@perch/sdk" {
     /** The agents a click on an empty workspace can start. */
     agentChoices: { id: string; label: string }[];
     searchEngines: { id: string; label: string }[];
+    /** The Projects whose agents may use local pages until Perch quits (the desktop app, whose window keeps them); absent
+     * or empty where there are none. */
+    localAccess?: { id: string; name: string }[];
     /** Show the active agent on the chat pane's tab (kept on this device). */
     paneLabels: boolean;
     /** What Enter does while the agent works (kept on this device). */
@@ -2271,6 +2274,8 @@ declare module "@perch/sdk" {
       setPaneLabels(on: boolean): void;
       setSendWhileWorking(mode: "steer" | "queue"): void;
       clearBrowsingHistory(): void;
+      /** Ends one of `localAccess`: its agents ask again. */
+      endLocalAccess?(projectId: string): void;
       /** Opens Storage (1.13); absent where there is none (a phone, a browser on another computer). */
       openStorage?(): void;
     };

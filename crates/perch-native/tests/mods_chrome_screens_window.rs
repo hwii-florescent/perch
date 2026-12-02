@@ -743,7 +743,30 @@ fn core_saves(rig: &mut Rig, settings: Value) {
     rig.draw();
 }
 
+/// The person allows Project `p`'s local pages on an agent's card, as the window shows it.
+fn allow_local_pages(rig: &mut Rig) {
+    let card = message(
+        json!({"type": "agent.consent.request", "requestId": "c1", "sessionId": "alpha",
+        "agent": "Claude", "workspaceId": "w", "target": {"kind": "local_pages"}, "class": "observe", "title": "t",
+        "detail": "d", "allowLabel": "Allow local pages", "expiresAt": 4_102_444_800_000u64,
+        "project": {"id": "p", "name": "Work"}}),
+    );
+    rig.ws(|ws, window, cx| {
+        window.activate_window();
+        ws.on_consent_linked(cx);
+        ws.on_browser_command(&card, cx);
+    });
+    rig.draw();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    rig.click("consent-allow-project");
+    assert_eq!(
+        rig.ws(|ws, _, _| ws.local_access()),
+        json!([{"id": "p", "name": "Work"}])
+    );
+}
+
 fn settings(rig: &mut Rig) {
+    allow_local_pages(rig);
     rig.asked();
     rig.press("cmd-,");
     assert_eq!(rig.open_screens(), ["settings"], "Cmd+, opens Settings");
@@ -760,6 +783,8 @@ fn settings(rig: &mut Rig) {
         at.push((y, id));
     }
     assert!(at.windows(2).all(|w| w[0].0 < w[1].0), "in order: {at:?}");
+    // General lists the Project whose agents may use local pages, with its way back.
+    by_test_id(rig, "settings-browser-local-access-end");
     rig.shot("settings-general");
     // "Warn before closing an agent" is on: its knob (the switch's `::before`) is drawn at the
     // track's right end in another colour; the switch is not a blank pill.

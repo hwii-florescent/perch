@@ -2086,16 +2086,16 @@ fn memory(args: &[String]) -> Result<(), String> {
 
 /// A `perch browser` command line as the core's request body, and the file a picture should be copied to.
 fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
-    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes|wait|open|goto|back|forward|reload|click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport [--page <id>] [--json] (perch guide browser)";
+    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes|wait|open|close|goto|back|forward|reload|click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport [--page <id>] [--json] (perch guide browser)";
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words.is_empty() {
         return Err(USAGE.into());
     }
     let verb = words.remove(0);
-    const VERBS: [&str; 26] = [
+    const VERBS: [&str; 27] = [
         "tabs", "snapshot", "text", "shot", "console", "network", "pdf", "notes", "wait", "open",
-        "goto", "back", "forward", "reload", "click", "fill", "type", "press", "select", "check",
-        "uncheck", "hover", "scroll", "focus", "upload", "viewport",
+        "close", "goto", "back", "forward", "reload", "click", "fill", "type", "press", "select",
+        "check", "uncheck", "hover", "scroll", "focus", "upload", "viewport",
     ];
     if !VERBS.contains(&verb) {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
@@ -2109,6 +2109,7 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
             .ok_or(format!("{flag} needs a value"))
     }
     let mut body = json!({ "verb": verb });
+    let mut fresh = false;
     let mut said: Vec<&str> = Vec::new();
     let mut rest = words.into_iter();
     while let Some(word) = rest.next() {
@@ -2117,6 +2118,7 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
             "--interactive" | "--changes" | "--shown" if verb != "notes" => {
                 body[&word[2..]] = json!(true)
             }
+            "--fresh" if verb == "open" => fresh = true,
             "--full" | "--errors" if verb != "notes" => body[&word[2..]] = json!(true),
             // One look the core repeats: what `wait` waits for, and what an action is to bring about.
             "--load" if verb == "wait" => body["until"]["load"] = json!(true),
@@ -2186,7 +2188,10 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                     | "viewport"
             ) => {}
         ("shot" | "pdf", [path]) => file = Some(path.to_string()),
+        // An older core finds no address there and opens nothing, instead of a page that is not fresh.
+        ("open", [url]) if fresh => body["fresh"] = json!(url),
         ("open" | "goto", [url]) => body["url"] = json!(url),
+        ("close", [page]) if body["page"].is_null() => body["page"] = json!(page),
         ("viewport", [size]) => body["size"] = json!(size),
         ("click" | "hover" | "focus" | "check" | "uncheck" | "scroll", [element]) => {
             body["ref"] = json!(element)
@@ -2283,6 +2288,11 @@ fn browser(args: &[String]) -> Result<(), String> {
 fn older_browser_verb(verb: &str, error: String) -> String {
     if error == "say what to wait for: perch browser wait --shown" {
         return "this Perch is older than every wait but `--shown`, so it did not wait: update Perch".into();
+    }
+    // Only a fresh page's address goes where such a core does not look for it.
+    if verb == "open" && error == "say where: perch browser open <url>" {
+        return "this Perch is older than `open --fresh`, so nothing was opened: update Perch"
+            .into();
     }
     match error.strip_prefix("say what to do: perch browser ") {
         Some(verbs) if !verbs.split('|').any(|known| known == verb) => {
@@ -3527,6 +3537,10 @@ mod tests {
             "say what to wait for: perch browser wait --shown".into()
         )
         .contains("update Perch"));
+        assert!(
+            older_browser_verb("open", "say where: perch browser open <url>".into())
+                .contains("older than `open --fresh`")
+        );
     }
 
     #[test]
@@ -3659,6 +3673,16 @@ mod tests {
             ok(&["open", "http://localhost:3000/"]),
             json!({ "verb": "open", "url": "http://localhost:3000/" })
         );
+        assert_eq!(
+            ok(&["open", "http://localhost:3000/", "--fresh"]),
+            json!({ "verb": "open", "fresh": "http://localhost:3000/" })
+        );
+        for line in [
+            &["close", "p0a1b2c3d"][..],
+            &["close", "--page", "p0a1b2c3d"],
+        ] {
+            assert_eq!(ok(line), json!({ "verb": "close", "page": "p0a1b2c3d" }));
+        }
         assert_eq!(ok(&["back"]), json!({ "verb": "back" }));
         assert_eq!(
             ok(&["viewport", "390x844", "--appearance", "dark"]),
@@ -3701,7 +3725,7 @@ mod tests {
             .unwrap_err()
             .contains("perch browser goto <url>"));
         for verb in [
-            "open", "goto", "click", "fill", "type", "press", "select", "upload", "wait",
+            "open", "close", "goto", "click", "fill", "type", "press", "select", "upload", "wait",
             "viewport",
         ] {
             assert!(

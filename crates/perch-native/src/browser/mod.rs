@@ -11,8 +11,13 @@
 //! list) hides them and asks for a still picture to draw in their place. Views come from a [`PageFactory`]: the
 //! window's draws real WebKit views (`view.rs`, macOS), the tests' record what they were told.
 //!
-//! No view exists until the first page is shown; [`Browsers::live_views`] reaching zero is the window's cue to
-//! drop its key monitor (`keys.rs`).
+//! A page an agent opened is the one exception ([`Browsers::background`]): its view is made as its tab arrives, shown or
+//! not, and while it is not drawn it is parked outside the window's edge instead of hidden, because WebKit all but stops
+//! a hidden page's timers and stops its animation frames. It never has the keyboard there. A page the person opened is
+//! hidden as ever, and no agent's command makes a view for one.
+//!
+//! No view exists until the first page is shown or an agent opens one; [`Browsers::live_views`] reaching zero is the
+//! window's cue to drop its key monitor (`keys.rs`).
 
 pub mod address;
 #[cfg(target_os = "macos")]
@@ -23,6 +28,8 @@ pub mod everyday;
 pub mod keys;
 pub mod shelf;
 pub mod slot;
+#[cfg(target_os = "macos")]
+mod unseen;
 #[cfg(target_os = "macos")]
 pub mod view;
 pub mod visual;
@@ -52,6 +59,17 @@ impl Frame {
         self.width < 2. || self.height < 2.
     }
 }
+
+/// Where an agent's page goes while nobody looks at it: past the right edge of any window.
+pub(crate) const PARKED: f32 = 20_000.;
+
+/// An agent's page that was never drawn is as large as a usual browser window.
+const UNSEEN: Frame = Frame {
+    x: 0.,
+    y: 0.,
+    width: 1280.,
+    height: 800.,
+};
 
 /// What a view tells the window later, from WebKit's own threads and callbacks.
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +169,10 @@ pub trait PageView {
     /// Where Back and Forward would go now, from WebKit's own history of the page.
     fn history(&self) -> (Option<String>, Option<String>) {
         (None, None)
+    }
+    /// Whether there is a page at all: not when WebKit made no view.
+    fn made(&self) -> bool {
+        true
     }
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
@@ -333,8 +355,13 @@ struct Page {
     address: Address,
     /// Where it was drawn this frame.
     painted: Option<Frame>,
+    /// An agent opened it: it stays live, parked out of sight, while it is not drawn.
+    background: bool,
+    /// The pane it was last drawn in.
+    pane: Frame,
     /// What the view was last told.
     frame: Option<Frame>,
+    /// On screen (a parked page is not).
     visible: bool,
     zoom: Option<f64>,
     /// What the view was last told of the Web Inspector.
@@ -361,6 +388,8 @@ impl Page {
             meta,
             view: None,
             painted: None,
+            background: false,
+            pane: UNSEEN,
             frame: None,
             visible: false,
             zoom: None,
@@ -380,9 +409,47 @@ impl Page {
         if let Some(view) = self.view.as_mut() {
             if self.visible {
                 self.focus_back |= view.release_focus();
-                view.set_visible(false);
+                // An agent's page is parked instead ([`Page::park`]).
+                if !self.background {
+                    view.set_visible(false);
+                }
                 self.visible = false;
             }
+        }
+    }
+    /// It has a view with a page in it.
+    fn live(&self) -> bool {
+        self.view.as_ref().is_some_and(|view| view.made())
+    }
+    /// An agent's page that is not on screen: live, as large as when last drawn, outside the window, without the
+    /// keyboard. Its view is made by `factory` when there is none. Nothing for any other page.
+    fn park(&mut self, key: &str, zoom: f64, factory: &mut dyn PageFactory) {
+        if !self.background || self.visible || !self.started() {
+            return;
+        }
+        let (frame, zoom) = self.everyday.placed(self.pane, zoom);
+        let frame = Frame {
+            x: PARKED,
+            y: 0.,
+            ..frame
+        };
+        let made = self.view.is_none();
+        let view = self.view.get_or_insert_with(|| {
+            factory.create(key, &self.meta.url, frame, zoom, self.everyday.profile())
+        });
+        if let Some(dark) = self.everyday.appearance_due(made) {
+            view.set_appearance(dark);
+        }
+        if self.frame != Some(frame) {
+            view.set_frame(frame);
+            self.frame = Some(frame);
+        }
+        if self.zoom != Some(zoom) {
+            view.set_zoom(zoom);
+            self.zoom = Some(zoom);
+        }
+        if made {
+            view.agent_acted();
         }
     }
 }
@@ -411,6 +478,8 @@ pub struct Browsers {
     new_id: Box<dyn FnMut() -> String>,
     /// The window is active ([`Browsers::window_active`]).
     window_is_active: bool,
+    /// The window's zoom, as of the last frame.
+    zoom: f64,
     /// Pages in Design mode (`design.rs`).
     designs: HashMap<String, design::Design>,
     /// Design mode's latest request number, for every page of the window: an answer meant for an earlier Design mode
@@ -439,6 +508,7 @@ impl Browsers {
             prefs: Prefs::default(),
             new_id,
             window_is_active: false,
+            zoom: 1.,
             designs: HashMap::new(),
             requests: 0,
             downloads: shelf::Shelf::default(),
@@ -611,6 +681,35 @@ impl Browsers {
         self.save();
     }
 
+    /// Page `key`, which an agent opened, is live from now on whether or not it is drawn. Whether that is new.
+    pub fn background(&mut self, key: &str) -> bool {
+        let Some(page) = self.pages.get_mut(key) else {
+            return false;
+        };
+        let live = page.live();
+        page.background = true;
+        page.park(key, self.zoom, &mut *self.factory);
+        !live && page.live()
+    }
+
+    /// Whether the window has page `key`, live or not.
+    pub fn has(&self, key: &str) -> bool {
+        self.pages.contains_key(key)
+    }
+
+    /// Whether page `key` is one `background` keeps live.
+    pub fn in_background(&self, key: &str) -> bool {
+        self.pages.get(key).is_some_and(|page| page.background)
+    }
+
+    /// Whether the person is using page `key` now (`perch_core::browser_agent::QUIET`).
+    pub fn in_use(&self, key: &str) -> bool {
+        self.pages
+            .get(key)
+            .and_then(|page| page.view.as_ref()?.person_input_at())
+            .is_some_and(|at| at.elapsed() < perch_core::browser_agent::QUIET)
+    }
+
     // ---- Each frame ----
 
     pub fn begin_frame(&mut self) {
@@ -643,11 +742,13 @@ impl Browsers {
     pub fn end_frame(&mut self, cover: bool, zoom: f64) -> bool {
         let mut changed = false;
         let inspectable = self.prefs.inspectable;
+        self.zoom = zoom;
         for (key, page) in self.pages.iter_mut() {
             let was = page.visible;
             let covered = cover || page.address.open;
             // Its pane at the page's own zoom on top of the window's, or its viewport (`everyday.rs`).
             let painted = page.painted.filter(|f| !f.tiny());
+            page.pane = painted.unwrap_or(page.pane);
             match painted.map(|frame| page.everyday.placed(frame, zoom)) {
                 Some((frame, zoom)) if page.started() && !covered => {
                     let made = page.view.is_none();
@@ -692,6 +793,7 @@ impl Browsers {
                 }
                 _ => page.hide(),
             }
+            page.park(key, zoom, &mut *self.factory);
             if page.inspectable != Some(inspectable) {
                 if let Some(view) = page.view.as_mut() {
                     view.set_inspectable(inspectable);
@@ -804,6 +906,7 @@ impl Browsers {
                     on_screen,
                     focused_at: shown,
                     engine: Some("webkit".into()),
+                    live: page.is_some_and(Page::live),
                 })
             })
             .collect();
@@ -825,7 +928,8 @@ impl Browsers {
 
     /// An agent's command for page `key` (`browser.command`), run on its live view and answered later as a
     /// [`PageEvent::Answer`]. It never makes a view: `Err` is the code to answer at once (`page_not_shown` for a
-    /// page without a view, such as a tab this window never showed, `not_on_screen` for a picture of a hidden one).
+    /// page without a view, such as a tab this window never showed, `not_on_screen` for a picture of a hidden one: an
+    /// agent's own page is never hidden).
     pub fn command(
         &mut self,
         key: &str,
@@ -835,10 +939,10 @@ impl Browsers {
     ) -> Result<(), &'static str> {
         let script = script.ok_or("bad_request")?;
         let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
-        let (visible, zoom) = (page.visible, page.zoom.unwrap_or(1.0));
+        let (drawn, zoom) = (page.visible || page.background, page.zoom.unwrap_or(1.0));
         let view = page.view.as_mut().ok_or("page_not_shown")?;
         match verb {
-            "shot" | "pdf" if !visible => return Err("not_on_screen"),
+            "shot" | "pdf" if !drawn => return Err("not_on_screen"),
             "shot" => view.picture(request, script, zoom),
             "pdf" => view.pdf(request, script),
             "network" => view.network(request, script),
@@ -866,12 +970,9 @@ impl Browsers {
         );
         let url = self.url(key);
         if !reads {
-            let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
-            let view = page.view.as_mut().ok_or("page_not_shown")?;
-            if view
-                .person_input_at()
-                .is_some_and(|at| at.elapsed() < perch_core::browser_agent::QUIET)
-            {
+            let page = self.pages.get(key).ok_or("page_not_shown")?;
+            page.view.as_ref().ok_or("page_not_shown")?;
+            if self.in_use(key) {
                 return Err("person_is_using_page");
             }
         }
@@ -918,22 +1019,23 @@ impl Browsers {
     /// acted on that has it without the person giving it gives it back (`keys::may_hold`), and a page without it is
     /// noted so. Called on every page event and frame; the key monitor (`keys.rs`) also keeps keys from it meanwhile.
     pub fn keep_keyboard_out(&mut self) {
-        for view in self
-            .pages
-            .values_mut()
-            .filter_map(|page| page.view.as_mut())
-        {
+        for page in self.pages.values_mut() {
+            let parked = page.background && !page.visible;
+            let Some(view) = page.view.as_mut() else {
+                continue;
+            };
             if !view.has_focus() {
                 view.lost_keyboard();
-            } else if !view.may_hold_keyboard() {
+            } else if parked || !view.may_hold_keyboard() {
                 view.release_focus();
             }
         }
     }
 
-    /// Ask every shown page where it is now (the web polls each second while shown).
+    /// Ask every shown page, and every one an agent opened, where it is now (the web polls each second while shown).
     pub fn poll(&mut self) {
-        for page in self.pages.values_mut().filter(|p| p.visible) {
+        let live = |page: &&mut Page| page.visible || page.background;
+        for page in self.pages.values_mut().filter(live) {
             if let Some(view) = page.view.as_mut() {
                 view.poll_location();
             }
@@ -1151,6 +1253,8 @@ pub mod fake {
         pub grabbed: bool,
         /// Every script a page ran, in order.
         pub scripts: Vec<String>,
+        /// WebKit makes no view.
+        pub broken: bool,
         /// WebKit keeps named data stores (macOS 14 and later).
         pub named: bool,
         /// Stores cleared, not yet told.
@@ -1262,6 +1366,9 @@ pub mod fake {
         }
         fn may_hold_keyboard(&self) -> bool {
             !self.calls.borrow().grabbed
+        }
+        fn made(&self) -> bool {
+            !self.calls.borrow().broken
         }
         fn close(self: Box<Self>) {
             self.note("close".into());
@@ -1395,6 +1502,91 @@ mod tests {
                 "u zoom 1",
                 "u show",
                 "u inspectable false"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_an_agent_opened_is_live_without_being_shown_and_no_other_page_is() {
+        let (mut b, calls) = browsers();
+        let mine = "w1\n\0browser\nblank:agent-0a1b2c3d";
+        let theirs = "w1\n\0browser\nhttp://localhost:4000/";
+        b.ensure(mine, "http://localhost:3000/");
+        b.ensure(theirs, "http://localhost:4000/");
+        assert!(b.background(mine), "its view is made with nothing drawn");
+        assert!(!b.background(mine), "once");
+        assert_eq!(
+            take(&calls),
+            [
+                format!("{mine} create http://localhost:3000/ zoom 1 in agent"),
+                format!("{mine} frame 20000,0,1280,800"),
+                format!("{mine} zoom 1"),
+            ],
+            "parked outside the window, and never shown"
+        );
+        let tabs = [mine.to_string(), theirs.to_string()];
+        let of = |b: &Browsers, key: &str| {
+            let page = b.report(&tabs).into_iter().find(|p| p.key == key).unwrap();
+            (page.on_screen, page.live)
+        };
+        assert_eq!(
+            (of(&b, mine), of(&b, theirs)),
+            ((false, true), (false, false))
+        );
+        calls.borrow_mut().broken = true;
+        assert_eq!(
+            of(&b, mine),
+            (false, false),
+            "one WebKit made no view for is not live"
+        );
+        calls.borrow_mut().broken = false;
+        // It is read, pictured and acted on there; the person's unshown page still makes no view.
+        let call = |call: Value| serde_json::json!({ "call": call });
+        let boxed = call(serde_json::json!({ "verb": "box" }));
+        let click = call(serde_json::json!({ "verb": "act", "action": "click" }));
+        for (verb, args) in [("shot", &boxed), ("pdf", &boxed), ("click", &click)] {
+            assert_eq!(b.agent_command(mine, "r", verb, args), Ok(()), "{verb}");
+            assert_eq!(
+                b.agent_command(theirs, "r", verb, args),
+                Err("page_not_shown")
+            );
+        }
+        assert_eq!(b.live_views(), 1);
+        // Shown, then not: it keeps its pane's size and is never hidden, so it never stops running.
+        take(&calls);
+        frame(&mut b, &[(mine, F)], false);
+        b.focus(mine);
+        frame(&mut b, &[(mine, F)], false);
+        frame(&mut b, &[], false);
+        let log = take(&calls);
+        assert!(
+            log.contains(&format!("{mine} show")) && !log.contains(&format!("{mine} hide")),
+            "{log:?}"
+        );
+        assert!(
+            log.ends_with(&[
+                format!("{mine} release"),
+                format!("{mine} frame 20000,0,300,200")
+            ]),
+            "{log:?}"
+        );
+        assert_eq!(of(&b, mine), (false, true));
+        // Its script takes the keyboard while nobody looks: it goes back at once.
+        calls.borrow_mut().focused = Some(mine.into());
+        b.keep_keyboard_out();
+        assert_eq!(calls.borrow().focused, None);
+        // An agent's viewport holds without a frame being drawn.
+        take(&calls);
+        b.set_viewport(
+            mine,
+            everyday::Viewport::from_value(&serde_json::json!({ "width": 600, "height": 200 }))
+                .unwrap(),
+        );
+        assert_eq!(
+            take(&calls),
+            [
+                format!("{mine} frame 20000,0,300,100"),
+                format!("{mine} zoom 0.5")
             ]
         );
     }

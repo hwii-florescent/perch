@@ -133,6 +133,7 @@ const VALUE_TYPES: &[&str] = &[
     "BotSecretSlot",
     "BotInfo",
     "BrowserPageReport",
+    "ConsentProject",
     "BrowserNote",
     "BrowserNoteElement",
     "BrowserNoteStroke",

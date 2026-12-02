@@ -302,6 +302,8 @@ impl Browsers {
         if let Some(page) = self.pages.get_mut(key) {
             page.everyday.viewport = viewport;
             page.everyday.viewport_open = true;
+            // No frame draws a page nobody looks at.
+            page.park(key, self.zoom, &mut *self.factory);
         }
     }
 

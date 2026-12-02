@@ -634,6 +634,9 @@ declare module "perch" {
     shownId: string | null;
     tabCount: number;
   };
+  /** The Projects whose agents may use local pages until Perch quits, for Settings; the command
+   * `browser.endLocalAccess` with an `id` ends one. */
+  export function localAccess(): { id: string; name: string }[];
   /** A tab drag in flight, for the tab strip to slide its tabs as the web's does (`slideDrag.ts`): the dragged
    * tab, whether the pointer is over the strip, and each tab's offset along it (`slideOffsets`); null when no tab
    * is dragged. */
