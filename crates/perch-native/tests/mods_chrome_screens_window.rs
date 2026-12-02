@@ -53,6 +53,7 @@ use perch_native::client::{self, Command, Update};
 use perch_native::keymap::Keymap;
 use perch_native::mods::{self, POLL};
 use perch_native::sidebar::State;
+use perch_native::terminal::links::Target;
 use perch_native::ui::{OpenSession, Workspace};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -104,6 +105,8 @@ struct Rig {
     window: WindowHandle<Workspace>,
     opened: Rc<RefCell<Vec<OpenSession>>>,
     asked: UnboundedReceiver<Command>,
+    /// What the window handed to the system (its opener).
+    system: Rc<RefCell<Vec<Target>>>,
 }
 
 impl Rig {
@@ -177,6 +180,11 @@ impl Rig {
     }
 
     fn mouse_with(&mut self, button: MouseButton, x: f32, y: f32) {
+        self.mouse_held(button, x, y, Modifiers::default());
+    }
+
+    /// A press and release of `button` at `(x, y)` with `modifiers` held.
+    fn mouse_held(&mut self, button: MouseButton, x: f32, y: f32, modifiers: Modifiers) {
         let position = point(px(x), px(y));
         self.cx
             .update_window(self.window.into(), |_, window: &mut Window, cx| {
@@ -184,7 +192,7 @@ impl Rig {
                     PlatformInput::MouseDown(MouseDownEvent {
                         button,
                         position,
-                        modifiers: Modifiers::default(),
+                        modifiers,
                         click_count: 1,
                         first_mouse: false,
                     }),
@@ -194,7 +202,7 @@ impl Rig {
                     PlatformInput::MouseUp(MouseUpEvent {
                         button,
                         position,
-                        modifiers: Modifiers::default(),
+                        modifiers,
                         click_count: 1,
                     }),
                     cx,
@@ -550,10 +558,13 @@ fn rig(user: PathBuf) -> Rig {
     );
     let (tx, asked) = unbounded();
     let model = state().model();
+    let system: Rc<RefCell<Vec<Target>>> = Rc::default();
+    let sent = system.clone();
     let window = cx
         .open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
             cx.new(|cx| {
                 Workspace::new(model, Some(tx), cx)
+                    .with_opener(Rc::new(move |t: &Target| sent.borrow_mut().push(t.clone())))
                     .with_core(|| Err(anyhow::anyhow!("no core in this test")))
             })
         })
@@ -573,6 +584,7 @@ fn rig(user: PathBuf) -> Rig {
         window,
         opened,
         asked,
+        system,
     }
 }
 
@@ -1239,7 +1251,8 @@ fn thread(session: &str, title: &str, lifecycle: &str) -> Value {
         "provider": "claude", "lifecycle": lifecycle, "canMessage": true}})
 }
 
-fn project_home(rig: &mut Rig) {
+/// Opens Project `p`'s home with two threads, the first with a pull request.
+fn open_project_home(rig: &mut Rig) {
     rig.asked();
     // The project's menu opens its home where the start page would be, which asks the core for
     // the Project's threads once the sidebar's data settles.
@@ -1265,12 +1278,18 @@ fn project_home(rig: &mut Rig) {
     );
     let mut waiting = thread("alpha", "Fix the build", "blocked");
     waiting["row"]["needsYou"] = json!({"preview": "Allow edit?", "at": 0});
+    waiting["row"]["pr"] =
+        json!({"url": "https://github.com/o/r/pull/7", "number": 7, "state": "open"});
     reply
         .send(Ok(json!({"projectId": "p", "groups": [
             {"key": "needs_you", "label": "Needs you", "threads": [waiting]},
             {"key": "working", "label": "Working", "threads": [thread("bravo", "Write docs", "working")]},
         ]})))
         .unwrap();
+}
+
+fn project_home(rig: &mut Rig) {
+    open_project_home(rig);
     // Only what reacts to the pointer is probed: each thread row (hover) and its Open, and the
     // header's Instructions and Memory.
     assert_eq!(
@@ -1293,6 +1312,53 @@ fn project_home(rig: &mut Rig) {
     rig.click(&open);
     assert_eq!(all_by_test_id(rig, "project-home"), 0, "a tab is shown");
     println!("project home: ok");
+}
+
+/// A web link in a screen: a click opens it in Perch's browser, Cmd, Ctrl or Shift in the system's.
+fn project_home_link(rig: &mut Rig) {
+    open_project_home(rig);
+    // A click on the PR's link opens it in Perch's browser, Cmd-click in the system's: the keys travel from the click
+    // through the screen's `link.open` (`host.js`) to the window.
+    let pr = by_test_id(rig, "project-home-pr");
+    let at = rig.record(&pr).expect("the PR link").bounds.center();
+    let (x, y) = (f32::from(at.x), f32::from(at.y));
+    let browsers = |rig: &mut Rig| {
+        rig.ws(|ws, _, _| {
+            ws.tabs()
+                .strip()
+                .iter()
+                .filter(|t| t.contains("\0browser\n"))
+                .count()
+        })
+    };
+    rig.system.borrow_mut().clear();
+    for keys in [
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+        Modifiers {
+            control: true,
+            ..Modifiers::default()
+        },
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    ] {
+        rig.mouse_held(MouseButton::Left, x, y, keys);
+    }
+    assert_eq!(
+        *rig.system.borrow(),
+        vec![Target::Url("https://github.com/o/r/pull/7".into()); 3],
+        "Cmd, Ctrl and Shift go to the system"
+    );
+    assert_eq!(browsers(rig), 0, "and make no page");
+    // The plain click stays in Perch (the page takes the home's place, so this goes last).
+    rig.mouse(x, y);
+    assert_eq!(rig.system.borrow().len(), 3, "a click stays in Perch");
+    assert_eq!(browsers(rig), 1, "in a browser page");
+    println!("project home link: ok");
 }
 
 fn instructions(rig: &mut Rig) {
@@ -1802,8 +1868,9 @@ fn main() {
     worktree(&mut rig);
     worktree_jobs(&mut rig);
     terminal_find(&mut rig);
-    settings(&mut rig);
+    project_home_link(&mut rig);
     project_home(&mut rig);
+    settings(&mut rig);
     rig.cx
         .update_window(rig.window.into(), |_, window, _| window.remove_window())
         .unwrap();
