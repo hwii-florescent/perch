@@ -149,6 +149,15 @@ pub fn next_for(code: &str, page: Option<&str>, sent: Sent) -> String {
         "bad_request" | "bad_selector" | "bad_file" | "file_too_large" => {
             "perch guide browser".into()
         }
+        // Whatever was done: the person said no, stopped the run or would be asked again.
+        "not_allowed"
+        | "not_answered"
+        | "stopped"
+        | "no_window_to_ask"
+        | "needs_consent"
+        | "no_window_grant"
+        | "no_window_grant_destination"
+        | "origin_changed" => "perch browser tabs".into(),
         "page_not_shown" | "not_on_screen" => on("wait --shown"),
         "unconfirmed" | "engine_error" | "wait_timeout" => on("snapshot --changes"),
         "stale_ref"
@@ -289,7 +298,7 @@ impl Verb {
             Verb::Console => "read the page's console",
             Verb::Network => "read the page's requests",
             Verb::Pdf => "saved the page as a PDF",
-            Verb::Wait => "waited for the page to show",
+            Verb::Wait => "waited for the page",
             Verb::Open => "opened a page",
             Verb::Goto => "went to an address",
             Verb::Back => "went back",
@@ -462,8 +471,14 @@ impl Condition {
 }
 
 /// Whether `actual` is the address a wait names: an address as [`same_address`], a path as its path (with a query only
-/// when `wanted` has one).
+/// when `wanted` has one). One with a fragment (an app that routes by it) needs that fragment too, which only the core
+/// sees.
 fn at_address(wanted: &str, actual: &str) -> bool {
+    let fragment = |url: &str| url.split_once('#').map(|(_, f)| f.to_string());
+    if fragment(wanted).is_some_and(|f| !f.is_empty() && fragment(actual) != Some(f)) {
+        return false;
+    }
+    let wanted = wanted.split('#').next().unwrap_or_default();
     if !wanted.starts_with('/') {
         return same_address(wanted, actual);
     }
@@ -480,7 +495,7 @@ fn at_address(wanted: &str, actual: &str) -> bool {
         Some((path, _)) if !wanted.contains('?') => path.to_string(),
         _ => rest,
     };
-    wanted.split('#').next() == Some(rest.as_str())
+    wanted == rest
 }
 
 impl Request {
@@ -1987,14 +2002,15 @@ impl Reply<'_> {
 
     /// A snapshot (`request`'s `--interactive` and `--find` pick its lines), or with `--changes` what changed since
     /// `before`, this run's last one of the page; `unread`: the page had more elements. At most about
-    /// [`shape::FIRST_READ`] characters, with the nodes it shows.
+    /// [`shape::FIRST_READ`] characters, with the nodes it shows, and whether what it left out still has to be told as a
+    /// change (a cut list of changes: the next one starts where this one did).
     pub fn snapshot(
         &self,
         request: &Request,
         nodes: &[Node],
         unread: bool,
         before: Option<&[String]>,
-    ) -> (Value, Vec<usize>) {
+    ) -> (Value, Vec<usize>, bool) {
         let next = |rest: &str| {
             format!(
                 "perch browser snapshot --page {}{}{rest}",
@@ -2027,14 +2043,22 @@ impl Reply<'_> {
             let (gone_fit, used) = fit(&gone, room);
             let (new_fit, _) = fit(&new, shape::FIRST_READ.saturating_sub(used));
             let left = gone.len() - gone_fit + new.len() - new_fit;
-            let cut = (left > 0).then(|| Cut {
-                left: [("lines", left)].into(),
-                unread: false,
-                next: full(),
+            let cut = (left > 0 || unread).then(|| Cut {
+                left: (left > 0).then_some(("lines", left)).into_iter().collect(),
+                unread,
+                next: if left > 0 {
+                    full()
+                } else {
+                    self.narrower(request)
+                },
             });
             let (gone, new) = (&gone[..gone_fit], &new[..new_fit]);
             let body = if gone.is_empty() && new.is_empty() {
-                "(no change since this run's last snapshot of this page)".to_string()
+                if unread {
+                    "(no change in the part of this page that was read)".to_string()
+                } else {
+                    "(no change since this run's last snapshot of this page)".to_string()
+                }
             } else {
                 gone.iter()
                     .map(|line| format!("- {line}"))
@@ -2052,7 +2076,7 @@ impl Reply<'_> {
                 .collect();
             let intro = "Lines changed since this run's last snapshot of it:";
             let value = self.read(Some(intro), &body, changed, cut.as_ref(), request.json);
-            return (value, shown);
+            return (value, shown, left > 0);
         }
         let items: Vec<shape::Item> = nodes
             .iter()
@@ -2091,7 +2115,7 @@ impl Reply<'_> {
         let cut = (!shown.left.is_empty() || unread).then(|| Cut {
             next: match shown.within {
                 Some(at) => next(&format!(" --within {}", nodes[at].reference)),
-                None if shown.left.is_empty() => next(" --depth 8"),
+                None if shown.left.is_empty() => self.narrower(request),
                 None => full(),
             },
             left: shown.left.clone(),
@@ -2137,7 +2161,33 @@ impl Reply<'_> {
             cut.as_ref(),
             request.json,
         );
-        (value, shown.items.iter().map(|(i, _)| *i).collect())
+        (value, shown.items.iter().map(|(i, _)| *i).collect(), false)
+    }
+
+    /// The snapshot to take after one of a page with more elements than are read at once: fewer levels of the same part,
+    /// then its words.
+    pub fn narrower(&self, request: &Request) -> String {
+        let within = request
+            .within
+            .as_ref()
+            .map(|within| format!(" --within {within}"))
+            .unwrap_or_default();
+        let depth = match request.depth {
+            None => 8,
+            Some(depth) => depth / 2,
+        };
+        if depth == 0 {
+            return format!("perch browser text --page {}{within}", self.page);
+        }
+        let interactive = if request.interactive {
+            " --interactive"
+        } else {
+            ""
+        };
+        format!(
+            "perch browser snapshot --page {}{interactive}{within} --depth {depth}",
+            self.page
+        )
     }
 
     /// The page's text, at most about [`shape::FIRST_READ`] characters of it; `more`: the page has more than was read.
@@ -2178,23 +2228,25 @@ impl Reply<'_> {
     }
 
     /// Where `--full` put it. The path is Perch's; what is in the file is page content.
-    pub fn saved(&self, path: &str, size: usize, unread: bool, as_json: bool) -> Value {
+    /// `more`: the command to read on with, when the page has more than was read.
+    pub fn saved(&self, path: &str, size: usize, more: Option<&str>, as_json: bool) -> Value {
+        let cut = more.map(|next| Cut {
+            unread: true,
+            next: next.into(),
+            ..Cut::default()
+        });
         if as_json {
-            let mut out = json!({ "page": self.page, "window": self.window, "path": path, "characters": size, "untrusted": true, "notice": untrusted::NOTICE, "complete": !unread });
-            if unread {
-                out["unread"] = json!(true);
+            let mut out = json!({ "page": self.page, "window": self.window, "path": path, "characters": size, "untrusted": true, "notice": untrusted::NOTICE, "complete": true });
+            if let Some(cut) = &cut {
+                cut.add_to(&mut out);
             }
             return out;
         }
         let origin = self.origin();
-        let more = if unread {
-            "complete: false\nleft out: more than Perch reads at once\n"
-        } else {
-            ""
-        };
         let text = format!(
-            "{}\n{more}{}\nAll {size} characters of it are in {path}\n",
+            "{}\n{}{}\nAll {size} characters that were read are in {path}\n",
             self.head(),
+            cut.as_ref().map(Cut::lines).unwrap_or_default(),
             untrusted::header(Source::Page { origin: &origin })
         );
         json!({ "page": self.page, "window": self.window, "path": path, "text": text })
@@ -2916,7 +2968,7 @@ mod tests {
             nodes.push(node(i * 2 + 3, "button", &format!("Buy {i}"), 1));
         }
         let request = snapshot_of(json!({}));
-        let (out, shown) = reply().snapshot(&request, &nodes, false, None);
+        let (out, shown, _) = reply().snapshot(&request, &nodes, false, None);
         let text = out["text"].as_str().unwrap();
         assert!(
             text.chars().count() < shape::FIRST_READ + 1500,
@@ -2942,7 +2994,7 @@ mod tests {
         );
         // Every form of a read is cut the same way, none refused.
         let json = snapshot_of(json!({ "json": true }));
-        let (out, shown) = reply().snapshot(&json, &nodes, true, None);
+        let (out, shown, _) = reply().snapshot(&json, &nodes, true, None);
         assert_eq!(out["complete"], false);
         assert_eq!(out["unread"], true);
         assert_eq!(
@@ -2952,7 +3004,7 @@ mod tests {
         assert!(out["leftOut"]["controls"].as_u64().unwrap() > 0);
         assert!(out.to_string().len() < shape::FIRST_READ + 1500);
         let changes = snapshot_of(json!({ "changes": true }));
-        let (out, shown) = reply().snapshot(&changes, &nodes, false, Some(&["e9 gone".into()]));
+        let (out, shown, _) = reply().snapshot(&changes, &nodes, false, Some(&["e9 gone".into()]));
         let text = out["text"].as_str().unwrap();
         assert!(text.contains("- e9 gone\n+ e1 main"), "{}", &text[..600]);
         assert!(
@@ -2969,7 +3021,7 @@ mod tests {
         assert!(text.contains("left out: 30000 characters\nnext: perch browser text --page p0a1b2c3d --within e3 --full"));
         assert!(text.chars().count() < shape::FIRST_READ + 1500);
         // What fits is whole and says nothing of it.
-        let (out, shown) = reply().snapshot(&request, &nodes[..3], false, None);
+        let (out, shown, _) = reply().snapshot(&request, &nodes[..3], false, None);
         assert!(!out["text"].as_str().unwrap().contains("complete"));
         assert_eq!(shown, [0, 1, 2]);
         assert!(out["text"]
@@ -2989,7 +3041,7 @@ mod tests {
             node(6, "cell", "Red mug", 2),
             node(7, "button", "Delete", 2),
         ];
-        let (out, _) = reply().snapshot(
+        let (out, _, _) = reply().snapshot(
             &snapshot_of(json!({ "interactive": true })),
             &nodes,
             false,
@@ -2998,7 +3050,7 @@ mod tests {
         let text = out["text"].as_str().unwrap();
         assert!(text.contains("\ne4 button \"Delete\" (in: \"Blue mug\")\ne7 button \"Delete\" (in: \"Red mug\")\n"), "{text}");
         assert!(!text.contains("e3 "), "{text}");
-        let (out, shown) = reply().snapshot(
+        let (out, shown, _) = reply().snapshot(
             &snapshot_of(json!({ "find": "red MUG" })),
             &nodes,
             false,
@@ -3013,7 +3065,7 @@ mod tests {
             "{text}"
         );
         assert_eq!(shown, [0, 4, 5, 6]);
-        let (out, shown) =
+        let (out, shown, _) =
             reply().snapshot(&snapshot_of(json!({ "find": "hat" })), &nodes, false, None);
         assert!(out["text"]
             .as_str()
@@ -3029,7 +3081,7 @@ mod tests {
             .to_vec();
         let now = [node(1, "heading", "A", 0), node(3, "text", "Done", 0)];
         let request = snapshot_of(json!({ "changes": true }));
-        let (out, shown) = reply().snapshot(&request, &now, false, Some(&before));
+        let (out, shown, _) = reply().snapshot(&request, &now, false, Some(&before));
         let text = out["text"].as_str().unwrap();
         assert!(
             text.contains("- e2 button \"Go\"\n+ e3 text \"Done\""),
@@ -3040,10 +3092,48 @@ mod tests {
             .into_iter()
             .map(|(_, line)| line)
             .collect();
-        let (same, _) = reply().snapshot(&request, &now, false, Some(&lines));
+        let (same, _, _) = reply().snapshot(&request, &now, false, Some(&lines));
         assert!(same["text"].as_str().unwrap().contains("no change"));
-        let (first, _) = reply().snapshot(&request, &now, false, None);
+        let (first, _, _) = reply().snapshot(&request, &now, false, None);
         assert!(first["text"].as_str().unwrap().contains("whole tree"));
+        // A page that was read only in part never says that nothing changed.
+        let (part, _, untold) = reply().snapshot(&request, &now, true, Some(&lines));
+        let text = part["text"].as_str().unwrap();
+        assert!(text.contains("no change in the part") && !untold, "{text}");
+        assert!(text.contains("complete: false\nleft out: more than Perch reads at once\nnext: perch browser snapshot --page p0a1b2c3d --depth 8\n"), "{text}");
+    }
+
+    #[test]
+    fn reading_on_in_a_page_with_too_many_elements_gets_narrower_every_time() {
+        let mut request = snapshot_of(json!({ "within": "e12", "find": "Total" }));
+        let mut asked = Vec::new();
+        for _ in 0..5 {
+            let next = reply().narrower(&request);
+            request.depth = next
+                .split("--depth ")
+                .nth(1)
+                .and_then(|depth| depth.parse().ok());
+            asked.push(next);
+            if request.depth.is_none() {
+                break;
+            }
+        }
+        assert_eq!(
+            asked,
+            [
+                "perch browser snapshot --page p0a1b2c3d --within e12 --depth 8",
+                "perch browser snapshot --page p0a1b2c3d --within e12 --depth 4",
+                "perch browser snapshot --page p0a1b2c3d --within e12 --depth 2",
+                "perch browser snapshot --page p0a1b2c3d --within e12 --depth 1",
+                "perch browser text --page p0a1b2c3d --within e12",
+            ]
+        );
+        let saved = reply().saved("/h/x.txt", 9, Some("perch browser tabs"), true);
+        assert_eq!(
+            (&saved["complete"], &saved["next"]),
+            (&json!(false), &json!("perch browser tabs"))
+        );
+        assert_eq!(reply().saved("/h/x.txt", 9, None, true)["complete"], true);
     }
 
     #[test]
@@ -3080,6 +3170,12 @@ mod tests {
             ("/order", false),
             ("http://localhost:3000/orders?id=7", true),
             ("http://localhost:3000/orders", false),
+            // An app that routes by its fragment.
+            ("/orders#x", true),
+            ("/orders#y", false),
+            ("/orders#/x?a=1", false),
+            ("http://localhost:3000/orders?id=7#x", true),
+            ("http://localhost:3000/orders?id=7#y", false),
         ] {
             assert_eq!(look(&Condition::Url(url.into()), json!({})), holds, "{url}");
         }
@@ -3150,11 +3246,10 @@ mod tests {
             "no_window_grant",
             "origin_changed",
         ] {
-            assert_eq!(
-                next_for(code, Some("p0a1b2c3d"), Sent::No),
-                "perch browser tabs",
-                "{code}"
-            );
+            for sent in [Sent::No, Sent::Yes, Sent::Unknown] {
+                let next = next_for(code, Some("p0a1b2c3d"), sent);
+                assert_eq!(next, "perch browser tabs", "{code}");
+            }
         }
         assert_eq!(
             next_for("stale_ref", Some("p0a1b2c3d"), Sent::No),

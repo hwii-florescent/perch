@@ -333,14 +333,16 @@
     const [role, name] = callOf(node);
     return role === said.role && whole("", name) === said.name;
   };
-  // Whether the person sees the node: it has a box, is visible, and nothing around it is hidden.
+  const parentOf = (node) => node.parentElement || (node.parentNode && node.parentNode.host) || null;
+  // A node's own element: a text's is the one it is in (through a shadow root, its host).
+  const elementOf = (node) => (node.nodeType === 1 ? node : parentOf(node));
+  // Whether a snapshot of the page would list the node: visible, and nothing it is in hidden. Not whether it has a box:
+  // the options of a closed select have none.
   function shows(node) {
-    const el = node.nodeType === 1 ? node : node.parentElement;
-    if (!el || el.closest("[hidden],[aria-hidden='true']") || getComputedStyle(el).visibility !== "visible") return false;
-    if (el === node && el.getClientRects().length) return true;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    return range.getClientRects().length > 0;
+    const el = elementOf(node);
+    if (!el || getComputedStyle(el).visibility !== "visible") return false;
+    for (let at = el; at; at = parentOf(at)) if (gone(at) || getComputedStyle(at).display === "none") return false;
+    return true;
   }
   // The one shown element that reads as `said`, or null when there is none or more than one.
   function onlyOne(said) {
@@ -384,7 +386,7 @@
     if (want.ref) {
       const found = lookup(String(want.ref));
       if (found.error) return found;
-      return { ready: shows(found.node) && !(found.node.nodeType === 1 && disabled(found.node)) };
+      return { ready: shows(found.node) && !disabled(elementOf(found.node)) };
     }
     return {};
   }
@@ -472,13 +474,15 @@
       const found = lookup(String(request.ref));
       const said = request.said;
       const match = () => (said ? { match: onlyOne(said) } : {});
-      if (found.error) return refuse(found.error, match());
+      if (found.error) return refuse(found.error, found.error === "stale_ref" ? match() : {});
       el = found.node;
       // The element is there and reads something else (a list that reuses its rows, say): not what the agent chose.
       if (said && !reads(el, said)) {
         const [role, name] = callOf(el);
         return refuse("stale_ref", Object.assign({ now: { role, name } }, match()));
       }
+      // Words are acted on through the element they are in.
+      el = elementOf(el);
     }
     const done = (emulated) => reply({ ok: true, synthetic: true, before, emulated });
     const view = document.defaultView;

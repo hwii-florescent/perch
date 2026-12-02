@@ -57,8 +57,9 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// For `steer` and `interrupt`, whose answer waits for the receiver's confirmation.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
 /// For `browser`: a `goto` may ask the person twice (the page's site and the destination's), each card waiting up to
-/// 2 minutes, and `wait --shown` as long; then the action.
-const BROWSER_TIMEOUT: Duration = Duration::from_secs(300);
+/// 2 minutes, and wait as long for its result (`--expect`); between them come the person's quiet and at most a few
+/// commands of 10 s.
+const BROWSER_TIMEOUT: Duration = Duration::from_secs(3 * 120 + 60);
 
 /// Where a running core listens. Written by the core once it is bound.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

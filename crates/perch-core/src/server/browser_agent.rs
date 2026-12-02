@@ -1142,9 +1142,8 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     ctx.registry
         .touch(&identity.incarnation, &target.key, now_millis());
     if verb.acts() {
-        let value = act(ctx, identity, &request, verb, &target).await?;
-        activity(ctx, identity, &target.page, verb);
-        return Ok(value);
+        let done = || activity(ctx, identity, &target.page, verb);
+        return act(ctx, identity, &request, verb, &target, &done).await;
     }
     let stops = ctx.consent.table.stops(&identity.incarnation);
     consent_for(
@@ -1236,13 +1235,15 @@ async fn place(
     rules::check_place(&raw)
 }
 
-/// One action: consent, where the page is, the person's quiet, the action once, then what it changed.
+/// One action: consent, where the page is, the person's quiet, the action once, then what it changed. `done` is told
+/// as soon as the page did it, whatever comes of the wait for its result.
 async fn act(
     ctx: &Ctx<'_>,
     identity: &AgentIdentity,
     request: &rules::Request,
     verb: Verb,
     target: &Target,
+    done: &(dyn Fn() + Sync),
 ) -> Result<Value, Refusal> {
     let nothing = |refusal: Refusal| refusal.started(false);
     if !target.acts {
@@ -1465,6 +1466,7 @@ async fn act(
         );
         renamed.explain(refusal, &before.url, reference, said)
     })?;
+    done();
     // Where the page was as the script began; downloads only the window counts, from just before.
     let before = if acted.before.url.is_empty() {
         before
@@ -1841,11 +1843,12 @@ async fn open(
             timeout_ms: request.timeout_ms,
             ..rules::Request::default()
         };
-        let value = act(ctx, identity, &goto, Verb::Goto, &target).await?;
         // Only once it went there: a refused goto leaves the page, and what later windows are told, as they were.
-        ctx.registry.retell(&key, told);
-        activity(ctx, identity, &page, Verb::Open);
-        return Ok(value);
+        let done = || {
+            ctx.registry.retell(&key, told.clone());
+            activity(ctx, identity, &page, Verb::Open);
+        };
+        return act(ctx, identity, &goto, Verb::Goto, &target, &done).await;
     }
     // Each window that acts learns the address before the tab appears, so it makes the page there, in its own
     // store; an older window is never told. Each says whether it will: when every one that answers will not (the
@@ -2100,14 +2103,15 @@ fn finish(
                 request.within.as_deref().unwrap_or(""),
                 request.depth.unwrap_or(0)
             );
-            let (value, shown) = if request.full {
+            let (value, shown, untold) = if request.full {
                 let body = rendered
                     .iter()
                     .map(|(_, line)| line.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                let value = to_file(&reply, &body, unread, request.json)?;
-                (value, rendered.iter().map(|(i, _)| *i).collect())
+                let more = unread.then(|| reply.narrower(request));
+                let value = to_file(&reply, &body, more.as_deref(), request.json)?;
+                (value, rendered.iter().map(|(i, _)| *i).collect(), false)
             } else {
                 let before =
                     registry.last(&identity.incarnation, &target.page, &answer.doc, &options);
@@ -2119,7 +2123,7 @@ fn finish(
                 &identity.incarnation,
                 &target.page,
                 &answer.doc,
-                request.find.is_none().then_some((options, lines)),
+                (request.find.is_none() && !untold).then_some((options, lines)),
                 shown
                     .into_iter()
                     .map(|i| (nodes[i].reference.clone(), nodes[i].said())),
@@ -2134,7 +2138,8 @@ fn finish(
         _ => {
             let (text, more) = rules::check_text(&answer);
             if request.full {
-                return to_file(&reply, &text, more, request.json);
+                let more = more.then(|| format!("perch browser snapshot --page {}", target.page));
+                return to_file(&reply, &text, more.as_deref(), request.json);
             }
             Ok(reply.page_text(request, &text, more))
         }
@@ -2145,7 +2150,7 @@ fn finish(
 fn to_file(
     reply: &rules::Reply<'_>,
     body: &str,
-    unread: bool,
+    more: Option<&str>,
     as_json: bool,
 ) -> Result<Value, Refusal> {
     let path =
@@ -2157,7 +2162,7 @@ fn to_file(
     Ok(reply.saved(
         &path.display().to_string(),
         body.chars().count(),
-        unread,
+        more,
         as_json,
     ))
 }
@@ -3815,6 +3820,31 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn changes_a_cut_answer_left_out_are_told_again() {
+        let (fx, _activity, mut sent) = fixture(true);
+        let registry = fx.registry.clone();
+        let page = |count: usize| {
+            let nodes: Vec<Value> = (0..count)
+                .map(|i| json!({ "ref": format!("e{}", i + 1), "role": "button", "name": format!("{i} {}", "x".repeat(90)), "depth": 0 }))
+                .collect();
+            json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "nodes": nodes })
+        };
+        let mut said = Vec::new();
+        for (body, count) in [
+            (json!({ "verb": "snapshot" }), 1),
+            (json!({ "verb": "snapshot", "changes": true }), 500),
+            (json!({ "verb": "snapshot", "changes": true }), 500),
+        ] {
+            let asking = fx.run(body);
+            window_answers(&registry, &mut sent, page(count)).await;
+            let out = asking.await.unwrap().unwrap();
+            said.push(out["text"].as_str().unwrap().to_string());
+        }
+        assert!(said[1].contains("complete: false") && said[1].contains("+ e2 button"));
+        assert_eq!(said[1], said[2], "what was not told is still a change");
+    }
+
     /// A window's answers to the looks of a wait: what `found` says of the look's `until` and how many came before.
     fn looks(
         doc: &str,
@@ -4036,7 +4066,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_stop_while_an_action_waits_for_its_result_says_it_was_done() {
-        let (fx, _heard, sent) = fixture(true);
+        let (fx, mut heard, sent) = fixture(true);
         fx.saw("d1");
         let count = std::sync::atomic::AtomicUsize::new(0);
         window(fx.registry.clone(), sent, move |verb, frame| match verb {
@@ -4050,6 +4080,15 @@ mod tests {
         let refused = acting.await.unwrap().unwrap_err();
         assert_eq!((refused.code, refused.sent.word()), ("stopped", "yes"));
         assert!(refused.message.contains("was done"), "{}", refused.message);
+        assert_eq!(
+            refused.json(None)["next"],
+            "perch browser tabs",
+            "nothing that asks the person again"
+        );
+        assert!(
+            matches!(&*heard.try_recv().unwrap(), ServerMessage::BrowserActivity { verb, .. } if verb == "click"),
+            "the person is told of the click all the same"
+        );
     }
 
     #[tokio::test(start_paused = true)]

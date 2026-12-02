@@ -860,6 +860,7 @@ mod probe {
                         }
                         run!("window.__clicks = []; const at = document.createElement('div'); at.id = 'probe'; \
                               at.innerHTML = '<ul><li>Blue mug <button>Delete</button></li><li>Red mug <button>Remove</button></li></ul>\
+                              <select id=closed><option>Loading</option></select><div id=words>Show more</div>\
                               <button id=late disabled>Pay</button><p id=going>Saving</p><a href=\"/x?token=s3cret\">https://a.test/cb?token=s3cret</a>'; \
                               document.body.append(at); \
                               for (const b of at.querySelectorAll('button')) b.addEventListener('click', () => window.__clicks.push(b.textContent))");
@@ -894,6 +895,14 @@ mod probe {
                             "a wait sees a button become enabled",
                             held!(rules::Condition::Ref(late), Some(&said_late)).is_some_and(|took| took > Duration::from_millis(250)),
                         );
+                        let (option, said_option) = named("Loading");
+                        let option = rules::Condition::Gone(option);
+                        let there = rules::check_look(&ask!("text", rules::until_script(&option, Some(doc.as_str()), Some(&said_option))), &option).unwrap();
+                        run!("document.querySelector('#closed option').textContent = 'Blue'");
+                        check(
+                            "an option of a closed select is there until it changes",
+                            !there.holds && held!(option, Some(&said_option)).is_some(),
+                        );
                         // The list reuses its rows: the first row's button is another one's now.
                         let (delete, said_delete) = named("Delete");
                         let (remove, said_remove) = named("Remove");
@@ -901,6 +910,14 @@ mod probe {
                             let request = rules::parse_request(&json!({ "verb": "click", "ref": reference })).unwrap();
                             rules::action_script(&request, Some((doc.as_str(), said)), &origin, None, true, None).unwrap()
                         };
+                        let (words, said_words) = named("Show more");
+                        run!("document.getElementById('words').addEventListener('click', () => window.__clicks.push('words'), { once: true })");
+                        let on_words = ask!("click", click(&words, &said_words));
+                        check(
+                            "a click on words goes to the element they are in",
+                            on_words["ok"] == json!(true) && run!("")["clicks"] == json!(["words"]),
+                        );
+                        run!("window.__clicks = []");
                         run!("const [a, b] = document.querySelectorAll('#probe li button'); a.textContent = 'Remove'; b.textContent = 'Delete'");
                         let changed = ask!("click", click(&delete, &said_delete));
                         let renamed = rules::Renamed::of(&changed);
