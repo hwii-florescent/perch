@@ -584,8 +584,8 @@ function ownOf(element) {
   const events = [];
   if (handled) for (let i = 0; i < EVENT_NAMES.length; i++) if (handled & (1 << i)) events.push(EVENT_NAMES[i]);
   // A form's submit button, and a `<details>`'s summary (a click opens or closes it), take a click handler or not.
-  // ... and so does a link to an https address (the renderer opens it, `link.open`, with the keys held).
-  if (!(handled & EVENT_BIT.onClick) && (submits(element) || (element.tagName === "summary" && element.parentElement?.tagName === "details") || (element.tagName === "a" && typeof props.href === "string" && /^https:\/\/\S+$/.test(props.href)))) events.push("click");
+  // ... and so does a link to an http(s) address (the renderer opens it, `link.open`, with the keys held).
+  if (!(handled & EVENT_BIT.onClick) && (submits(element) || (element.tagName === "summary" && element.parentElement?.tagName === "details") || (element.tagName === "a" && typeof props.href === "string" && /^https?:\/\/\S+$/.test(props.href)))) events.push("click");
   // The classes are split only when read (tests and selectors over the description): an element computed alike
   // with another needs no split of its own.
   return { meta: { tag: element.tagName, get classes() { return element.classList; }, attrs }, events };

@@ -79,13 +79,13 @@ pub fn parse_link(url: &str) -> Option<Link> {
     })
 }
 
-/// Open an https link in the system's browser, as the web's `openExternal` does. Call it only from a
-/// click. Anything but a plain https URL is refused, so a link can never name a file or an option.
+/// Open an http(s) link in the system's browser, as the web's `openExternal` does. Call it only from a
+/// click. Anything but a plain http or https URL is refused, so a link can never name a file or an option.
 pub fn open_link(url: &str) -> io::Result<()> {
     if !is_web_link(url) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "only an https link can be opened",
+            "only an http or https link can be opened",
         ));
     }
     let opener = if cfg!(target_os = "macos") {
@@ -134,9 +134,11 @@ pub fn open_path(path: &std::path::Path, reveal: bool) -> io::Result<()> {
 }
 
 pub(crate) fn is_web_link(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"));
     url.len() <= 2048
-        && url.starts_with("https://")
-        && url.len() > "https://".len()
+        && rest.is_some_and(|rest| !rest.is_empty())
         && url.bytes().all(|b| b.is_ascii_graphic())
 }
 
@@ -211,11 +213,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_plain_https_link_opens_in_the_browser() {
+    fn only_a_plain_http_or_https_link_opens_in_the_browser() {
         assert!(is_web_link("https://tailscale.com/download"));
+        assert!(is_web_link("http://localhost:3000/"));
         for refused in [
-            "http://a.b",
+            "http://",
             "https://",
+            "ftp://a.b",
+            "javascript:alert(1)",
+            "mailto:a@b.c",
             "file:///etc/passwd",
             "-a Calculator",
             "https://a b",

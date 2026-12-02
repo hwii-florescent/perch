@@ -3845,7 +3845,7 @@ impl Workspace {
             "link.open" => {
                 let url = text("url").ok_or("This command needs {url}.")?;
                 if !crate::handoff::is_web_link(url) {
-                    return Err("Only an https link can be opened.".into());
+                    return Err("Only an http or https link can be opened.".into());
                 }
                 let flag = |name: &str| {
                     (args.and_then(|a| a.get(name)).and_then(Value::as_bool)).unwrap_or(false)

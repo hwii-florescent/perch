@@ -523,9 +523,32 @@ fn a_web_link_opens_where_settings_say() {
     }
     rig.run("link.open", json!({"url": "https://example.com/g"}))
         .unwrap();
+    // A dev server's http link opens like an https one; every other scheme is refused.
+    rig.run(
+        "link.open",
+        json!({"url": "http://localhost:3000/", "meta": true}),
+    )
+    .unwrap();
+    for refused in [
+        "ftp://example.com/",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "mailto:a@example.com",
+        "http://",
+    ] {
+        assert!(
+            rig.run("link.open", json!({"url": refused, "meta": true}))
+                .is_err(),
+            "{refused}"
+        );
+    }
     assert_eq!(
         *opened.borrow(),
-        ["b", "c", "d", "e", "f"].map(|p| web(&format!("https://example.com/{p}")))
+        ["b", "c", "d", "e", "f"]
+            .map(|p| web(&format!("https://example.com/{p}")))
+            .into_iter()
+            .chain([web("http://localhost:3000/")])
+            .collect::<Vec<_>>()
     );
     assert_eq!(rig.shown().len(), 2, "only the plain click made a tab");
     opened.borrow_mut().clear();

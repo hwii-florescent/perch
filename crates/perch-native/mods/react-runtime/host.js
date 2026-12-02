@@ -651,7 +651,7 @@ export function copyFor(cx, screen) {
     },
     themes: () => perch.themes(),
     lightThemes: () => perch.lightThemes(),
-    /** An https link a click on an anchor opens in the browser; `keys` are that click's Cmd, Ctrl and Shift (Settings, then
+    /** An http(s) link a click on an anchor opens in the browser; `keys` are that click's Cmd, Ctrl and Shift (Settings, then
      * these, say where). */
     openLink: (url, keys) => { perch.run("link.open", { url: String(url), meta: !!keys?.metaKey, ctrl: !!keys?.ctrlKey, shift: !!keys?.shiftKey }).catch(answer((error) => console.error(`perch.run link.open: ${error?.message ?? error}`))); },
     /** The screen wants Escape for itself (`want`: a search text to clear, a key being recorded) or lets the window

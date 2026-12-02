@@ -9879,7 +9879,7 @@ function bm(n) {
   }
   const s = [];
   if (i) for (let c = 0; c < dm.length; c++) i & 1 << c && s.push(dm[c]);
-  return !(i & fm.onClick) && (yc(n) || n.tagName === "summary" && n.parentElement?.tagName === "details" || n.tagName === "a" && typeof a.href == "string" && /^https:\/\/\S+$/.test(a.href)) && s.push("click"), { meta: { tag: n.tagName, get classes() {
+  return !(i & fm.onClick) && (yc(n) || n.tagName === "summary" && n.parentElement?.tagName === "details" || n.tagName === "a" && typeof a.href == "string" && /^https?:\/\/\S+$/.test(a.href)) && s.push("click"), { meta: { tag: n.tagName, get classes() {
     return n.classList;
   }, attrs: r }, events: s };
 }
@@ -10507,7 +10507,7 @@ function wk(n, a, r = {}) {
         for (let R = S; R; R = R.parentNode) {
           if (R.tagName !== "a") continue;
           const j = R.props?.href;
-          typeof j == "string" && /^https:\/\/\S+$/.test(j) && n.openLink?.(j, M);
+          typeof j == "string" && /^https?:\/\/\S+$/.test(j) && n.openLink?.(j, M);
           break;
         }
       return !M.defaultPrevented;

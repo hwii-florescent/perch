@@ -3175,7 +3175,7 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 46] = [
     ),
     (
         "link.open",
-        "Open an https link where Settings says (a click's choice; shift: the other place; meta or ctrl: the system browser; external: the system browser whatever Settings say)",
+        "Open an http(s) link where Settings says (a click's choice; shift: the other place; meta or ctrl: the system browser; external: the system browser whatever Settings say)",
         "{url, shift?, meta?, ctrl?, external?}",
     ),
     (

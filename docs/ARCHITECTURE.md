@@ -1278,7 +1278,7 @@ A web link a program printed (terminal, agent chat, Markdown) opens where Settin
 (`browserLinks`: Perch by default, or the system browser); Cmd or Ctrl with the click opens it in the system browser,
 Shift in the other place than Settings say (`workspace/browsing.rs` `open_web_link`, the web's `links.ts`
 `openWebLink`). A native screen's anchor click sends its Cmd, Ctrl and Shift in `link.open` (`meta`, `ctrl`,
-`shift`). The native terminal is the exception: a link there only activates with Cmd held (a plain click selects), so
+`shift`); `link.open` takes http and https links and refuses every other scheme. The native terminal is the exception: a link there only activates with Cmd held (a plain click selects), so
 Cmd does not choose the system browser there, and Shift-Cmd-click opens the other place. In Perch it shows the workspace's tab
 for that address if there is one, else takes the place of the browser page on screen (that page stays a tab), else
 opens beside the active tab. A page's viewport draws it at a size of its own (a preset or `<w>x<h>`, each side 200 to

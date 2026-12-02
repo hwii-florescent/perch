@@ -340,12 +340,12 @@ export function mount(perch, Component, options = {}) {
           render();
         }
       }
-      // ... and a click on a link (or in one) to an https address opens it outside, as the web's `_blank` does.
+      // ... and a click on a link (or in one) to an http(s) address opens it outside, as the web's `_blank` does.
       if (type === "click" && !event.defaultPrevented) {
         for (let node = target; node; node = node.parentNode) {
           if (node.tagName !== "a") continue;
           const href = node.props?.href;
-          if (typeof href === "string" && /^https:\/\/\S+$/.test(href)) perch.openLink?.(href, event);
+          if (typeof href === "string" && /^https?:\/\/\S+$/.test(href)) perch.openLink?.(href, event);
           break;
         }
       }
