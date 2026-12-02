@@ -120,7 +120,8 @@ it("a bot that is not running opens its settings, unless it needs you; its menu 
   t.click("bot-settings-b-never");
   expect(t.q("session-menu-button-lost")!.getAttribute("aria-label")).toBe("More for lost");
   const [start] = t.menu("lost");
-  expect([start!.disabled, start!.title]).toEqual([true, expect.stringContaining("cannot tell whether")]);
+  expect([start!.disabled, start!.getAttribute("aria-disabled"), start!.title]).toEqual([false, "true", expect.stringContaining("cannot tell whether")]);
+  t.click("bot-start-b-lost"); // nothing: not in what ran, below
   t.click("workspace-bots-new");
   expect(given.ran).toEqual([["bots.stop", { id: "b-on" }], ["bots.start", { id: "b-off" }], settings("b-never"), settings("new")]);
   expect(t.q("workspace-bots")!.querySelector("[data-reorder-id]")).toBeNull();
@@ -128,6 +129,12 @@ it("a bot that is not running opens its settings, unless it needs you; its menu 
   t.click("workspace-session-job", { metaKey: true });
   t.click("workspace-session-own", { metaKey: true });
   t.click("workspace-session-on", { metaKey: true });
+  expect(t.q("workspace-selection-count")).toBeNull();
+  // Opening a bot's settings ends a selection, as opening a session does.
+  t.click("workspace-session-job", { metaKey: true });
+  t.click("workspace-session-own", { metaKey: true });
+  expect(t.q("workspace-selection-count")).not.toBeNull();
+  t.click("workspace-session-off");
   expect(t.q("workspace-selection-count")).toBeNull();
   t.done();
   usePerchStore.setState({ serverInfo: null });
@@ -144,6 +151,30 @@ it("without bots there is no group, and the header is above the list; with them 
   act(() => usePerchStore.setState({ sessions: [session("own"), lead("new")] }));
   const order = [...t.q("project-list")!.children].map((el) => el.getAttribute("data-testid"));
   expect(order).toEqual(["workspace-bots", "workspace-overview-header", "workspace-project-work", "workspace-chats"]);
+  t.done();
+});
+
+it("a ⇧-click chooses the rows between the two on screen, and folding their section lets them go", () => {
+  usePerchStore.setState((s) => ({
+    workspaceProjects: [...s.workspaceProjects, project("play")],
+    workspaces: [...s.workspaces, { ...s.workspaces[0]!, id: "pw", projectId: "play", path: "/play" }],
+    sessions: [session("a1", { createdAt: 1 }), session("a2", { createdAt: 3 }), session("b1", { createdAt: 2, projectId: "play", workspaceId: "pw", cwd: "/play" })],
+  }));
+  const t = mount();
+  t.click("workspace-session-a1", { metaKey: true });
+  t.click("workspace-session-a2", { shiftKey: true });
+  expect(t.q("workspace-selection-count")!.textContent).toBe("2 selected");
+  t.click("workspace-projects-collapse");
+  expect(t.q("workspace-selection-count")).toBeNull();
+  t.done();
+});
+
+it("a folded Bots says nothing for a bot that is stopped, whatever its session last did", () => {
+  usePerchStore.setState({ sessions: [lead("off", { unseen: true }), lead("lost", { status: "running" })] });
+  given.nav = { savedBots: [bot("lost", { state: "unknown" }), bot("off", { state: "stopped" })] };
+  const t = mount();
+  t.click("workspace-bots-collapse");
+  expect(t.q("workspace-bots-rollup")!.textContent).toBe("2");
   t.done();
 });
 

@@ -49,8 +49,8 @@ export const RESTORE = buttonClass({ size: "xs", tone: "warn", className: "mt-0 
 /** Stops iOS from selecting text / showing its callout while a row is held. */
 export const HOLDABLE = "select-none [-webkit-touch-callout:none]";
 
-/** `checked`: a row that is on or off, drawn with its check at the right end. */
-/** `refused`: why the item cannot be chosen now, its tooltip. */
+/** `checked`: a row that is on or off, drawn with its check at the right end. `refused`: why the item cannot be chosen
+ * now; the keyboard still reaches it, to hear why. */
 export type MenuItem = { label: string; testId: string; onSelect: () => void; danger?: boolean; checked?: boolean; refused?: string } | "divider";
 export type OpenMenu = { x: number; y: number; label: string; items: MenuItem[] };
 
@@ -88,11 +88,11 @@ export function RowMenu({ x, y, label, items, onClose }: OpenMenu & { onClose: (
           key={item.testId}
           type="button"
           role="menuitem"
-          className={cn(menuItemClass({ danger: !!item.danger }), "max-[700px]:min-h-11")}
+          className={cn(menuItemClass({ danger: !!item.danger }), "max-[700px]:min-h-11", item.refused && "cursor-default opacity-40")}
           data-testid={item.testId}
-          disabled={!!item.refused}
+          aria-disabled={item.refused ? true : undefined}
           title={item.refused}
-          onClick={() => { onClose(); item.onSelect(); }}
+          onClick={() => { if (!item.refused) { onClose(); item.onSelect(); } }}
         >
           {item.label}
         </button>

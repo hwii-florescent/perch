@@ -275,6 +275,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             // be running opens its session, if it has one.
             const bot = group === "bots" ? savedOf.get(id) : undefined;
             if (bot && (id !== bot.sessionId || (bot.state === "stopped" && bots.find((session) => session.id === id)?.section !== "needs"))) {
+                setSelection(NO_SELECTION);
                 openBotSettings(bot.id);
                 return;
             }
@@ -475,7 +476,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     }
     // "In one list": every session on this host, projects and Quickchat alike, newest first. Purely chronological:
     // the core's order does not apply, and there is no drag.
-    const listView = (_jsxs("div", {
+    // Each view is made only where it is drawn, so `listed` has the rows on screen, in their order.
+    const listView = () => (_jsxs("div", {
         className: "flex flex-col gap-[2px] py-[0.2rem]",
         "data-testid": "workspace-session-list",
         children: [
@@ -488,7 +490,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     }));
     // Projects with no agent chat yet, listed last in By status so none goes missing.
     const emptyProjects = nav.projects.filter((project) => !project.hasChats);
-    const statusView = (_jsxs("div", {
+    const statusView = () => (_jsxs("div", {
         className: "flex flex-col gap-[2px] py-[0.2rem]",
         "data-testid": "workspace-status-view",
         children: [
@@ -567,7 +569,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         ]
     }));
     // After the projects, inside their scrolling list.
-    const chatsSection = quickchat && (() => {
+    const chatsSection = () => quickchat && (() => {
         // In the strip's order, as a project's sessions are: oldest first, each sub-session after its lead.
         const chats = quickchat.sessions;
         const chatsCollapsed = collapsed.includes(quickchat.id);
@@ -640,7 +642,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     })();
     // Before the projects. A bot is changed and deleted in Settings > Bots.
     const botsKey = `bots:${activeHostId}`;
-    const botsSection = botRows.length > 0 && (_jsxs("div", {
+    const botsSection = () => botRows.length > 0 && (_jsxs("div", {
         className: "flex flex-col gap-[2px]",
         "data-testid": "workspace-bots",
         children: [
@@ -665,7 +667,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                     collapsed.includes(botsKey) && _jsx(FoldedCount, {
                         count: botRows.filter(isBot).length,
                         noun: "bot",
-                        sessions: bots,
+                        sessions: bots.filter((session) => !botSays(session, savedOf.get(session.id)).word),
                         reachable: reachable,
                         testId: "workspace-bots-rollup"
                     }),
@@ -945,7 +947,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         ? `${nav.sessions.length} session${nav.sessions.length === 1 ? "" : "s"}`
         : projectCount ? `${projectCount} project${projectCount === 1 ? "" : "s"}` : "No projects";
     // After the bots it is a row of the scrolling list, so a long list of them scrolls it too.
-    const inList = organize === "project" && !!botsSection;
+    const inList = organize === "project" && botRows.length > 0;
     const header = (_jsxs("div", {
         className: cn("group/oh group/ph flex shrink-0 items-stretch justify-between gap-[0.45rem]", inList ? "" : organize === "project" ? "pl-1 min-[701px]:pr-[3px] min-[701px]:pl-[3px]" : "pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-[11px]"),
         "data-testid": "workspace-overview-header",
@@ -1149,7 +1151,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             _jsx("div", {
                 className: "flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto px-[3px] py-[3px] [&>*]:shrink-0",
                 "data-testid": "project-list",
-                children: organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : _jsxs(_Fragment, { children: [botsSection, inList && header, inList && noProjects, projectsFolded ? _jsx(WorktreeJobRows, { jobs: shownProjects.flatMap((project) => project.jobs) }) : shownProjects.map(renderProject), chatsSection] })
+                children: organize !== "project" && !showNestHints ? (organize === "list" ? listView() : statusView()) : _jsxs(_Fragment, { children: [organize === "project" && botsSection(), inList && header, inList && noProjects, projectsFolded ? _jsx(WorktreeJobRows, { jobs: shownProjects.flatMap((project) => project.jobs) }) : shownProjects.map(renderProject), chatsSection(), organize !== "project" && botsSection()] })
             }),
             (selection.ids.length > 1 || closeFailures.length > 0) && (_jsxs("div", {
                 className: "flex shrink-0 flex-col gap-1 border-t border-overlay-0 px-[11px] py-1.5 text-[12px] text-subtext-0",

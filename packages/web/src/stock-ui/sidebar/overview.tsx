@@ -278,6 +278,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       // be running opens its session, if it has one.
       const bot = group === "bots" ? savedOf.get(id) : undefined;
       if (bot && (id !== bot.sessionId || (bot.state === "stopped" && bots.find((session) => session.id === id)?.section !== "needs"))) {
+        setSelection(NO_SELECTION);
         openBotSettings(bot.id);
         return;
       }
@@ -470,7 +471,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
 
   // "In one list": every session on this host, projects and Quickchat alike, newest first. Purely chronological:
   // the core's order does not apply, and there is no drag.
-  const listView = (
+  // Each view is made only where it is drawn, so `listed` has the rows on screen, in their order.
+  const listView = () => (
     <div className="flex flex-col gap-[2px] py-[0.2rem]" data-testid="workspace-session-list">
       {nav.sessions.length === 0 && <div className="px-[0.3rem] py-2 text-[0.7rem] text-subtext-0">No sessions yet.</div>}
       {nav.sessions.map((session) => sessionRow(session, [], "list", "list"))}
@@ -479,7 +481,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
 
   // Projects with no agent chat yet, listed last in By status so none goes missing.
   const emptyProjects = nav.projects.filter((project) => !project.hasChats);
-  const statusView = (
+  const statusView = () => (
     <div className="flex flex-col gap-[2px] py-[0.2rem]" data-testid="workspace-status-view">
       {nav.sessions.length === 0 && <div className="px-[0.3rem] py-2 text-[0.7rem] text-subtext-0">No chats yet.</div>}
       {nav.status.map((section) => (
@@ -517,7 +519,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   );
 
   // After the projects, inside their scrolling list.
-  const chatsSection = quickchat && (() => {
+  const chatsSection = () => quickchat && (() => {
     // In the strip's order, as a project's sessions are: oldest first, each sub-session after its lead.
     const chats = quickchat.sessions;
     const chatsCollapsed = collapsed.includes(quickchat.id);
@@ -578,7 +580,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
 
   // Before the projects. A bot is changed and deleted in Settings > Bots.
   const botsKey = `bots:${activeHostId}`;
-  const botsSection = botRows.length > 0 && (
+  const botsSection = () => botRows.length > 0 && (
     <div className="flex flex-col gap-[2px]" data-testid="workspace-bots">
       <div className="group/ph flex items-stretch">
         <button
@@ -591,7 +593,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
           <Chevron open={!collapsed.includes(botsKey)} size={8} className={cn(WHISPER_TRIANGLE, collapsed.includes(botsKey) && "opacity-100")} />
           Bots
         </button>
-        {collapsed.includes(botsKey) && <FoldedCount count={botRows.filter(isBot).length} noun="bot" sessions={bots} reachable={reachable} testId="workspace-bots-rollup" />}
+        {collapsed.includes(botsKey) && <FoldedCount count={botRows.filter(isBot).length} noun="bot" sessions={bots.filter((session) => !botSays(session, savedOf.get(session.id)).word)} reachable={reachable} testId="workspace-bots-rollup" />}
         {savedBots && (
           <button type="button" className={PROJECT_ICON} data-testid="workspace-bots-new" title="New bot" aria-label="New bot" onClick={() => openBotSettings("new")}>
             <PlusIcon />
@@ -843,7 +845,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
     ? `${nav.sessions.length} session${nav.sessions.length === 1 ? "" : "s"}`
     : projectCount ? `${projectCount} project${projectCount === 1 ? "" : "s"}` : "No projects";
   // After the bots it is a row of the scrolling list, so a long list of them scrolls it too.
-  const inList = organize === "project" && !!botsSection;
+  const inList = organize === "project" && botRows.length > 0;
   const header = (
     <div className={cn("group/oh group/ph flex shrink-0 items-stretch justify-between gap-[0.45rem]", inList ? "" : organize === "project" ? "pl-1 min-[701px]:pr-[3px] min-[701px]:pl-[3px]" : "pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-[11px]")} data-testid="workspace-overview-header">
       {organize === "project" ? <>
@@ -970,13 +972,15 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
 
       {!inList && noProjects}
       <div className="flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto px-[3px] py-[3px] [&>*]:shrink-0" data-testid="project-list">
-        {organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : <>
-          {botsSection}
+        {organize !== "project" && !showNestHints ? (organize === "list" ? listView() : statusView()) : <>
+          {organize === "project" && botsSection()}
           {inList && header}
           {inList && noProjects}
           {/* A worktree being made, or that could not be, still shows. */}
           {projectsFolded ? <WorktreeJobRows jobs={shownProjects.flatMap((project) => project.jobs)} /> : shownProjects.map(renderProject)}
-          {chatsSection}
+          {chatsSection()}
+          {/* The other views show the projects only for their keys' hints: nothing pushes them down. */}
+          {organize !== "project" && botsSection()}
         </>}
       </div>
       {(selection.ids.length > 1 || closeFailures.length > 0) && (
