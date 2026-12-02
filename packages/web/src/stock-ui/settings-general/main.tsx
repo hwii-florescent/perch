@@ -78,13 +78,13 @@ function Browser({ settings, searchEngines, actions }: Props) {
   }, [cleared]);
   return (
     <SettingsGroup title="Browser">
-      <SettingRow title="Open web links in" description="Links in terminals, chat and Markdown. Hold Shift as you click one to open it in the other: Shift-Cmd-click in a terminal.">
+      <SettingRow title="Open web links in" description="Links in terminals, chat and Markdown. Cmd-click opens one in the system browser, Shift-click in the place this setting does not. In the native app's terminal a link needs Cmd to open: it opens as set here, and Shift-Cmd-click opens the other place.">
         <Select
           className={settingsClass.select}
           testId="settings-browser-links"
           ariaLabel="Open web links in"
           disabled={!settings}
-          value={settings?.browserLinks ?? "system"}
+          value={settings?.browserLinks ?? "perch"}
           onChange={(value) => actions.updateSettings({ browserLinks: value as "system" | "perch" })}
           options={[{ value: "system", label: "System browser" }, { value: "perch", label: "Perch" }]}
         />

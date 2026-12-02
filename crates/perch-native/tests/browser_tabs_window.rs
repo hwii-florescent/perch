@@ -475,21 +475,24 @@ fn new_file_from_the_strip() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-/// Settings > General > Browser says where a person's web link opens, Shift the other place. In Perch a page already at
-/// the address is used; a new page opens beside the focused pane, or in the place of the page on screen.
+/// Perch's browser is where a person's web link opens unless Settings > General > Browser says the system's; Shift
+/// picks the other place and Cmd or Ctrl the system's browser, from a screen's `link.open` too. In Perch a page already
+/// at the address is used; a new page opens beside the focused pane, or in the place of the page on screen.
 fn a_web_link_opens_where_settings_say() {
     let opened: Rc<RefCell<Vec<Target>>> = Rc::default();
     let seen = opened.clone();
     let opener: Opener = Rc::new(move |t: &Target| seen.borrow_mut().push(t.clone()));
-    let link = |rig: &mut Rig, url: &str, shift: bool| {
+    let link = |rig: &mut Rig, url: &str, shift: bool, command: bool| {
         rig.window
-            .update(&mut rig.cx, |ws, _, cx| ws.open_web_link(url, shift, cx))
+            .update(&mut rig.cx, |ws, _, cx| {
+                ws.open_web_link(url, shift, command, cx)
+            })
             .unwrap();
         rig.draw();
     };
     let web = |url: &str| Target::Url(url.into());
 
-    // By default the system's browser; Shift, a tab of Perch's.
+    // By default a tab of Perch's; Shift, Cmd or Ctrl (a screen's `link.open` too), the system's browser.
     let mut rig = Rig::with(
         model_with(json!({"defaultCwd": null})),
         Some(opener.clone()),
@@ -499,13 +502,86 @@ fn a_web_link_opens_where_settings_say() {
         json!({"workspaceId": "w1", "path": "notes.md"}),
     )
     .unwrap();
-    link(&mut rig, "https://example.com/a", false);
-    assert_eq!(*opened.borrow(), [web("https://example.com/a")]);
-    assert_eq!(rig.shown(), ["w1\nnotes.md"]);
-    link(&mut rig, "https://example.com/a", true);
+    link(&mut rig, "https://example.com/a", false, false);
+    assert!(opened.borrow().is_empty());
     assert_eq!(
         rig.shown(),
         ["w1\nnotes.md", "w1\n\0browser\nhttps://example.com/a"]
+    );
+    link(&mut rig, "https://example.com/b", true, false);
+    link(&mut rig, "https://example.com/c", false, true);
+    // Shift wins over Cmd: with both held, the place Settings do not say (here the system's).
+    link(&mut rig, "https://example.com/h", true, true);
+    for (url, keys) in [
+        ("https://example.com/d", json!({"meta": true})),
+        ("https://example.com/e", json!({"ctrl": true})),
+        ("https://example.com/f", json!({"shift": true})),
+    ] {
+        let mut args = json!({ "url": url });
+        args.as_object_mut()
+            .unwrap()
+            .extend(keys.as_object().unwrap().clone());
+        rig.run("link.open", args).unwrap();
+    }
+    rig.run("link.open", json!({"url": "https://example.com/g"}))
+        .unwrap();
+    // A dev server's http link opens like an https one; every other scheme is refused.
+    rig.run(
+        "link.open",
+        json!({"url": "http://localhost:3000/", "meta": true}),
+    )
+    .unwrap();
+    for refused in [
+        "ftp://example.com/",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "mailto:a@example.com",
+        "http://",
+    ] {
+        assert!(
+            rig.run("link.open", json!({"url": refused, "meta": true}))
+                .is_err(),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        *opened.borrow(),
+        ["b", "c", "h", "d", "e", "f"]
+            .map(|p| web(&format!("https://example.com/{p}")))
+            .into_iter()
+            .chain([web("http://localhost:3000/")])
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(rig.shown().len(), 2, "only the plain click made a tab");
+    opened.borrow_mut().clear();
+
+    // With the system's browser picked, a click goes there; Shift, a tab of Perch's; Cmd or Ctrl, the system's.
+    let mut rig = Rig::with(
+        model_with(json!({"browserLinks": "system"})),
+        Some(opener.clone()),
+    );
+    rig.run(
+        "file.open",
+        json!({"workspaceId": "w1", "path": "notes.md"}),
+    )
+    .unwrap();
+    link(&mut rig, "https://example.com/a", false, false);
+    link(&mut rig, "https://example.com/b", false, true);
+    assert_eq!(
+        *opened.borrow(),
+        [web("https://example.com/a"), web("https://example.com/b")]
+    );
+    assert_eq!(rig.shown(), ["w1\nnotes.md"]);
+    link(&mut rig, "https://example.com/a", true, false);
+    assert_eq!(
+        rig.shown(),
+        ["w1\nnotes.md", "w1\n\0browser\nhttps://example.com/a"]
+    );
+    // Shift wins over Cmd: with both held, the place Settings do not say (here Perch's).
+    link(&mut rig, "https://example.com/b", true, true);
+    assert_eq!(
+        rig.shown(),
+        ["w1\nnotes.md", "w1\n\0browser\nhttps://example.com/b"]
     );
     opened.borrow_mut().clear();
 
@@ -520,13 +596,13 @@ fn a_web_link_opens_where_settings_say() {
         "w1\n\0browser\nhttp://example.com/b",
     );
     // Beside the focused pane when no page is on screen.
-    link(&mut rig, "https://example.com/a", false);
+    link(&mut rig, "https://example.com/a", false, false);
     assert_eq!(rig.shown(), ["w1\nnotes.md", a]);
     // In the place of the page on screen, which stays a tab.
-    link(&mut rig, "http://example.com/b", false);
+    link(&mut rig, "http://example.com/b", false, false);
     assert_eq!(rig.shown(), ["w1\nnotes.md", b]);
     // The page already at an address (written another way) is used, here in the place of the one on screen.
-    link(&mut rig, "https://EXAMPLE.com:443/a", false);
+    link(&mut rig, "https://EXAMPLE.com:443/a", false, false);
     assert_eq!(rig.shown(), ["w1\nnotes.md", a]);
     let strip = rig
         .window
@@ -540,7 +616,7 @@ fn a_web_link_opens_where_settings_say() {
     // A page that moved on from the address its tab is named by keeps its page; the link gets a new one.
     rig.event(a, "https://example.com/moved", "Moved");
     rig.take();
-    link(&mut rig, "https://example.com/a", false);
+    link(&mut rig, "https://example.com/a", false, false);
     let shown = rig.shown();
     assert!(shown[1].starts_with("w1\n\0browser\nblank:"), "{shown:?}");
     assert!(
@@ -549,12 +625,14 @@ fn a_web_link_opens_where_settings_say() {
             .any(|l| l.starts_with(&format!("{} create https://example.com/a", shown[1]))),
         "the new page starts at the link"
     );
-    // Shift sends it to the system; so does anything but a web address, whatever Settings say.
-    link(&mut rig, "https://example.com/c", true);
-    link(&mut rig, "mailto:someone@example.com", false);
+    // Shift or Cmd sends it to the system; so does anything but a web address, whatever Settings say.
+    link(&mut rig, "https://example.com/c", true, false);
+    link(&mut rig, "https://example.com/c", false, true);
+    link(&mut rig, "mailto:someone@example.com", false, false);
     assert_eq!(
         *opened.borrow(),
         [
+            web("https://example.com/c"),
             web("https://example.com/c"),
             web("mailto:someone@example.com")
         ]

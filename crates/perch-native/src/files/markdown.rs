@@ -358,14 +358,23 @@ fn copy_button(code: String, zoom: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A click on a web link: Perch's window routes it (Settings > General > Browser; Shift held, the other place). In a
+/// What a link click's keys say to the window: `(shift, command)`, Shift for the other place, Cmd or Ctrl for the
+/// system's browser.
+fn link_keys(keys: gpui::Modifiers) -> (bool, bool) {
+    (keys.shift, keys.platform || keys.control)
+}
+
+/// A click on a web link: Perch's window routes it (Settings > General > Browser; Shift held, the other place; Cmd or
+/// Ctrl, the system's browser). In a
 /// window that is not Perch's workspace, the system's browser.
-fn open_link(url: &SharedString, shift: bool, window: &mut Window, cx: &mut App) {
+fn open_link(url: &SharedString, shift: bool, command: bool, window: &mut Window, cx: &mut App) {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return;
     }
     if let Some(Some(workspace)) = window.root::<crate::workspace::Workspace>() {
-        return workspace.update(cx, |workspace, cx| workspace.open_web_link(url, shift, cx));
+        return workspace.update(cx, |workspace, cx| {
+            workspace.open_web_link(url, shift, command, cx)
+        });
     }
     if let Err(error) = crate::handoff::open_link(url) {
         eprintln!("perch-native: could not open {url}: {error:#}");
@@ -417,7 +426,10 @@ fn drawn(
                 )))))
             }))
         })
-        .on_link_click(|url, click, window, cx| open_link(url, click.modifiers().shift, window, cx))
+        .on_link_click(|url, click, window, cx| {
+            let (shift, command) = link_keys(click.modifiers());
+            open_link(url, shift, command, window, cx)
+        })
         // A preview's code is a plain `pre` (no label); a chat message's has a copy button in its bar.
         .code_block_actions(move |block, _, cx| {
             if chat {
@@ -517,6 +529,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_links_click_sends_shift_and_cmd_or_ctrl_on() {
+        let held = |shift, platform, control, alt| gpui::Modifiers {
+            shift,
+            platform,
+            control,
+            alt,
+            ..Default::default()
+        };
+        assert_eq!(link_keys(held(false, false, false, false)), (false, false));
+        assert_eq!(link_keys(held(true, false, false, false)), (true, false));
+        assert_eq!(link_keys(held(false, true, false, false)), (false, true));
+        assert_eq!(link_keys(held(false, false, true, false)), (false, true));
+        assert_eq!(link_keys(held(false, false, false, true)), (false, false));
+    }
+
+    #[test]
     fn images_become_the_webs_placeholders_outside_code() {
         let text = "A ![logo](https://x.dev/a.png \"t\") and `![kept](b.png)`.\n\
                     ```\n![fenced](c.png)\n```\n\
@@ -544,7 +572,6 @@ mod tests {
             "data:text/html,<script>a()</script>",
             "file:///Applications/Calculator.app",
             "perch://open?place=files",
-            "http://evil.test/",
             "https://a b",
             "https://a\n-oProxyCommand=x",
             "-a Terminal",

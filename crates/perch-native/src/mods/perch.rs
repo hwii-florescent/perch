@@ -440,7 +440,7 @@ const NO_ACTIVATION: &str =
 /// Whether `perch.run(id, args)` loads an address in one of the person's own browser pages (with their logins): an
 /// open at an address, the address field's keys (Enter goes), a suggestion picked. A screen runs these only while it
 /// handles the person's own click or key, as a browser's user activation: an agent can write a user mod. A web link
-/// (`link.open`) is a click's too: where Settings or Shift say, it opens in a Perch page.
+/// (`link.open`) is a click's too: where Settings, Shift or Cmd/Ctrl say, it opens in a Perch page.
 /// ponytail: the address field's typing (`browser.addressChange`) comes as the text input's change, which carries no
 /// gesture; it only sets the draft that Enter (gated here) loads. A page's profile (whose logins it loads with) and
 /// clearing a profile's data are the person's in the same way.
@@ -3175,8 +3175,8 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 46] = [
     ),
     (
         "link.open",
-        "Open an https link where Settings says (a click's choice; shift: the other place; external: the system browser)",
-        "{url, shift?, external?}",
+        "Open an http(s) link where Settings says (a click's choice; shift: the other place; meta or ctrl: the system browser; external: the system browser whatever Settings say)",
+        "{url, shift?, meta?, ctrl?, external?}",
     ),
     (
         "session.start",

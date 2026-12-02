@@ -56,7 +56,18 @@ async function click(modifiers: MouseEventInit = {}) {
   expect(event.defaultPrevented).toBe(true);
 }
 
-it("opens a web link in the system browser by default, inside Perch with Shift", async () => {
+it("opens a web link inside Perch by default, in the system browser with Cmd, Ctrl or Shift", async () => {
+  await render("https://example.com/", null);
+  await click();
+  expect(useFileTabs.getState().tabs).toEqual([{ workspaceId: "w", path: "https://example.com/", kind: "browser" }]);
+  expect(external).not.toHaveBeenCalled();
+  for (const held of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) await click(held);
+  expect(external).toHaveBeenCalledTimes(3);
+  expect(external).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener");
+});
+
+it("opens a web link in the system browser when Settings say so, inside Perch with Shift", async () => {
+  usePerchStore.setState({ settings: { browserLinks: "system" } as never });
   await render("https://example.com/", null);
   await click();
   expect(external).toHaveBeenCalledExactlyOnceWith("https://example.com/", "_blank", "noopener");

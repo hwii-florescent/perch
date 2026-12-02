@@ -2217,7 +2217,7 @@ declare module "@perch/sdk" {
     browserSearchSuggestions?: boolean;
     /** Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). */
     browserWebInspector?: boolean;
-    /** Where web links from terminals, chat and Markdown open; Shift with the click opens the other. Absent: system. */
+    /** Where web links from terminals, chat and Markdown open; Cmd or Ctrl with the click opens the system browser, Shift the other place. Absent: perch. */
     browserLinks?: "system" | "perch";
     /** (capability `browser.profiles.v1`) The browser profiles the person made; Default and Agent are not listed. A change
      * sends the whole list; one with an empty id is new and gets one. */
@@ -2330,7 +2330,7 @@ declare module "@perch/sdk" {
       refresh(): void;
       setEnabled(agentId: string, enabled: boolean): void;
       setDefault(agentId: string): void;
-      /** Opens an https link outside Perch. */
+      /** Opens an http(s) link outside Perch. */
       openExternal(url: string): void;
     };
   }

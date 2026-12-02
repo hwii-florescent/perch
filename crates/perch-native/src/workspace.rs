@@ -2642,7 +2642,11 @@ impl Workspace {
             // A click on a link is a person's: a file opens inside Perch where it can, anything
             // else goes to the system (a URL's handler, Finder for a file).
             TerminalEvent::OpenLink(Target::File(path), _) => self.open_link_file(path, cx),
-            TerminalEvent::OpenLink(Target::Url(url), shift) => self.open_web_link(url, *shift, cx),
+            // ponytail: a terminal link only activates with Cmd held, so Cmd cannot also mean "system browser" here: it opens
+            // where Settings say, Shift the other place (docs/ARCHITECTURE.md, web links). Needs the owner's call.
+            TerminalEvent::OpenLink(Target::Url(url), shift) => {
+                self.open_web_link(url, *shift, false, cx)
+            }
             TerminalEvent::AskAgentOffered(at) => self.offer_ask_agent(id, *at, cx),
             // The bridge's menu took this right-click (the web's stops it there).
             TerminalEvent::MenuAsked(_) if self.bridge.took_click() => {}
@@ -3841,7 +3845,7 @@ impl Workspace {
             "link.open" => {
                 let url = text("url").ok_or("This command needs {url}.")?;
                 if !crate::handoff::is_web_link(url) {
-                    return Err("Only an https link can be opened.".into());
+                    return Err("Only an http or https link can be opened.".into());
                 }
                 let flag = |name: &str| {
                     (args.and_then(|a| a.get(name)).and_then(Value::as_bool)).unwrap_or(false)
@@ -3850,7 +3854,7 @@ impl Workspace {
                 if flag("external") {
                     (self.opener)(&Target::Url(url.to_string()));
                 } else {
-                    self.open_web_link(url, flag("shift"), cx);
+                    self.open_web_link(url, flag("shift"), flag("meta") || flag("ctrl"), cx);
                 }
             }
             "overlay.close" => {

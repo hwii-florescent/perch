@@ -896,15 +896,19 @@ impl Workspace {
     }
 
     /// A person's click on a web link (a terminal's, Markdown's or a screen's `link.open`): Settings > General >
-    /// Browser says where (`browserLinks`, the system's browser by default) and Shift held with the click says the
-    /// other place. In Perch, a page of the shown workspace already at that address is shown; else a new page takes
+    /// Browser says where (`browserLinks`, Perch by default), Shift held with the click says the other place, and
+    /// `command` (Cmd or Ctrl held) the system's browser, as the web's `openWebLink`. In Perch, a page of the shown workspace already at that address is shown; else a new page takes
     /// the place of the browser on screen, or opens beside the focused pane when no browser is on screen (as a tab of
     /// its own when that split is full). Anything but an http(s) URL, or no workspace shown, goes to the system.
-    pub fn open_web_link(&mut self, url: &str, shift: bool, cx: &mut Context<Self>) {
+    pub fn open_web_link(&mut self, url: &str, shift: bool, command: bool, cx: &mut Context<Self>) {
         let web = url::Url::parse(url)
             .ok()
             .filter(|u| matches!(u.scheme(), "http" | "https"));
-        let in_perch = self.links_in_perch(cx) != shift;
+        let in_perch = if shift {
+            !self.links_in_perch(cx)
+        } else {
+            self.links_in_perch(cx) && !command
+        };
         let (Some(web), Some(workspace), true) = (web, self.shown_workspace(cx), in_perch) else {
             return (self.opener)(&Target::Url(url.to_string()));
         };
@@ -952,12 +956,12 @@ impl Workspace {
         self.after_change(cx);
     }
 
-    /// Settings > General > Browser: web links open in Perch (`browserLinks: "perch"`), not the system's browser.
+    /// Settings > General > Browser: web links open in Perch (`browserLinks`, unless it is "system").
     fn links_in_perch(&self, cx: &App) -> bool {
         let model = self.sidebar.read(cx).model();
         let on = model.store.settings.as_ref();
         on.and_then(|s| s.get("browserLinks"))
-            .is_some_and(|v| v == "perch")
+            .is_none_or(|v| v != "system")
     }
 
     /// The browser's commands: `browser.open` and the toolbar screen's. None for any other command.

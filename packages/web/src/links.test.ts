@@ -71,7 +71,7 @@ describe("terminal links", () => {
 
   const click = { metaKey: false, ctrlKey: false, shiftKey: false };
 
-  it("a click opens where Settings say, Shift the other place, Cmd/Ctrl the OS browser", () => {
+  it("a click opens in Perch by default, Cmd/Ctrl the OS browser, Shift the other place", () => {
     usePerchStore.setState({
       activeWorkspaceId: "w1",
       workspaces: [{ id: "w1", hostId: "local", path: "/p" }] as never,
@@ -79,25 +79,41 @@ describe("terminal links", () => {
     });
     useSplitSets.setState({ sets: [], zoomedId: null });
     const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const tabs = () => useFileTabs.getState().tabs;
+    const reset = () => { useFileTabs.setState({ tabs: [], active: null }); open.mockClear(); };
+    const inPerch = (url: string) => [{ workspaceId: "w1", path: url, kind: "browser" }];
 
-    // By default the OS browser; Shift, a browser tab.
+    // No setting yet is the default: Perch's browser; Cmd, Ctrl or Shift, the OS browser.
     openTerminalLink(click, "http://localhost:3000/", "local");
-    expect(open).toHaveBeenCalledWith("http://localhost:3000/", "_blank", "noopener");
-    expect(useFileTabs.getState().tabs).toEqual([]);
-    openTerminalLink({ ...click, shiftKey: true }, "http://localhost:3000/", "local");
-    expect(useFileTabs.getState().tabs).toEqual([{ workspaceId: "w1", path: "http://localhost:3000/", kind: "browser" }]);
-
-    usePerchStore.setState({ settings: { browserLinks: "perch" } as never });
-    useFileTabs.setState({ tabs: [], active: null });
-    open.mockClear();
-    openTerminalLink(click, "http://localhost:3000/", "local");
-    expect(useFileTabs.getState().tabs).toEqual([{ workspaceId: "w1", path: "http://localhost:3000/", kind: "browser" }]);
+    expect(tabs()).toEqual(inPerch("http://localhost:3000/"));
     expect(open).not.toHaveBeenCalled();
-    openTerminalLink({ ...click, metaKey: true }, "https://example.com/", "local");
-    openTerminalLink({ ...click, ctrlKey: true }, "https://example.org/", "local");
-    openTerminalLink({ ...click, shiftKey: true }, "https://example.net/", "local");
-    expect(open.mock.calls.map(([url]) => url)).toEqual(["https://example.com/", "https://example.org/", "https://example.net/"]);
-    expect(useFileTabs.getState().tabs).toHaveLength(1);
+    reset();
+    for (const held of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) openTerminalLink({ ...click, ...held }, "https://example.com/", "local");
+    expect(open).toHaveBeenCalledTimes(3);
+    expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener");
+    expect(tabs()).toEqual([]);
+
+    // With the OS browser picked, a click goes there and Shift to Perch; Cmd/Ctrl still the OS browser.
+    usePerchStore.setState({ settings: { browserLinks: "system" } as never });
+    reset();
+    openTerminalLink(click, "http://localhost:3000/", "local");
+    expect(open).toHaveBeenCalledExactlyOnceWith("http://localhost:3000/", "_blank", "noopener");
+    expect(tabs()).toEqual([]);
+    openTerminalLink({ ...click, shiftKey: true }, "http://localhost:3000/", "local");
+    expect(tabs()).toEqual(inPerch("http://localhost:3000/"));
+    open.mockClear();
+    openTerminalLink({ ...click, metaKey: true }, "https://example.org/", "local");
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://example.org/", "_blank", "noopener");
+  });
+
+  it("on the phone, which has no browser pane, a click opens the OS browser", () => {
+    usePerchStore.setState({ activeWorkspaceId: "w1", workspaces: [{ id: "w1", hostId: "local", path: "/p" }] as never, settings: null });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    // jsdom has no matchMedia: the phone layout's query matches.
+    window.matchMedia = (() => ({ matches: true })) as never;
+    try { openTerminalLink(click, "https://example.com/", "local"); } finally { delete (window as { matchMedia?: unknown }).matchMedia; }
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/", "_blank", "noopener");
+    expect(useFileTabs.getState().tabs).toEqual([]);
   });
 
   it("in Perch: the page at the address, else beside the focused pane, else in the place of the page on screen", () => {
