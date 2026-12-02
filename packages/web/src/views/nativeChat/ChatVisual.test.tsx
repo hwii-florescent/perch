@@ -19,7 +19,7 @@ const relay = vi.hoisted(() => ({ value: false }));
 vi.mock(import("../../relay/transport"), async (original) => ({
   ...(await original()),
   isRelayMode: () => relay.value,
-  useRelayUrl: (url: string) => (relay.value ? `blob:http://perch.test/${encodeURIComponent(url)}` : url),
+  useRelayUrl: (url: string | null) => (url && relay.value ? `blob:http://perch.test/${encodeURIComponent(url)}` : url),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
