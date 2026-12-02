@@ -288,6 +288,18 @@ test("a row in a box sized by its content sizes a growing item by its content", 
   assert.equal(kept.size, 0, "a box with a width of its own leaves the basis alone");
 });
 
+test("a row in a column that does not stretch it is as wide as its content, so its `flex-1` item keeps its content size", () => {
+  const field = { kind: "input", style: { flex_grow: 1, flex_basis: "0%", min_w: 0 } };
+  const form = (style) => ({ kind: "div", style: { display: "flex", ...style }, children: [field, { kind: "div", style: {} }] });
+  const column = (items, kid) => ({ kind: "div", style: { display: "flex", flex_direction: "col", ...(items && { items }) }, children: [kid] });
+  const basis = (root) => { const o = new Map(); shrinkWrapBases([root], o); return o.get(field)?.flex_basis; };
+  assert.equal(basis(column("end", form({}))), "auto", "items-end shrinks the form to its content");
+  assert.equal(basis(column(undefined, form({ self: "start" }))), "auto", "self-start does too");
+  assert.equal(basis(column(undefined, form({}))), undefined, "a stretched form shares out the room it has");
+  assert.equal(basis(column("end", form({ w: 300 }))), undefined, "so does one with a width of its own");
+  assert.equal(basis(column("end", form({ flex_wrap: "wrap" }))), undefined, "a wrapping row breaks by the room the column has");
+});
+
 test("text that breaks anywhere is broken as a browser does where its box's width is known", () => {
   const text = { kind: "text", text: "Discard all in /a/long-path/xyzxyzxyzxyz?" };
   const message = { kind: "div", break_anywhere: true, style: { text_size: 10, line_height: 1.5 }, children: [text] };

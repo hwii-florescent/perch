@@ -270,6 +270,11 @@ path = "tests/review_placements.rs"
 harness = false
 
 [[test]]
+name = "settings_profile_window"
+path = "tests/settings_profile_window.rs"
+harness = false
+
+[[test]]
 name = "files_toolbar_window"
 path = "tests/files_toolbar_window.rs"
 harness = false
