@@ -58,12 +58,6 @@ impl Consent {
     }
 }
 
-fn tell(events: &tokio::sync::broadcast::Sender<Arc<ServerMessage>>, messages: Vec<ServerMessage>) {
-    for message in messages {
-        let _ = events.send(Arc::new(message));
-    }
-}
-
 /// Serve the consent socket in `dir` (the daemon directory beside `core.json`, kept 0700) for the core's life. A path
 /// too long for a socket, or something other than a socket already there, leaves consent off: no window can show a
 /// card, and verbs that need one are refused `no_window_to_ask`.
@@ -232,7 +226,8 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                             watching = true;
                             app.consent.viewers.fetch_add(1, Ordering::SeqCst);
                         }
-                        app.consent.table.current(&viewer)
+                        // Older messages still queued were not shown to this link; the snapshot is all it needs.
+                        app.consent.table.resync(&viewer, &mut events).1
                     }
                     Ok(ClientMessage::BrowserPages { pages, capabilities }) if watching => {
                         super::browser_agent::link_pages(&app, &viewer, &out, pages, capabilities);
@@ -247,7 +242,7 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                         Vec::new()
                     }
                     Ok(ClientMessage::AgentConsentRevoke { project_id: Some(project), .. }) if watching => {
-                        tell(&app.hub.hub_events_tx, app.consent.table.end_project(&project));
+                        app.consent.table.publish(&app.hub.hub_events_tx, app.consent.table.end_project(&project));
                         Vec::new()
                     }
                     Ok(ClientMessage::AgentConsentRevoke { session_id, .. }) if watching => {
@@ -267,13 +262,18 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                     wire(&message, projects).into_iter().collect()
                 }
                 // Behind: everything as it stands now.
-                Err(RecvError::Lagged(_)) if watching => app
-                    .consent
-                    .table
-                    .current(&viewer)
-                    .iter()
-                    .filter_map(|message| wire(message, projects))
-                    .collect(),
+                Err(RecvError::Lagged(_)) if watching => {
+                    let (queued, now) = app.consent.table.resync(&viewer, &mut events);
+                    queued
+                        .iter()
+                        .filter(|message| {
+                            is_consent(message) && app.consent.table.shown_to(message, &viewer)
+                                || matches!(***message, ServerMessage::BrowserActivity { .. })
+                        })
+                        .filter_map(|message| wire(message, projects))
+                        .chain(now.iter().filter_map(|message| wire(message, projects)))
+                        .collect()
+                }
                 Err(RecvError::Closed) => break,
                 _ => Vec::new(),
             },
@@ -290,9 +290,8 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
     }
     super::browser_agent::forget(&app, &viewer);
     // Its cards show in every window now: the window may come back under another name.
-    for message in app.consent.table.unpin(&viewer) {
-        let _ = app.hub.hub_events_tx.send(Arc::new(message));
-    }
+    let told = app.consent.table.unpin(&viewer);
+    app.consent.table.publish(&app.hub.hub_events_tx, told);
     if watching {
         app.consent.viewers.fetch_sub(1, Ordering::SeqCst);
     }
@@ -321,7 +320,7 @@ fn answer_card(app: &AppState, viewer: &str, projects: bool, request_id: &str, a
         "allow_project" if projects => table.allow_project(request_id, viewer, now_millis()),
         _ => return,
     };
-    tell(&app.hub.hub_events_tx, told);
+    table.publish(&app.hub.hub_events_tx, told);
     sessions_changed(app, &waiting);
 }
 
@@ -331,7 +330,7 @@ fn revoke(app: &AppState, session_id: Option<&str>) {
     let told = app.consent.table.stop(session_id);
     // Behind every command already sent: a window holds the session's commands from its Stop until it hears this.
     app.browser_agent.stopped(session_id);
-    tell(&app.hub.hub_events_tx, told);
+    app.consent.table.publish(&app.hub.hub_events_tx, told);
     sessions_changed(app, &waiting);
 }
 
@@ -400,7 +399,7 @@ pub(super) async fn ensure(
         fn drop(&mut self) {
             let told = self.0.table.abandon(&self.2);
             if !told.is_empty() {
-                tell(self.1, told);
+                self.0.table.publish(self.1, told);
                 (self.3)(&self.4);
             }
         }
@@ -416,7 +415,9 @@ pub(super) async fn ensure(
         Ok(Ok(outcome)) => outcome,
         Ok(Err(_)) => Outcome::NotAnswered,
         Err(_) => {
-            tell(events, consent.table.expire(&asked.request_id));
+            consent
+                .table
+                .publish(events, consent.table.expire(&asked.request_id));
             changed(&identity.session_id);
             Outcome::NotAnswered
         }
@@ -461,7 +462,7 @@ pub(super) fn spawn_sweep(app: AppState) {
             let waiting = app.consent.table.waiting_sessions();
             let told = app.consent.table.retain_runs(&live);
             if !told.is_empty() {
-                tell(&app.hub.hub_events_tx, told);
+                app.consent.table.publish(&app.hub.hub_events_tx, told);
                 sessions_changed(&app, &waiting);
             }
         }

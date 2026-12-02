@@ -571,6 +571,12 @@ three failures for the same reason.
   window without pages, WebKit's helpers included.
 - `cargo test -p perch-native --test browser_consent_window` clicks the consent card's three answers in an offscreen
   window, and opens and closes an agent's page there without drawing it.
+- `cargo test -p perch-native --test project_answer_window` (about a minute and a half, no model; it builds `perch`
+  itself): a real core and an offscreen window run from a throwaway signed bundle (as `consent_signature`), so the
+  consent link is the app's own. A stand-in `pi` typed into a Project's zsh shell runs `perch browser open`, the
+  card's Project answer is clicked, and Settings > General > Browser keeps the Project's Ask again row through the run
+  ending, a second run (no card), a page closed and a sub-session stopped with `perch stop`; a run after that stop
+  still opens a local page without a card.
 - Idle CPU and wakeups: `SETTLE=60 CPU_SECONDS=60 scripts/measure-native-memory.sh --apps native --states a`
   (about five minutes; display awake and console unlocked for the shown window) measures the idle client, core and
   perchd with the window hidden and shown, and exits 1 when the client or the core is over its idle budget in

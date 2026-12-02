@@ -110,6 +110,11 @@ path = "tests/browser_consent_window.rs"
 harness = false
 
 [[test]]
+name = "project_answer_window"
+path = "tests/project_answer_window.rs"
+harness = false
+
+[[test]]
 name = "consent_signature"
 path = "tests/consent_signature.rs"
 harness = false

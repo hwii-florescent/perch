@@ -753,20 +753,35 @@ impl Consents {
             .collect()
     }
 
-    /// For a viewer that starts showing cards: every waiting card, then the grants.
-    pub fn current(&self, viewer: &str) -> Vec<ServerMessage> {
+    /// A viewer's resync (it starts watching, or fell behind its queue `events`): what is still queued for it, then the
+    /// cards and grants as they stand, both taken under the table's lock, which `publish` holds while it sends. Queued
+    /// grants and cards are dropped: built before this snapshot, a grants message would reach the window after it and
+    /// end a Project's answer the snapshot lists, and the snapshot repeats every open card. Cards closing and agents'
+    /// activity are kept, in order, to be sent first.
+    pub fn resync(
+        &self,
+        viewer: &str,
+        events: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<ServerMessage>>,
+    ) -> (Vec<std::sync::Arc<ServerMessage>>, Vec<ServerMessage>) {
+        use tokio::sync::broadcast::error::TryRecvError;
+        // ponytail: a lagging link drains its whole queue (the hub channel's capacity) under the table's lock, so agents'
+        // consent checks wait that long; drain up to a sequence point instead if that ever shows.
         let inner = self.0.lock().unwrap();
-        let mut cards: Vec<(&String, &Waiting)> = inner
-            .cards
-            .iter()
-            .filter(|(_, waiting)| shown_in(waiting, viewer))
-            .collect();
-        cards.sort_by_key(|(_, waiting)| waiting.expires_at);
-        cards
-            .into_iter()
-            .map(|(id, waiting)| request_message(id, waiting))
-            .chain(std::iter::once(grants_message(&inner)))
-            .collect()
+        let mut queued = Vec::new();
+        loop {
+            match events.try_recv() {
+                Ok(message)
+                    if matches!(
+                        *message,
+                        ServerMessage::AgentConsentGrants { .. }
+                            | ServerMessage::AgentConsentRequest { .. }
+                    ) => {}
+                Ok(message) => queued.push(message),
+                Err(TryRecvError::Lagged(_)) => {}
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            }
+        }
+        (queued, snapshot(&inner, viewer))
     }
 
     /// Whether viewer `viewer` is shown `message`: a card only by the window it is for (or every viewer).
@@ -813,6 +828,24 @@ impl Consents {
         out
     }
 
+    /// Sends `messages` to every viewer in the order the table changed: under its lock, each grants message taken anew. A
+    /// grants message built before a later change (a run's end swept just before a Project's answer) would otherwise
+    /// reach a window after that change's, and a window ends a Project's answer that the grants stop listing.
+    pub fn publish(
+        &self,
+        events: &tokio::sync::broadcast::Sender<std::sync::Arc<ServerMessage>>,
+        messages: Vec<ServerMessage>,
+    ) {
+        let inner = self.0.lock().unwrap();
+        for message in messages {
+            let message = match message {
+                ServerMessage::AgentConsentGrants { .. } => grants_message(&inner),
+                other => other,
+            };
+            let _ = events.send(std::sync::Arc::new(message));
+        }
+    }
+
     /// The sessions whose agent waits on the person's answer to a card.
     pub fn waiting_sessions(&self) -> HashSet<String> {
         self.0
@@ -846,6 +879,21 @@ fn closed(request_id: &str, outcome: Outcome) -> ServerMessage {
         request_id: request_id.to_string(),
         outcome: outcome.name().to_string(),
     }
+}
+
+/// Every card `viewer` is shown, soonest to expire first, then the grants.
+fn snapshot(inner: &Inner, viewer: &str) -> Vec<ServerMessage> {
+    let mut cards: Vec<(&String, &Waiting)> = inner
+        .cards
+        .iter()
+        .filter(|(_, waiting)| shown_in(waiting, viewer))
+        .collect();
+    cards.sort_by_key(|(_, waiting)| waiting.expires_at);
+    cards
+        .into_iter()
+        .map(|(id, waiting)| request_message(id, waiting))
+        .chain(std::iter::once(grants_message(inner)))
+        .collect()
 }
 
 fn shown_in(waiting: &Waiting, viewer: &str) -> bool {
@@ -936,9 +984,9 @@ mod tests {
             "another window never shows it"
         );
         assert!(table.shown_to(&anywhere.card.unwrap(), "B"));
-        assert_eq!(table.current("A").len(), 3);
+        assert_eq!(snapshot(&table.0.lock().unwrap(), "A").len(), 3);
         assert_eq!(
-            table.current("B").len(),
+            snapshot(&table.0.lock().unwrap(), "B").len(),
             2,
             "B's: the card for any window and the grants"
         );
@@ -1310,7 +1358,7 @@ mod tests {
             None,
             0,
         );
-        let now = consents.current("any");
+        let now = snapshot(&consents.0.lock().unwrap(), "any");
         assert!(matches!(now[0], ServerMessage::AgentConsentRequest { .. }));
         assert!(
             matches!(&now[1], ServerMessage::AgentConsentGrants { grants, .. } if grants.is_empty())
@@ -1529,6 +1577,59 @@ mod tests {
         assert!(!table.grants("i1").is_empty());
         table.unpin("B");
         assert!(table.grants("i1").is_empty());
+    }
+
+    #[test]
+    fn a_grants_message_taken_before_a_projects_answer_never_reaches_a_window_after_it() {
+        let table = Consents::default();
+        let (events, mut heard) = tokio::sync::broadcast::channel(16);
+        // A run of another Project has local pages, then ends: the sweep takes its grants message first...
+        let other = identity("s9", "i9");
+        table.enter(&other, demo("p2"), 1);
+        let asked = table.ask(&other, Class::Act, local_card(), None, 1);
+        table.answer(&asked.request_id, true, 1);
+        let swept = table.retain_runs(&HashSet::new());
+        // ...and the person's answer for Project p1 is told before it.
+        let run = identity("s1", "i1");
+        table.enter(&run, demo("p1"), 2);
+        let asked = table.ask(&run, Class::Act, local_card(), None, 2);
+        let answered = table.allow_project(&asked.request_id, "A", 3);
+        table.publish(&events, answered);
+        table.publish(&events, swept);
+        let mut last = None;
+        while let Ok(message) = heard.try_recv() {
+            if let ServerMessage::AgentConsentGrants { projects, .. } = &*message {
+                last = Some(projects.clone());
+            }
+        }
+        assert_eq!(
+            last,
+            Some(vec![demo("p1").unwrap()]),
+            "the last grants a window hears still list the answer"
+        );
+    }
+
+    #[test]
+    fn a_resync_drops_grants_still_queued_so_the_snapshot_is_the_last_a_window_hears() {
+        let table = Consents::default();
+        let (events, mut heard) = tokio::sync::broadcast::channel(16);
+        // A grants message without p1 waits in the viewer's queue when the person answers for p1.
+        let stale = grants_message(&table.0.lock().unwrap());
+        table.publish(&events, vec![stale]);
+        let run = identity("s1", "i1");
+        table.enter(&run, demo("p1"), 2);
+        let asked = table.ask(&run, Class::Act, local_card(), None, 2);
+        table.allow_project(&asked.request_id, "A", 3);
+        let (queued, now) = table.resync("A", &mut heard);
+        let lists_p1 = |m: &ServerMessage| matches!(m, ServerMessage::AgentConsentGrants { projects, .. } if projects == &vec![demo("p1").unwrap()]);
+        assert!(queued
+            .iter()
+            .all(|m| !matches!(**m, ServerMessage::AgentConsentGrants { .. })));
+        assert!(now.last().is_some_and(lists_p1), "{now:?}");
+        assert!(
+            heard.try_recv().is_err(),
+            "nothing older is left to follow it"
+        );
     }
 
     #[test]

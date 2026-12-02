@@ -1,0 +1,15 @@
+`perch stop` does not directly revoke Project consent. Run exit, page close, and `no_window_grant` (via `Consents::forget`) do not remove the core’s Project entry either. But the report’s “no bug” conclusion is too broad: the window can lose a confirmed answer while both connections stay up.
+
+1. **Blocker — `crates/perch-native/Cargo.toml:113`, `crates/perch-native/tests/project_answer_window.rs:28`.** The new test runs by default but requires a separately built `perchd` binary. On a clean target directory, `cargo test -p perch-native` builds the dependency library, not the `perch` executable, and the new test panics before reaching the scenario. Make the probe opt-in or arrange for the test to receive a matching CLI artifact.
+
+2. **Important — `crates/perch-core/src/server/agent_consent.rs:462`, `crates/perch-native/src/workspace/browser_consent.rs:418`.** The sweep takes a grants snapshot under the table lock and broadcasts it after releasing the lock. If it takes a snapshot just before a Project Allow but publishes it just after the Allow’s snapshot, the window first confirms the answer and then deletes it when the stale snapshot omits the Project. Later snapshots cannot restore the window’s own answer. A run ending or a child being stopped during the click can therefore leave Settings without the row even though the core still has the answer and neither connection dropped.
+
+3. **Important — `crates/perch-native/tests/project_answer_window.rs:439`.** The reported `retain_runs` mutation is useful, but the post-stop assertion reads the window’s optimistic cache and never tries a fresh run after the stop. If the core stopped sending `projects` in grants snapshots, the local answer would never become confirmed and the test could still pass. Wait for explicit core confirmation, then verify a fresh post-stop run opens without a card and Settings still draws the row.
+
+4. **Important — `crates/perch-native/tests/project_answer_window.rs:265`.** The probe inherits the developer’s `SHELL` (`crates/perch-core/src/workspace_terminals.rs:279`) but types a POSIX-style `${PATH%%:*}` expansion. With fish as the login shell, that command fails before the stand-in agent starts, and the test times out waiting for consent. Pin the probe to a known shell.
+
+5. **Important — `crates/perch-native/tests/project_answer_window.rs:68`, `crates/perch-native/tests/project_answer_window.rs:283`.** The parent waits indefinitely for the window. If the core accepts the login connection but stalls before closing it, the window blocks in `read_to_string` before any scenario timeout starts. The parent never reaches cleanup for the core, scratch state, or signing keychain. Bound both the login read and the child’s lifetime.
+
+The core’s data paths and native mods are directed to scratch, the window is headless, and signing targets a private keychain without changing the login keychain or search list. I reviewed the diff and ran `git diff --check`; I did not run the live test because it writes state. What happened in the installed app remains unconfirmed.
+
+VERDICT: REQUEST_CHANGES
