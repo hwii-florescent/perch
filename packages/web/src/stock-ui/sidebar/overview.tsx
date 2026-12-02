@@ -250,6 +250,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   function sessionRow(session: SessionInfo, siblings: SessionInfo[], group: string, variant: "tree" | "status" | "list", detail = "", family: Family = {}) {
     const { kids = [], folded = false, nested = false, last = false } = family;
     const active = session.id === sessionId;
+    // The bots are by name and their jobs oldest first: no row of theirs moves.
+    const fixed = group === "bots";
     if (!isBot(session)) listed.push(session.id);
     // Folded away, a lead still says what needs you among its sub-sessions.
     const hidden = folded ? (Object.keys(SECTION_WORDS) as StatusSection[]).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
@@ -257,7 +259,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       <SessionRow
         key={session.id}
         session={session}
-        siblings={siblings.map((other) => other.id).join("\n")}
+        siblings={fixed ? "" : siblings.map((other) => other.id).join("\n")}
         group={group}
         variant={variant}
         detail={detail}
@@ -271,7 +273,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
         hiddenKey={hidden?.key}
         hiddenCount={hidden?.count ?? 0}
         reachable={reachable}
-        draggable={!!reorderable && !compact && group !== "list"}
+        draggable={!!reorderable && !compact && group !== "list" && !fixed}
         actions={rowActions}
       />
     );

@@ -50,15 +50,9 @@ function blank(agents: BotsSettingsProps["agents"]): SettingsBotDraft {
   return { name: "", projectId: "", agent: agents[0]?.id ?? "", approval: "ask", posting: "now", allowlist: [], sources: [] };
 }
 
-function draftOf(bot: SettingsBotDraft): SettingsBotDraft {
+function draftOf(bot: SettingsBot): SettingsBotDraft {
   const { id, name, projectId, agent, model, effort, approval, posting, allowlist, sources } = bot;
   return { id, name, projectId: projectId ?? "", agent, model, effort, approval, posting, allowlist, sources };
-}
-
-/** Whether `draft` says anything its saved bot, or an untouched new one, does not. */
-function isUnsaved(draft: SettingsBotDraft, bots: SettingsBot[]): boolean {
-  const from = draft.id ? bots.find((bot) => bot.id === draft.id) : { ...blank([]), agent: draft.agent };
-  return !from || JSON.stringify(draftOf(draft)) !== JSON.stringify(draftOf(from));
 }
 
 /** The ids typed for one source, split on commas and spaces. */
@@ -110,7 +104,7 @@ function PickText({ label, testId, disabled, onText, onError }: { label: string;
 
 /** The editor of one bot: its settings, its soul and memory, its connectors with who may ask, its schedules and (once
  * saved) its tokens. */
-function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotDraft; setDraft: (next: SettingsBotDraft) => void; saved?: SettingsBot; props: BotsSettingsProps; onDone: () => void }) {
+function Editor({ draft, setDraft, unsaved, onSaved, saved, props, onDone }: { draft: SettingsBotDraft; setDraft: (next: SettingsBotDraft) => void; unsaved: boolean; onSaved: (kept: SettingsBotDraft) => void; saved?: SettingsBot; props: BotsSettingsProps; onDone: () => void }) {
   const { connected, projects, agents, actions } = props;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -146,7 +140,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
     void actions.save(draft).then((answer) => {
       setBusy(false);
       // A bot kept whose home or tokens then failed still has its id: the next Save edits it, never a second bot.
-      if (!draft.id && answer.id) setDraft({ ...draft, id: answer.id });
+      if (!draft.id && answer.id) (answer.error ? setDraft : onSaved)({ ...draft, id: answer.id });
       if (answer.error) setError(answer.error);
       else if (draft.id) onDone();
     });
@@ -234,7 +228,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
     </SettingsGroup>
     {error && <p className={cn(muted, "text-red")} role="alert" data-testid="bot-editor-error">{error}</p>}
     <div className="flex justify-end gap-2">
-      <button type="button" className={small()} onClick={onDone}>{draft.id ? "Done" : "Cancel"}</button>
+      <button type="button" className={small()} onClick={onDone}>{draft.id && !unsaved ? "Done" : "Cancel"}</button>
       <button type="button" className={buttonClass({ variant: "primary", size: "sm" })} data-testid="bot-save" disabled={busy || !connected} onClick={save}>Save</button>
     </div>
     {open && saved?.memoryId && <MemoryDialog projectId={saved.memoryId} name={saved.name} only="SOUL.md" onClose={() => setOpen(false)} />}
@@ -247,17 +241,25 @@ export default function BotsSettings(props: BotsSettingsProps) {
   const [asking, setAsking] = useState<{ bot: SettingsBot; action: "stop" | "delete" } | null>(null);
   // The editor is one per opening, not per id: a new bot that gets its id at Save keeps what the form shows (its error too).
   const [opened, setOpened] = useState(0);
-  const edit = (next: SettingsBotDraft) => { setOpened((n) => n + 1); setDraft(next); };
+  // What the editor opened with, or last saved: the draft holds unsaved changes while it says anything else. Not the core's
+  // record, which keeps the same bot in its own form (ids resolved, settings filled in).
+  const [from, setFrom] = useResourceState<SettingsBotDraft | null>("settings:bots:draft-from", null);
+  const keep = (next: SettingsBotDraft) => { setFrom(next); setDraft(next); };
+  const edit = (next: SettingsBotDraft) => { setOpened((n) => n + 1); keep(next); };
+  const unsaved = !!draft && JSON.stringify(draft) !== JSON.stringify(from);
   // What the page was opened at, until it is in the editor or a kept draft's changes are saved or cancelled.
   const [wanted, setWanted] = useState(open);
-  const target = wanted === undefined || !bots ? undefined : wanted === "new" ? blank(agents) : bots.find((bot) => bot.id === wanted);
-  const kept = !!draft && !!bots && !!target && draft.id !== target.id && isUnsaved(draft, bots);
+  const asked = wanted === "new" ? undefined : bots?.find((bot) => bot.id === wanted);
+  const target = wanted === "new" ? blank(agents) : asked && draftOf(asked);
+  const kept = unsaved && !!target && draft?.id !== target.id;
+  // A new bot starts with the first agent, so its form waits for them.
+  const ready = wanted !== undefined && !!bots && (wanted !== "new" || agents.length > 0);
   useEffect(() => {
-    if (wanted === undefined || !bots || kept) return;
-    if (target && (!draft || draft.id !== target.id)) edit(draftOf(target));
-    if (!target && draft && !isUnsaved(draft, bots)) setDraft(null);
+    if (!ready || kept) return;
+    if (target && (!draft || draft.id !== target.id)) edit(target);
+    if (!target && !unsaved) setDraft(null);
     setWanted(undefined);
-  }, [wanted, bots, kept]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest is read when one of these changes
+  }, [ready, kept]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest is read when one of these changes
   const { muted } = settingsClass;
   if (!available) return <p className={muted} role="status" data-testid="settings-bots">This computer’s Perch core does not run bots, or keeps them the older way. Update it to use them.</p>;
   // The question follows the list while it is open: a sub-session that starts or ends meanwhile changes it, and the
@@ -275,7 +277,7 @@ export default function BotsSettings(props: BotsSettingsProps) {
     if (asking.action === "delete" && draft?.id === askedBot.id) setDraft(null);
     setAsking(null);
   };
-  const editing = draft && <Editor key={opened} draft={draft} setDraft={setDraft} saved={bots?.find((bot) => bot.id === draft.id)} props={props} onDone={() => setDraft(null)} />;
+  const editing = draft && <Editor key={opened} draft={draft} setDraft={setDraft} unsaved={unsaved} onSaved={keep} saved={bots?.find((bot) => bot.id === draft.id)} props={props} onDone={() => setDraft(null)} />;
   const projectName = (id?: string) => !id ? "Every Project" : projects.find((project) => project.id === id)?.name ?? "A Project not on this computer";
   const agentName = (id: string) => agents.find((agent) => agent.id === id)?.label ?? id;
   const connectors = (bot: SettingsBot) => ["Chat in Perch", ...bot.sources.map((source) => SOURCES.find((known) => known.kind === source.kind)?.label ?? source.kind)].join(", ");

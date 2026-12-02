@@ -247,13 +247,15 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     function sessionRow(session, siblings, group, variant, detail = "", family = {}) {
         const { kids = [], folded = false, nested = false, last = false } = family;
         const active = session.id === sessionId;
+        // The bots are by name and their jobs oldest first: no row of theirs moves.
+        const fixed = group === "bots";
         if (!isBot(session))
             listed.push(session.id);
         // Folded away, a lead still says what needs you among its sub-sessions.
         const hidden = folded ? Object.keys(SECTION_WORDS).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
         return (_jsx(SessionRow, {
             session: session,
-            siblings: siblings.map((other) => other.id).join("\n"),
+            siblings: fixed ? "" : siblings.map((other) => other.id).join("\n"),
             group: group,
             variant: variant,
             detail: detail,
@@ -267,7 +269,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             hiddenKey: hidden?.key,
             hiddenCount: hidden?.count ?? 0,
             reachable: reachable,
-            draggable: !!reorderable && !compact && group !== "list",
+            draggable: !!reorderable && !compact && group !== "list" && !fixed,
             actions: rowActions
         }, session.id));
     }

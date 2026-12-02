@@ -471,6 +471,16 @@ pub(crate) fn is_bot_command(id: &str) -> bool {
     matches!(id, "bots.start" | "bots.stop")
 }
 
+/// Whether question `kind` from the screen of copy `key` is taken only while it handles the person's press: a Start always,
+/// and a Stop or Delete from any screen but Settings, whose answer about the bot's jobs comes back from the confirmation.
+fn bot_ask_needs_press(kind: &str, key: &str) -> bool {
+    match kind {
+        "bots.start" => true,
+        "bots.stop" | "bots.delete" => key.split('#').next() != Some("settings"),
+        _ => false,
+    }
+}
+
 /// The person's own click or key in a screen is being handled, as a browser's user activation.
 fn pressed() -> bool {
     use gpui_shell::gesture::{current, Gesture};
@@ -2250,8 +2260,7 @@ impl Perch {
                         "Only Perch's worktree menu sets or runs a project's setup command.",
                     ));
                 }
-                // Settings > Bots' own Start.
-                if kind == "bots.start" && !pressed() {
+                if bot_ask_needs_press(&kind, &id) && !pressed() {
                     return Err(HostError::new(BOT_PRESS));
                 }
                 let answer = perch.ask(&kind, fields)?;
@@ -4012,6 +4021,15 @@ mod tests {
             "a blank page loads nothing"
         );
         assert!(!loads_address("file.open", None));
+    }
+
+    #[test]
+    fn a_screen_starts_a_bot_only_from_a_press_and_only_settings_stops_one_without() {
+        for kind in ["bots.start", "bots.stop", "bots.delete"] {
+            assert!(bot_ask_needs_press(kind, "sidebar"), "{kind}");
+            assert_eq!(bot_ask_needs_press(kind, "settings"), kind == "bots.start");
+        }
+        assert!(!bot_ask_needs_press("bots.list", "sidebar"));
     }
 
     #[test]

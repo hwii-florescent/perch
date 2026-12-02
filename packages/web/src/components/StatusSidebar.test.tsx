@@ -216,6 +216,11 @@ it("a bot's lead is one row of the Bots group, by name, with its jobs, and its h
   expect(rowsIn("workspace-bots")).toEqual(["ann", "job", "zed"]);
   expect(get("workspace-session-job")!.parentElement!.hasAttribute("data-sub-session")).toBe(true);
   expect(rowsIn("workspace-overview").filter((id) => id === "job")).toHaveLength(1);
+  // Their order is by name and age, so no row of the group is dragged.
+  act(() => usePerchStore.setState({ serverInfo: { protocolVersion: 1, capabilities: ["workspace.order.v1"] } as never }));
+  expect(get("workspace-bots")!.querySelector("[data-reorder-id]")).toBeNull();
+  expect(get("workspace-session-plain")!.closest("[data-reorder-id]")).not.toBeNull();
+  act(() => usePerchStore.setState({ serverInfo: null }));
   expect(host.textContent).not.toContain("Bots ·");
   act(() => (get("workspace-bots-collapse") as HTMLElement).click());
   expect(rowsIn("workspace-bots")).toEqual([]);

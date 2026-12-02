@@ -108,6 +108,19 @@ declare module "perch" {
     projects: StatusProject[];
   }
 
+  /** A saved bot, with a session or without. */
+  export interface SavedBotInfo {
+    id: string;
+    name: string;
+    /** Left out while the core cannot be reached. */
+    state?: "running" | "stopped" | "unknown";
+    sessionId?: string;
+    /** Its live jobs. */
+    subSessions: number;
+    /** The first source that reports a problem, in words, and what it reports. */
+    problem?: { label: string; detail: string };
+  }
+
   export interface Navigation {
     hostId: string;
     reachable: boolean;
@@ -116,6 +129,11 @@ declare module "perch" {
     reorderable: boolean;
     projects: ProjectInfo[];
     quickchat: ProjectInfo | null;
+    /** Each bot's session by the bot's name, followed by its jobs, which are in no list of the Project they run in. */
+    bots: SessionInfo[];
+    /** Every saved bot, on this computer only. `run("bots.start" | "bots.stop", { id })` works only while a screen
+     * handles the person's own click or key. */
+    savedBots?: SavedBotInfo[];
     sessions: SessionInfo[];
     status: StatusGroup[];
     needsYou: number;

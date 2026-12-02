@@ -157,6 +157,7 @@ it("opening another bot or New bot keeps a draft's unsaved changes, says so, and
     expect(t.q("bot-kept-draft")?.textContent).toBe(`Unsaved changes to Night watch. Save or cancel them to open ${other}.`);
     act(() => t.unmount());
   }
+  expect(document.querySelector("[data-testid=bot-editor]")).toBeNull();
   // The bot it belongs to opens on it, with nothing to say.
   const own = mount({ open: "b2", bots });
   expect([name().value, own.q("bot-kept-draft")]).toEqual(["Night watch", null]);
@@ -167,6 +168,34 @@ it("opening another bot or New bot keeps a draft's unsaved changes, says so, and
   expect(t.actions.save).toHaveBeenCalledWith(expect.objectContaining({ id: "b2", name: "Night watch" }));
   expect([name().value, t.q("bot-kept-draft")]).toEqual(["Triage", null]);
   t.done();
+});
+
+it("a new bot that was saved has nothing unsaved, however the core keeps it, and one with only its agent chosen has", async () => {
+  const night = bot({ id: "b2", name: "Night" });
+  const agents = [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }];
+  // The form waits for the agents, since a new bot starts with the first.
+  const t = mount({ open: "new", bots: [night], agents: [] });
+  expect(t.q("bot-editor")).toBeNull();
+  t.render({ agents });
+  t.type(document.querySelector<HTMLInputElement>("[data-testid=bot-editor] input")!, " Triage ");
+  await act(async () => t.q("bot-save")!.click());
+  expect(t.actions.save).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude" }));
+  expect(t.button("Done")).toBeDefined();
+  act(() => t.unmount());
+  const other = mount({ open: "b2", bots: [night, bot({ sources: [{ kind: "telegram", config: {} }] })], agents });
+  expect(other.q("bot-editor")?.textContent).toContain("Edit Night");
+  other.done();
+
+  const fresh = mount({ open: "new", bots: [night], agents });
+  expect(fresh.button("Cancel")).toBeDefined();
+  act(() => fresh.q("bot-field-agent")!.click());
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === "Codex")!.click());
+  act(() => fresh.unmount());
+  const after = mount({ open: "b2", bots: [night], agents });
+  expect(after.q("bot-kept-draft")?.textContent).toContain("Unsaved changes to a new bot.");
+  act(() => after.button("Cancel").click());
+  expect(after.q("bot-editor")?.textContent).toContain("Edit Night");
+  after.done();
 });
 
 it("an older core says it has no bots instead of showing controls", () => {
