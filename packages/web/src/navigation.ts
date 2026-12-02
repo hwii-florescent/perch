@@ -112,7 +112,14 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
   // Project terminals stay tabs unless asked; Quickchat always lists every session.
   const quickchatIds = new Set(projects.filter(isQuickchatProject).map((project) => project.id));
   const sessions = allSessions.filter((session) => showTerminals || quickchatIds.has(session.projectId ?? "") || listedInSidebar(session, remembered[session.id]));
-  const listed = new Set(sessions.map((session) => session.id));
+  // A bot's jobs are rows of their bot, not of the Project they run in (DECISIONS 2026-12-02); their tabs stay there.
+  const onHost = allSessions.filter((session) => (session.hostId ?? "local") === hostId);
+  const botLeads = onHost.filter(isBotLead).sort((a, b) => a.botName!.localeCompare(b.botName!));
+  const jobsOf = (lead: SessionSummary) => onHost.filter((session) => session.parentSessionId === lead.id).sort((a, b) => a.createdAt - b.createdAt);
+  const botRows = botLeads.flatMap((lead) => [lead, ...jobsOf(lead)]);
+  const botJobs = new Set(botRows.filter((session) => session.parentSessionId).map((session) => session.id));
+  const inProjects = sessions.filter((session) => !botJobs.has(session.id));
+  const listed = new Set(inProjects.map((session) => session.id));
   const { sessionId, held, needs, needIds } = useStatusFacts(sessions);
   const reachable = hostId === "local" ? connected : hostStates[hostId]?.state === "connected";
 
@@ -140,7 +147,7 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
     return made;
   };
 
-  /** A workspace's listed sessions in its strip's order (the core's chat order and this viewer's drags are in it). */
+  /** The sessions a workspace lists, in its strip's order (the core's chat order and this viewer's drags are in it). */
   const stripSessions = (workspace: WorkspaceRecord): SessionSummary[] =>
     workspaceTabs({ ...usePerchStore.getState(), activeHostId: workspace.hostId, activeWorkspaceId: workspace.id }, [])
       .flatMap((entry) => (entry.kind === "session" && listed.has(entry.session.id) ? [entry.session] : []));
@@ -173,7 +180,7 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
       else roots.push(w);
     }
     const ordered = sortByAttention
-      ? [...roots].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || urgency(sessionsForWorkspace(sessions, a)) - urgency(sessionsForWorkspace(sessions, b)))
+      ? [...roots].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || urgency(sessionsForWorkspace(inProjects, a)) - urgency(sessionsForWorkspace(inProjects, b)))
       : roots;
     const own = all.flatMap(stripSessions);
     const local = project.hostId === "local";
@@ -203,16 +210,13 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
   const visible = hostProjects.filter((project) => !isQuickchatProject(project)).map((project) => ({ project, info: projectInfo(project) }));
   const quickchat = chats ? projectInfo(chats) : null;
   const shownProjects = visible
-    .map((entry, at) => ({ ...entry, at, urgent: Math.min(STATUS_SECTIONS.length, ...workspacesForProject(workspaces, entry.project.id).map((w) => urgency(sessionsForWorkspace(sessions, w)))) }))
+    .map((entry, at) => ({ ...entry, at, urgent: Math.min(STATUS_SECTIONS.length, ...workspacesForProject(workspaces, entry.project.id).map((w) => urgency(sessionsForWorkspace(inProjects, w)))) }))
     .sort((a, b) => (sortByAttention ? Number(b.project.favorite) - Number(a.project.favorite) || a.urgent - b.urgent : 0) || a.at - b.at)
     .map((entry) => entry.info);
 
-  // The Bots group: one row per bot, its lead, by the bot's name, whatever the terminal filter says. Their homes are in
-  // the Bots Project, which the core lists to no one (DECISIONS 2026-11-26).
-  const bots = allSessions
-    .filter((session) => (session.hostId ?? "local") === hostId && isBotLead(session))
-    .sort((a, b) => a.botName!.localeCompare(b.botName!))
-    .map(info);
+  // The Bots group: each bot's lead by the bot's name, then its jobs, whatever the terminal filter says. Their homes are
+  // in the Bots Project, which the core lists to no one (DECISIONS 2026-11-26).
+  const bots = botRows.map(info);
 
   // Every listed session of the host, newest first; the core's order does not apply to this list.
   const hostSessions = sessions.filter((session) => (session.hostId ?? "local") === hostId).sort((a, b) => b.createdAt - a.createdAt);

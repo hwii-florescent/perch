@@ -2475,6 +2475,7 @@ fn request_frame(request_id: &str, request: &Request) -> Value {
     match request {
         Request::Mods => json!({"type": "mods.list", "requestId": request_id}),
         Request::Attention => json!({"type": "attention.list"}),
+        Request::Bots => json!({"type": "bots.list", "requestId": request_id}),
         Request::Projects(h) => {
             json!({"type": "project.list", "requestId": request_id, "hostId": host(h)})
         }

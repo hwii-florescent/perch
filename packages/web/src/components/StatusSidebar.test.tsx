@@ -203,7 +203,7 @@ it("a bot is in no bulk close: not Close all sessions of a Project, not a select
   expect(closed.sort()).toEqual(["other", "plain"]);
 });
 
-it("a bot's lead is one row of the Bots group, by name, and its home's Project is listed nowhere", () => {
+it("a bot's lead is one row of the Bots group, by name, with its jobs, and its home's Project is listed nowhere", () => {
   storage.set("perch.sidebar.organize", "project");
   // The core sends no Project for the bots' homes: their leads name a Project id the client does not have.
   usePerchStore.setState({ sessions: [
@@ -213,7 +213,9 @@ it("a bot's lead is one row of the Bots group, by name, and its home's Project i
     chat("job", { parentSessionId: "ann", botName: "Ann" }),
   ] });
   act(() => root.render(<WorkspaceOverview />));
-  expect(rowsIn("workspace-bots")).toEqual(["ann", "zed"]);
+  expect(rowsIn("workspace-bots")).toEqual(["ann", "job", "zed"]);
+  expect(get("workspace-session-job")!.parentElement!.hasAttribute("data-sub-session")).toBe(true);
+  expect(rowsIn("workspace-overview").filter((id) => id === "job")).toHaveLength(1);
   expect(host.textContent).not.toContain("Bots ·");
   act(() => (get("workspace-bots-collapse") as HTMLElement).click());
   expect(rowsIn("workspace-bots")).toEqual([]);
