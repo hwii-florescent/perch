@@ -764,7 +764,7 @@ impl<'a> MaterializeRequest<'a> {
     }
 
     /// The element id of the spec node being materialized: the script's `key`
-    /// for it, or its address in the description.
+    /// for it, or its place in the tree.
     ///
     /// A component that keeps per-element state — a hitbox, a hover, a cached
     /// path — keys it on this, so two of the same component in one description
