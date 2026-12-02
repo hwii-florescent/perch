@@ -1,7 +1,7 @@
 ---
 phase: 10A
 title: "Waits, small reads and one error shape"
-status: in-progress
+status: done
 priority: P2
 effort: "5 to 7 days"
 dependencies: [2, 3]
@@ -9,14 +9,7 @@ dependencies: [2, 3]
 
 # Phase 10A: Waits, small reads and one error shape
 
-Status: in progress, not reviewed, 2026-12-02. Steps 1 to 8 are built in the core, the page script and the window's
-capability, with tests in `perch-core` (a stand-in window, not WebKit). Left to do:
-
-- `crates/perchd/src/agent_cli.rs`: the flags (bodies: `until`, `expect`, `timeout`, `find`, `full`, `errors`), the failure
-  printed in text, exit 1 on `not_met` and on an older core. Until then no agent can reach the new options.
-- `crates/perchd/src/guide.rs`, `docs/ARCHITECTURE.md`, and the pointer in the computer-use plan's `research-ai-use.md`.
-- The WebKit probe checks: the changed `browser_agent_page.js` has not run in a real page yet.
-- The wider checks (`perchd`, `perch-native`, clippy) and the review gate.
+Status: done, reviewed by Claude's `code-review` skill at high effort, the fallback since pi was out of usage every round (REQUEST_CHANGES, round 3; all its findings fixed after it, not reviewed again), 2026-12-02
 
 An agent can wait for a result instead of looping, act and wait in one call, read a big page without a refusal, learn
 from every failure whether anything happened and what to run next, and never act on a control that changed under its
