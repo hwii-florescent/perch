@@ -3311,6 +3311,9 @@ impl Workspace {
         if name.starts_with("agent.consent.") {
             return Err("Only your own key or the card's buttons answer an agent.".into());
         }
+        if crate::mods::perch::is_bot_command(name) {
+            return Err(crate::mods::perch::BOT_PRESS.into());
+        }
         self.sidebar.read(cx).take_refused();
         // A choice made in a peeked sidebar puts it away.
         if matches!(
@@ -3996,11 +3999,20 @@ impl Workspace {
             }
             // The web's Settings page (`page` lands on a section); the same key closes it.
             "global.settings" | "app.settings" => {
-                if self.screens.is_open("settings") {
+                // Asked for a bot, it opens there also from Settings itself.
+                let bot = text("bot").map(str::to_string);
+                let open = self.screens.is_open("settings");
+                if open {
                     self.screen_closed("settings", Value::Null, window, cx);
-                } else {
-                    let page = text("page").map(str::to_string);
-                    self.open_screen("settings", json!({ "page": page }), None, None, cx);
+                }
+                if !open || bot.is_some() {
+                    let page = if bot.is_some() {
+                        Some("bots")
+                    } else {
+                        text("page")
+                    };
+                    let props = json!({ "page": page, "bot": bot });
+                    self.open_screen("settings", props, None, None, cx);
                 }
             }
             "global.storage" => {
@@ -5276,6 +5288,74 @@ impl Workspace {
             })),
             cx,
         );
+        Ok(())
+    }
+
+    /// The person's Start or Stop of saved bot `id` (`perch.run`, which takes it only from their own press). Stop of one
+    /// with jobs asks first what becomes of them, as a lead's does; the core refuses an answer given against another
+    /// count. What it refuses is the window's notice; the bot's new state comes back as `bots.changed`.
+    pub fn bot_command(
+        &mut self,
+        name: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let bot = {
+            let store = &self.sidebar.read(cx).model().store;
+            let mut bots = store.saved_bots.iter().flatten();
+            bots.find(|b| b.id == id).cloned()
+        };
+        let bot = bot.ok_or_else(|| format!("There is no bot {id}."))?;
+        if name == "bots.start" {
+            return self.send_bot(json!({ "botId": id }), name, cx);
+        }
+        let jobs = bot.sub_sessions;
+        let stop = move |close: bool| json!({ "botId": bot.id, "stopSubSessions": close, "subSessions": jobs });
+        if jobs == 0 {
+            return self.send_bot(stop(false), name, cx);
+        }
+        if !self.screens.has("confirm", cx) {
+            return Err(
+                "No mod draws the confirmation, so the bot was not stopped. The stock one is \
+                 restored when the app starts."
+                    .into(),
+            );
+        }
+        let mut props = guard_props(id, &bot.name, jobs as usize);
+        props["action"] = json!("stop");
+        self.open_screen(
+            "confirm",
+            props,
+            None,
+            Some(Box::new(move |this, result, _, cx| {
+                if result.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    return;
+                }
+                let close = result.get("stopSubSessions").and_then(Value::as_bool) == Some(true);
+                let sent = this.send_bot(stop(close), "bots.stop", cx);
+                this.finish(sent, cx);
+            })),
+            cx,
+        );
+        Ok(())
+    }
+
+    fn send_bot(&mut self, args: Value, kind: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let answer = self.ask(crate::client::ask_frame(kind, &args)?, cx);
+        cx.spawn(async move |this, cx| {
+            let refused = match answer.await {
+                Ok(Ok(state)) => state["error"].as_str().map(str::to_string),
+                Ok(Err(error)) => Some(error),
+                Err(_) => Some("Perch did not answer. Look at the bot before trying again.".into()),
+            };
+            if let Some(refused) = refused {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice = Some(refused);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         Ok(())
     }
 

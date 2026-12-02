@@ -41,6 +41,29 @@ echo "agent ready"
 while read -r line; do [ "$line" = "/exit" ] && exit 0; done
 "#;
 
+/// A sidebar of the person's own that starts and stops the bot from a press, and tries to start it by itself after one.
+const SIDEBAR: &str = r##"
+import { View, div } from "gpui-kit";
+import { v_flex } from "gpui-base";
+import * as perch from "perch";
+export default class extends View {
+  render() {
+    const bot = (perch.navigation({}).savedBots ?? [])[0];
+    const button = (id, go) => div().id(id).w(100).h(24).on_click(go);
+    // Refused, it throws at once or its promise is rejected.
+    const quiet = async (asks) => { try { await asks(); } catch {} };
+    const start = () => quiet(() => perch.run("bots.start", { id: bot.id }));
+    const late = () => setTimeout(() => { start(); quiet(() => perch.ask("bots.start", { botId: bot.id })); }, 1);
+    return v_flex().size_full()
+      .child(div().id(`saved-${bot?.name}-${bot?.state}`).h(4))
+      .child(button("bot-late", late))
+      .child(button("bot-start", start))
+      .child(button("bot-stop", () => quiet(() => perch.run("bots.stop", { id: bot.id }))))
+      .child(button("bot-settings", () => quiet(() => perch.run("app.settings", { bot: bot.id }))));
+  }
+}
+"##;
+
 /// Ask the core over the window's own connection, as a screen does.
 fn ask(h: &mut Harness, frame: Value) -> Value {
     let (reply, mut answer) = futures::channel::oneshot::channel();
@@ -342,6 +365,8 @@ fn window(rig: &mut Rig) {
     // all of it, with no agent to take the input of. Nothing starts.
     let db = HistoryDb::open(rig.scratch.join("history.sqlite")).unwrap();
     let user = rig.scratch.join("native-mods");
+    std::fs::create_dir_all(user.join("sidebar")).unwrap();
+    std::fs::write(user.join("sidebar/main.js"), SIDEBAR).unwrap();
     std::env::set_var("HOME", rig.scratch.join("home"));
     let workspace = h.window.entity(&h.cx).unwrap();
     let handle = h.window.into();
@@ -431,6 +456,82 @@ fn window(rig: &mut Rig) {
     }
     assert_eq!(bot(&mut h)["state"], "stopped");
     assert_eq!(launches().len(), 3, "answering started nothing");
+
+    // From a screen only the person's own press starts the bot: not a timer it set, not a command from elsewhere.
+    h.wait("the stopped bot in the sidebar", |h| {
+        !drawn(h, "saved-Night-stopped").is_empty()
+    });
+    click(&mut h, "bot-late");
+    h.settle();
+    let args = json!({ "id": id });
+    let refused = h.window.update(&mut h.cx, |ws, window, cx| {
+        ws.run_command("bots.start", Some(&args), window, cx)
+    });
+    assert!(refused.unwrap().is_err(), "a command started the bot");
+    assert_eq!(bot(&mut h)["state"], "stopped");
+    assert_eq!(launches().len(), 3, "a screen started the bot by itself");
+    click(&mut h, "bot-start");
+    h.wait("the started bot in the sidebar", |h| {
+        !drawn(h, "saved-Night-running").is_empty()
+    });
+    h.wait("the agent to start a fourth time", |_| {
+        launches().len() == 4
+    });
+
+    // Stop of a bot with a job asks what becomes of it. This one's job is gone since, so the core refuses the choice,
+    // and the window says why.
+    let mut model = h.ws(|ws, cx| ws.sidebar().read(cx).model().clone());
+    let mut store = (*model.store).clone();
+    store.saved_bots.as_mut().unwrap()[0].sub_sessions = 1;
+    store.revision += 1_000;
+    model.store = store.into();
+    h.window
+        .update(&mut h.cx, |ws, _, cx| {
+            ws.sidebar()
+                .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
+        })
+        .unwrap();
+    click(&mut h, "bot-stop");
+    h.wait("the question", |h| !drawn(h, "confirm-accept").is_empty());
+    assert_eq!(bot(&mut h)["state"], "running", "asked first");
+    click(&mut h, "confirm-accept");
+    h.wait("the refusal", |h| {
+        h.ws(|ws, _| {
+            ws.notice()
+                .is_some_and(|said| said.contains("Choose again"))
+        })
+    });
+    assert_eq!(bot(&mut h)["state"], "running");
+    h.send(Order::UpdateSettings(json!({ "chatMode": "cli" })));
+    h.wait("the bot without a job", |h| {
+        h.ws(|ws, cx| {
+            let store = &ws.sidebar().read(cx).model().store;
+            store.saved_bots.as_ref().unwrap()[0].sub_sessions == 0
+        })
+    });
+    click(&mut h, "bot-stop");
+    h.wait("the bot to stop", |h| {
+        !drawn(h, "saved-Night-stopped").is_empty()
+    });
+
+    // Settings opens at the bot, at New bot from there, and at the plain page for a bot that is gone.
+    click(&mut h, "bot-settings");
+    let editor = |h: &mut Harness| {
+        let names = ["bot-save", "bot-soul-edit", "bot-new"];
+        names.map(|name| !drawn(h, name).is_empty())
+    };
+    h.wait("the bot's editor", |h| editor(h) == [true, true, false]);
+    for (asked, shown) in [
+        ("new", [true, false, false]),
+        ("gone", [false, false, true]),
+    ] {
+        let args = json!({ "bot": asked });
+        let opened = h.window.update(&mut h.cx, |ws, window, cx| {
+            ws.run_command("app.settings", Some(&args), window, cx)
+        });
+        opened.unwrap().unwrap();
+        h.wait(asked, |h| editor(h) == shown);
+    }
     h.close();
     follower.abort();
     drop(runtime);

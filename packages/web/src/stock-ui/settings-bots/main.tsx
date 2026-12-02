@@ -7,12 +7,13 @@
 //! Every fact and change is the core's (`bots`, `actions`): Save, Start, Stop and Delete answer with the whole list.
 //! A token field is write-only: it is sent once, cleared, and afterwards the page knows only "Set" or "Not set".
 //! The bot being edited is the person's unsent work, kept under `settings:bots:draft` until Save or Cancel. Stop and
-//! Delete of a bot with sub-sessions ask what becomes of them, in the close guard's words.
+//! Delete of a bot with sub-sessions ask what becomes of them, in the close guard's words. Opened at a bot (`open`), the
+//! page never replaces a kept draft: while one holds unsaved changes it says so, and opens the bot asked for after.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:settings-bots` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import TelegramSource from "./sources/telegram";
 import ScheduleFields from "./sources/schedules";
 import GithubSource from "./sources/github";
@@ -49,9 +50,15 @@ function blank(agents: BotsSettingsProps["agents"]): SettingsBotDraft {
   return { name: "", projectId: "", agent: agents[0]?.id ?? "", approval: "ask", posting: "now", allowlist: [], sources: [] };
 }
 
-function draftOf(bot: SettingsBot): SettingsBotDraft {
+function draftOf(bot: SettingsBotDraft): SettingsBotDraft {
   const { id, name, projectId, agent, model, effort, approval, posting, allowlist, sources } = bot;
   return { id, name, projectId: projectId ?? "", agent, model, effort, approval, posting, allowlist, sources };
+}
+
+/** Whether `draft` says anything its saved bot, or an untouched new one, does not. */
+function isUnsaved(draft: SettingsBotDraft, bots: SettingsBot[]): boolean {
+  const from = draft.id ? bots.find((bot) => bot.id === draft.id) : { ...blank([]), agent: draft.agent };
+  return !from || JSON.stringify(draftOf(draft)) !== JSON.stringify(draftOf(from));
 }
 
 /** The ids typed for one source, split on commas and spaces. */
@@ -235,12 +242,22 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
 }
 
 export default function BotsSettings(props: BotsSettingsProps) {
-  const { connected, available, bots, projects, agents, error, actions } = props;
+  const { connected, available, bots, projects, agents, error, actions, open } = props;
   const [draft, setDraft] = useResourceState<SettingsBotDraft | null>("settings:bots:draft", null);
   const [asking, setAsking] = useState<{ bot: SettingsBot; action: "stop" | "delete" } | null>(null);
   // The editor is one per opening, not per id: a new bot that gets its id at Save keeps what the form shows (its error too).
   const [opened, setOpened] = useState(0);
   const edit = (next: SettingsBotDraft) => { setOpened((n) => n + 1); setDraft(next); };
+  // What the page was opened at, until it is in the editor or a kept draft's changes are saved or cancelled.
+  const [wanted, setWanted] = useState(open);
+  const target = wanted === undefined || !bots ? undefined : wanted === "new" ? blank(agents) : bots.find((bot) => bot.id === wanted);
+  const kept = !!draft && !!bots && !!target && draft.id !== target.id && isUnsaved(draft, bots);
+  useEffect(() => {
+    if (wanted === undefined || !bots || kept) return;
+    if (target && (!draft || draft.id !== target.id)) edit(draftOf(target));
+    if (!target && draft && !isUnsaved(draft, bots)) setDraft(null);
+    setWanted(undefined);
+  }, [wanted, bots, kept]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest is read when one of these changes
   const { muted } = settingsClass;
   if (!available) return <p className={muted} role="status" data-testid="settings-bots">This computer’s Perch core does not run bots, or keeps them the older way. Update it to use them.</p>;
   // The question follows the list while it is open: a sub-session that starts or ends meanwhile changes it, and the
@@ -264,6 +281,7 @@ export default function BotsSettings(props: BotsSettingsProps) {
   const connectors = (bot: SettingsBot) => ["Chat in Perch", ...bot.sources.map((source) => SOURCES.find((known) => known.kind === source.kind)?.label ?? source.kind)].join(", ");
   return <div data-testid="settings-bots">
     {error && <p className={cn(muted, "text-red")} role="alert" data-testid="bots-error">{error}</p>}
+    {kept && <p className={muted} role="status" data-testid="bot-kept-draft">Unsaved changes to {draft.name || "a new bot"}. Save or cancel them to open {target.name || "a new bot"}.</p>}
     {editing || <>
       <SettingsGroup title={bots ? `Bots · ${bots.length}` : "Bots"} ariaLabel="Bots">
         {bots === null && <p className={muted} role="status">{connected ? "Asking Perch for its bots…" : "Not connected to Perch."}</p>}

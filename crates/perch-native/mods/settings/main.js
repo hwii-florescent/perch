@@ -73,6 +73,8 @@ function KeyboardSection() {
 }
 
 const page = (Page, useProps) => function Section() { return h(Page, useProps()); };
+/** `open`: the bot the window opened Settings at. */
+function BotsSection({ open }) { return h(Bots, { ...useBotsProps(), open }); }
 // By how often a person comes (as `SettingsPage.tsx` lists them): the recovery page, Mods, last.
 const TABS = [
   { id: "general", label: "General", Content: page(General, useGeneralProps) },
@@ -81,7 +83,7 @@ const TABS = [
   { id: "keyboard", label: "Keyboard", Content: KeyboardSection },
   { id: "notifications", label: "Notifications", Content: page(Notifications, useNotificationsProps) },
   { id: "agents", label: "Agents", Content: page(Agents, useAgentsProps) },
-  { id: "bots", label: "Bots", Content: page(Bots, useBotsProps) },
+  { id: "bots", label: "Bots", Content: BotsSection },
   { id: "sub-sessions", label: "Sub-sessions", Content: page(SubSessions, useSubSessionsProps) },
   { id: "hosts", label: "Hosts", Content: page(Hosts, useHostsProps) },
   { id: "devices", label: "Devices", Content: page(Devices, useDevicesProps) },
@@ -140,9 +142,12 @@ function SettingsResults({ query }) {
 
 const CHEVRON = h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.3", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, h("path", { d: "M9.5 3.5 5 8l4.5 4.5" }));
 
-function Settings({ page: opened }) {
+function Settings({ page: opened, bot }) {
   const [tab, setTab] = useState(TABS.some((t) => t.id === opened) ? opened : "general");
   const [query, setQuery] = useState("");
+  // Only for the section as it opens: coming back to it later shows it as it was left.
+  const [open, setOpen] = useState(bot);
+  const search = (text) => { setOpen(undefined); setQuery(text); };
   const current = TABS.find((t) => t.id === tab);
   const searching = query.trim() !== "";
   return h("div", { className: "fixed inset-0 z-[1000] flex gap-2 bg-[var(--backdrop)] p-2", "data-testid": "settings-modal", role: "region", "aria-label": "Settings" },
@@ -155,15 +160,15 @@ function Settings({ page: opened }) {
           key: id, type: "button",
           className: cn(ghostButton, "h-[29px] px-[0.65rem] py-0 text-left text-[0.85rem]", !searching && id === current.id && "bg-surface-1 text-fg"),
           "data-testid": `settings-nav-${id}`, "aria-current": !searching && id === current.id ? "page" : undefined,
-          onClick: () => { setQuery(""); setTab(id); },
+          onClick: () => { search(""); setTab(id); },
         }, label)))),
     h("main", { className: cn(CARD, "min-w-0 flex-1") },
       h("div", { className: "box-border flex h-11 shrink-0 items-center justify-end px-4" },
-        h("div", { className: "w-[16rem] max-w-full" }, h(SearchBox, { value: query, onChange: setQuery }))),
+        h("div", { className: "w-[16rem] max-w-full" }, h(SearchBox, { value: query, onChange: search }))),
       h("div", { className: "settings-modal__body min-h-0 flex-1 overflow-y-auto px-8 pb-8" },
         h("div", { className: "mx-auto max-w-[46rem]" },
           h("h1", { className: "m-0 mb-8 text-[1.6rem] font-semibold text-fg" }, searching ? "Search results" : current.label),
-          searching ? h(SettingsResults, { query }) : h(Guard, { key: current.id }, h(current.Content))))));
+          searching ? h(SettingsResults, { query }) : h(Guard, { key: current.id }, h(current.Content, { open }))))));
 }
 
 const WINDOW = { width: "100%", height: "100%" };
@@ -171,5 +176,8 @@ export default screen("settings", Settings, {
   container: WINDOW,
   keyboard: true,
   escapeForKeys: true,
-  props: (raw) => ({ page: typeof raw.page === "string" ? raw.page : undefined }),
+  props: (raw) => ({
+    page: typeof raw.page === "string" ? raw.page : undefined,
+    bot: typeof raw.bot === "string" ? raw.bot : undefined,
+  }),
 });

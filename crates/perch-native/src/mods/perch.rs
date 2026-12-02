@@ -461,6 +461,22 @@ fn loads_address(id: &str, args: Option<&Value>) -> bool {
     }
 }
 
+/// Refused: a screen asked to start or stop a bot outside the person's click or key in it.
+pub(crate) const BOT_PRESS: &str =
+    "Only the person's own click or key in this screen starts or stops a bot.";
+
+/// The commands that start and stop a bot: `perch.run` hands them to the window while it handles the person's own press,
+/// and `run_command` (a notice's action, another screen's result) refuses them. Nothing else starts a bot.
+pub(crate) fn is_bot_command(id: &str) -> bool {
+    matches!(id, "bots.start" | "bots.stop")
+}
+
+/// The person's own click or key in a screen is being handled, as a browser's user activation.
+fn pressed() -> bool {
+    use gpui_shell::gesture::{current, Gesture};
+    matches!(current(), Some(Gesture::Key(_) | Gesture::Press))
+}
+
 /// Refused: a screen asked for the clipboard or a file outside the person's paste, drop or pick.
 const NO_GESTURE: &str =
     "Only a paste, a drop or a pick of the person's hands a screen files or the clipboard.";
@@ -1165,7 +1181,7 @@ impl Perch {
                 // A file input with `multiple` takes several, as the chat's does; any other takes one.
                 let multiple = matches!(args.get(0).map(from_host), Some(Value::Bool(true)));
                 // A page's file input opens only on the person's click or key; so does the panel.
-                if !matches!(gpui_shell::gesture::current(), Some(gpui_shell::gesture::Gesture::Key(_) | gpui_shell::gesture::Gesture::Press)) {
+                if !pressed() {
                     return Err(HostError::new(NO_GESTURE));
                 }
                 let previews = picker.chat_previews();
@@ -2234,6 +2250,10 @@ impl Perch {
                         "Only Perch's worktree menu sets or runs a project's setup command.",
                     ));
                 }
+                // Settings > Bots' own Start.
+                if kind == "bots.start" && !pressed() {
+                    return Err(HostError::new(BOT_PRESS));
+                }
                 let answer = perch.ask(&kind, fields)?;
                 Ok(async move {
                     match answer.await {
@@ -2492,17 +2512,23 @@ impl Perch {
             if !run.known(&id) {
                 return Err(HostError::new(format!("No command {id}.")));
             }
-            if loads_address(&id, options.as_ref())
-                && !matches!(
-                    gpui_shell::gesture::current(),
-                    Some(
-                        gpui_shell::gesture::Gesture::Key(_) | gpui_shell::gesture::Gesture::Press
-                    )
-                )
-            {
+            if loads_address(&id, options.as_ref()) && !pressed() {
                 return Err(HostError::new(NO_ACTIVATION));
             }
             let (tx, rx) = futures::channel::oneshot::channel();
+            if is_bot_command(&id) {
+                if !pressed() {
+                    return Err(HostError::new(BOT_PRESS));
+                }
+                let bot = options.as_ref().and_then(|o| o["id"].as_str());
+                let bot = bot
+                    .ok_or_else(|| HostError::new("This command needs {id}."))?
+                    .to_string();
+                run.in_workspace(move |ws, cx| {
+                    let _ = tx.send(ws.bot_command(&id, &bot, cx));
+                })?;
+                return Ok(settled(rx));
+            }
             let empty = json!({});
             match run.run_own(&id, options.as_ref().unwrap_or(&empty)) {
                 Some(result) => {
@@ -3156,7 +3182,22 @@ const OWN: [(&str, &str, &str); 10] = [
 
 /// Window commands beyond the keymap's: the web's ids the window can perform (some under the
 /// name its keys use), and the native ones screens need.
-const WINDOW_COMMANDS: [(&str, &str, &str); 46] = [
+const WINDOW_COMMANDS: [(&str, &str, &str); 49] = [
+    (
+        "app.settings",
+        "Open Settings, at a section or at a bot (its id, or \"new\")",
+        "{page?, bot?}",
+    ),
+    (
+        "bots.start",
+        "Start a saved bot (only from the person's click or key in a screen)",
+        "{id}",
+    ),
+    (
+        "bots.stop",
+        "Stop a bot (only from the person's click or key in a screen); with jobs running, the window asks what becomes of them",
+        "{id}",
+    ),
     (
         "browser.open",
         "Open a browser tab in a workspace (the one shown when none is named), at an address or empty",

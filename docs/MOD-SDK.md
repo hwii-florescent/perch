@@ -197,14 +197,14 @@ The command fails when any copy of the current revision failed.
 - The core keeps the last 256 reports and 16 open questions. Past that it drops
   the oldest. A screen's reports go when it disconnects.
 
-## API reference (1.19)
+## API reference (1.20)
 
 The full signatures and field docs are in `perch-sdk.d.ts`; this lists what each
 export is for.
 
 ### `version: string`
 
-This page's SDK version, as semver (`"1.19.0"`). 1.1 added `assetUrl`,
+This page's SDK version, as semver (`"1.20.0"`). 1.1 added `assetUrl`,
 `useInstance` and `useInstanceState`; 1.2 the status bar, tab strip and pane
 header surface; 1.3 navigation (the sidebar); 1.4 resources (the Git review,
 `useResourceState`, and the terminal, layout and focus queries); 1.5 files, the
@@ -230,7 +230,8 @@ the browser toolbar's `design` toggle, the notes tray `stock:browser-notes` (`Br
 of `ContextSource` and Ask agent's `pictures`. 1.19 adds `MenuCheckItem`, a menu row that is on or off with its
 check at the right end, `SelectOption.description` (a short line under an option's label), and the diff's
 `GitDiffFile.deferred`, `tooLarge`, `oldSize` and `newSize` with `loadDiffFile(path)` for a comparison too large
-to read whole.
+to read whole. 1.20 adds no export: `Navigation.savedBots`, bots' jobs in `Navigation.bots`, `BotsSettingsProps.open`,
+`InboundState.stopped`, and `SuggestionAction.generation` is optional.
 
 ### `useKeybindings(): KeybindEntry[]`
 
@@ -343,7 +344,10 @@ within what it is given, drag, menus and look.
   `loading`, `error`, `reorderable`; the active workspace and session; and
   `shortcuts` while the workspace keys' modifiers are held. A session's
   `section` already holds a chat in Done while it is read. A plain terminal is
-  listed only with `showTerminals`.
+  listed only with `showTerminals`. `bots` are the host's bots by name, each
+  lead followed by its jobs, which are in no list of the Project they run in.
+  `savedBots` (the desktop window, this computer only) also has the bots
+  without a session, with each one's state and a source's problem.
 - `nestSessions(list)` puts each sub-session after its lead.
 - `useSessionFolders()`: for a host without projects, its sessions by folder.
 - `useAddProject()` registers a folder (`add(path, name?, hostId?)`, `status`,
@@ -359,6 +363,10 @@ within what it is given, drag, menus and look.
   `worktree.remove`, `worktree.cancel`, `worktree.retry`, `worktree.dismiss`,
   `host.select`, `host.enable`, `host.refresh`, `folder.select`,
   `quickchat.new`, plus `sessions.new`, `global.needsYou` and `app.settings`.
+  In the desktop window `app.settings` takes `{page?, bot?}` (a bot's id, or
+  `"new"`), and `bots.start {id}` and `bots.stop {id}` run only while the
+  screen handles the person's own click or key: nothing else starts a bot.
+  Stop asks what becomes of the bot's jobs.
   The core keeps the order a move writes, so every screen shows it.
 - `beginReorderDrag(event, options)`: Perch's list drag (the item follows the
   pointer, the others slide aside); write the order in `onEnd`.
