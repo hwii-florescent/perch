@@ -615,7 +615,8 @@ the phone-size notice are stock screens: `stock:start`, `stock:editor-menu`,
 - `DecisionsDialog(props: DecisionsDialogProps)` (1.15): the Pending decisions
   dialog, as the chat opens it: waiting suggested tasks (Approve, Cancel, their
   details, Approve all, Cancel all), and with `inbound` the messages held for the
-  session's person (Deliver, Discard, Deliver all). The core decides each answer.
+  session's person (Deliver, Discard, Deliver all) and a bot's posts that wait for them
+  (Post, Edit, Discard; Retry, Deliver again, Dismiss). The core decides each answer.
 - What each does stays Perch's whatever copy shows:
   - **Start** (`kind`: `connecting`, `home`, `workspace`, `cli`): a session
     starts on the right host, in the chosen place or this session resumed in

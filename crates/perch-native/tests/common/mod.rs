@@ -316,7 +316,7 @@ impl Harness {
     }
 
     /// Hand what the follower learned to the window, as the app does: `fs.*` to the file store,
-    /// the rest to the sidebar.
+    /// what a session holds for its person to the window, the rest to the sidebar.
     pub fn pump(&mut self) -> usize {
         let mut pumped = 0;
         while let Ok(update) = self.updates.try_recv() {
@@ -324,6 +324,8 @@ impl Harness {
             self.window
                 .update(&mut self.cx, |ws, _, cx| match update {
                     Update::Files(message) => ws.on_files_message(&message, cx),
+                    Update::Suggestions(session) => ws.on_suggestions_changed(&session, cx),
+                    Update::Inbound(session) => ws.on_inbound_changed(&session, cx),
                     other => ws
                         .sidebar()
                         .update(cx, |sidebar, cx| sidebar.apply(other, cx)),

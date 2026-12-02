@@ -2,9 +2,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { SuggestionCard } from "@perch/shared";
+import type { SessionSummary, SuggestionCard } from "@perch/shared";
+import type { InboundState } from "../../inbound";
 
-const mocks = vi.hoisted(() => ({ cards: [] as SuggestionCard[], act: vi.fn(), generation: vi.fn() }));
+const mocks = vi.hoisted(() => ({ cards: [] as SuggestionCard[], act: vi.fn(), generation: vi.fn(), inbound: { mode: "accept", held: [] } as InboundState, answer: vi.fn() }));
+vi.mock("../../inbound", () => ({ useInbound: () => ({ state: mocks.inbound, refresh: () => {} }), actOnInbound: mocks.answer }));
 vi.mock("../../suggestions", async (original) => ({
   ...(await original<typeof import("../../suggestions")>()),
   useSuggestions: () => ({ cards: mocks.cards, refresh: () => {} }),
@@ -55,4 +57,23 @@ it("does not ask the core without the terminal's input lease", async () => {
   await act(async () => q("terminal-suggestions-toggle")!.click());
   expect((q("native-cli-suggestion-start") as HTMLButtonElement).disabled).toBe(true);
   expect(mocks.act).not.toHaveBeenCalled();
+});
+
+it("a bot's session counts the bot's waiting posts too and answers both, without the input while the bot is stopped", async () => {
+  const post = { id: "p1", source: "telegram", threadId: "t", senderName: "Ana", kind: "reply", text: "draft", state: "failed", at: 0 };
+  usePerchStore.setState({ sessions: [{ id: "lead", botName: "Night" } as SessionSummary] });
+  mocks.cards = [card(["pending"])];
+  mocks.inbound = { mode: "accept", held: [], posts: [post, { ...post, id: "p2", kind: "refusal" }], stopped: true };
+  mocks.generation.mockReturnValue(undefined);
+  mocks.act.mockResolvedValue({ outcome: "dismissed" });
+  mocks.answer.mockResolvedValue({ outcome: "done" });
+  act(() => root.render(<TerminalSuggestions sessionId="lead" terminalId={null} controlling={false} />));
+  expect(q("terminal-suggestions-toggle")!.textContent).toBe("Pending decisions (2)");
+  await act(async () => q("terminal-suggestions-toggle")!.click());
+  const dialog = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+  await act(async () => dialog("native-cli-unsent-dismiss").click());
+  expect(mocks.answer).toHaveBeenCalledWith({ sessionId: "lead", action: "dismiss_post", postId: "p1", generation: undefined });
+  await act(async () => dialog("native-cli-suggestion-cancel").click());
+  expect(mocks.act).toHaveBeenCalledWith({ sessionId: "lead", cardId: "c1", action: "dismiss", suggestionId: "s0" });
+  expect((dialog("native-cli-suggestion-approve") as HTMLButtonElement).disabled).toBe(true);
 });

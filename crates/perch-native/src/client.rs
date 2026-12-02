@@ -1464,10 +1464,12 @@ enum Field {
 /// The messages a chat sends on the window's own connection (`Command::Exchange`): its family,
 /// suggestions and held messages, the last turn's Git status and diff, file search for `@`, and
 /// the CLI's commands for `/`. What needs the agent's input lease goes on its terminal's connection
-/// instead ([`TERMINAL_EXCHANGES`]).
-const EXCHANGES: [&str; 8] = [
+/// instead ([`TERMINAL_EXCHANGES`]); an answer that names no lease goes here, and the core takes it
+/// only where it needs none (a stopped bot's posts and tasks).
+const EXCHANGES: [&str; 9] = [
     "crew.get",
     "suggestions.get",
+    "suggestion.act",
     "inbound.get",
     "inbound.act",
     "git.status",
@@ -1683,6 +1685,8 @@ pub(crate) fn answer_of(message: &ServerMessage) -> Option<(&str, Result<Value, 
         ServerMessage::InstructionsState { request_id, .. }
         | ServerMessage::SuggestionsState { request_id, .. }
         | ServerMessage::SuggestionActResult { request_id, .. }
+        | ServerMessage::InboundState { request_id, .. }
+        | ServerMessage::InboundActResult { request_id, .. }
         | ServerMessage::MemoryState { request_id, .. }
         | ServerMessage::MemoryFileState { request_id, .. }
         | ServerMessage::ProjectOverview { request_id, .. } => {

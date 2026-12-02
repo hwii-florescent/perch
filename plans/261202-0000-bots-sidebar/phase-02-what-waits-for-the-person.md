@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "What waits for the person"
-status: pending
+status: in-progress
 priority: P2
 effort: "2-2.5d"
 dependencies: []

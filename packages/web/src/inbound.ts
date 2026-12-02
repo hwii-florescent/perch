@@ -13,8 +13,9 @@ const TIMEOUT_MS = 5000;
 const ACT_TIMEOUT_MS = 30_000;
 
 export type InboundModeName = "accept" | "hold" | "refuse";
-/** `posts`: a bot's lead's posts and their receipts, with the outbox (`bots.v1`). */
-export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[] }
+/** `posts`: a bot's lead's posts and their receipts, with the outbox (`bots.v1`). `stopped`: that bot is stopped, so
+ * its posts are answered and its tasks dismissed without the input lease. */
+export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[]; stopped?: boolean }
 const NONE: InboundState = { mode: "accept", held: [] };
 
 const pending = new Map<string, (state: InboundState | null) => void>();
@@ -27,7 +28,7 @@ const UNHEARD: InboundOutcome = { outcome: "refused", reason: "Perch did not hea
 socket.onMessage((message) => {
   if (message.type === "inbound.state") {
     const mode = message.mode === "hold" || message.mode === "refuse" ? message.mode : "accept";
-    pending.get(message.requestId)?.(message.error ? null : { mode, held: message.held, posts: message.posts ?? [] });
+    pending.get(message.requestId)?.(message.error ? null : { mode, held: message.held, posts: message.posts ?? [], ...(message.stopped ? { stopped: true } : {}) });
     pending.delete(message.requestId);
   } else if (message.type === "inbound.changed") {
     for (const listener of listeners) listener(message.sessionId);

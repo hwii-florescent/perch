@@ -8,6 +8,11 @@
 //! window only asks for them (`suggestions.get`, again on `suggestions.changed`) and puts the person's click to the
 //! core on the terminal's own connection, the one that holds the agent's input lease, as typing in it would
 //! (`suggestion.act`; a terminal without the lease refuses, and the dialog says to take control).
+//!
+//! A bot's session also holds the bot's posts that wait for the person and messages from other sessions (`inbound.get`,
+//! again on `inbound.changed`): the chip counts them and the dialog answers them (`inbound.act`), as the chat does. While
+//! the bot is stopped no view can hold its input, so a post's answer and a task's Cancel go on the window's own
+//! connection without it; the core takes them only then.
 
 use super::context_bridge::{settled, within, Answer};
 use super::*;
@@ -18,19 +23,25 @@ const CAPABILITY: &str = "suggestions.v1";
 /// What a click says when the core did not answer in time: the task may have started, so it is never sent again.
 const UNCONFIRMED: &str = "Perch did not confirm it. Check the sub-sessions before starting again.";
 const DROPPED: &str = "The connection was lost. Check the sub-sessions before starting again.";
+/// The same for a post or a held message.
+const UNHEARD: &str =
+    "Perch did not hear back, so it cannot say what happened. Look again before trying twice.";
 /// The height of the chip's line (px).
 const LINE: f32 = 28.;
 /// The decisions dialog's screen id.
 const DIALOG: &str = "terminal-decisions";
-/// The action fields a screen may name, as `suggestion.act` takes them.
+/// The action fields a screen may name, as `suggestion.act` takes them, and as `inbound.act` does.
 const FIELDS: [&str; 5] = ["action", "suggestionId", "agent", "model", "effort"];
+const INBOUND_FIELDS: [&str; 4] = ["action", "messageId", "postId", "text"];
 
 #[derive(Default)]
 pub(super) struct Suggestions {
     /// The cards the core last gave for each session shown (only those with a task waiting).
     cards: HashMap<String, Vec<Value>>,
-    /// Sessions asked and not yet answered.
-    asking: HashSet<String>,
+    /// What each bot's session shown holds for its person (`inbound.state`: `held`, `posts`, `stopped`).
+    inbound: HashMap<String, Value>,
+    /// Sessions asked and not yet answered, and whether what they hold changed meanwhile.
+    asking: HashMap<String, bool>,
     /// The terminal whose decisions dialog is open.
     dialog: Option<String>,
 }
@@ -47,6 +58,24 @@ fn pending(cards: &[Value]) -> usize {
         .sum()
 }
 
+/// What a bot's session holds that waits for the person: messages from other sessions, and the bot's posts as the core
+/// counts them (`bots_waiting`: not the note to a refused sender).
+fn held(inbound: &Value) -> usize {
+    let posts = inbound["posts"].as_array().map_or(0, |posts| {
+        posts
+            .iter()
+            .filter(|post| {
+                post["kind"] != "refusal"
+                    && matches!(
+                        post["state"].as_str(),
+                        Some("held" | "failed" | "unconfirmed" | "unresolved")
+                    )
+            })
+            .count()
+    });
+    posts + inbound["held"].as_array().map_or(0, Vec::len)
+}
+
 /// Whether a card still has a task for the person to answer.
 fn waiting(card: &Value) -> bool {
     card["items"]
@@ -57,10 +86,14 @@ fn waiting(card: &Value) -> bool {
 impl Workspace {
     /// Asks the core for the cards of each agent terminal on screen that has none yet.
     pub(super) fn ask_for_suggestions(&mut self, cx: &mut Context<Self>) {
-        let offered = self
-            .sidebar
-            .read(cx)
-            .model()
+        let model = self.sidebar.read(cx).model();
+        // What changed while the core was away was not told: it is asked for again.
+        if !model.connected {
+            self.suggestions.cards.clear();
+            self.suggestions.inbound.clear();
+            return;
+        }
+        let offered = model
             .store
             .local_capabilities
             .iter()
@@ -97,20 +130,53 @@ impl Workspace {
         }
     }
 
+    /// `inbound.changed` for the chip and its dialog: a bot's session on screen (or shown before) is asked again.
+    pub(super) fn bot_inbound_changed(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.leads_a_bot(session_id, cx)
+            && (self.suggestions.cards.contains_key(session_id)
+                || self.tabs.shown().iter().any(|id| id == session_id))
+        {
+            self.ask_suggestions(session_id.to_string(), cx);
+        }
+    }
+
     fn ask_suggestions(&mut self, session_id: String, cx: &mut Context<Self>) {
-        if !self.suggestions.asking.insert(session_id.clone()) {
+        if let Some(again) = self.suggestions.asking.get_mut(&session_id) {
+            *again = true;
             return;
         }
+        self.suggestions.asking.insert(session_id.clone(), false);
+        let inbound = self.leads_a_bot(&session_id, cx).then(|| {
+            self.ask(
+                json!({"type": "inbound.get", "sessionId": session_id, "bots": true}),
+                cx,
+            )
+        });
         let answer = self.ask(
             json!({"type": "suggestions.get", "sessionId": session_id}),
             cx,
         );
         cx.spawn(async move |this, cx| {
-            let state = answer.await.ok().and_then(Result::ok);
+            let state = answer.await;
+            let inbound = match inbound {
+                Some(inbound) => inbound.await.ok().and_then(Result::ok),
+                None => None,
+            };
             let _ = this.update(cx, |ws, cx| {
-                ws.suggestions.asking.remove(&session_id);
+                let again = ws.suggestions.asking.remove(&session_id);
+                // The connection went before the answer: asked again once it is back.
+                let Ok(state) = state else {
+                    return;
+                };
+                if let Some(inbound) = inbound.filter(|state| state["error"].is_null()) {
+                    ws.suggestions.inbound.insert(session_id.clone(), inbound);
+                }
+                if again == Some(true) {
+                    ws.ask_suggestions(session_id.clone(), cx);
+                }
                 // Nothing known stays nothing shown; a session that cannot have cards is not asked again.
                 let cards: Vec<Value> = state
+                    .ok()
                     .and_then(|s| s["cards"].as_array().cloned())
                     .unwrap_or_default()
                     .into_iter()
@@ -123,20 +189,25 @@ impl Workspace {
         .detach();
     }
 
-    /// The chip under terminal `id`: how many tasks wait, when any does.
+    /// How much waits for the person at session `id`.
+    fn decisions(&self, id: &str) -> usize {
+        self.suggestions.cards.get(id).map_or(0, |c| pending(c))
+            + self.suggestions.inbound.get(id).map_or(0, held)
+    }
+
+    /// The chip under terminal `id`: how much waits, when anything does.
     pub(super) fn suggestions_wanted(&self, id: &str) -> Option<Value> {
-        let count = self.suggestions.cards.get(id).map_or(0, |c| pending(c));
+        let count = self.decisions(id);
         (count > 0).then(|| json!({ "id": id, "count": count }))
     }
 
     /// The height reserved under terminal `id` for its chip, when it has one.
     pub(super) fn suggestions_height(&self, id: &str) -> Option<f32> {
-        let cards = self.suggestions.cards.get(id)?;
-        (pending(cards) > 0).then_some(LINE)
+        (self.decisions(id) > 0).then_some(LINE)
     }
 
-    /// What the decisions dialog of terminal `id` is given: its cards, and whether this window may answer them (it
-    /// holds the terminal's input).
+    /// What the decisions dialog of terminal `id` is given: its cards, what a bot's session holds, and whether this window
+    /// may answer them (it holds the terminal's input).
     fn decisions_props(&self, id: &str, cx: &App) -> Value {
         let can_act = self
             .panes
@@ -146,10 +217,11 @@ impl Workspace {
         json!({
             "id": id, "canAct": can_act,
             "cards": self.suggestions.cards.get(id).cloned().unwrap_or_default(),
+            "inbound": self.suggestions.inbound.get(id),
         })
     }
 
-    /// The chip's press: opens the decisions dialog of terminal `tab`, while a task waits.
+    /// The chip's press: opens the decisions dialog of terminal `tab`, while anything waits.
     pub fn open_suggestions(&mut self, tab: &str, cx: &mut Context<Self>) {
         if self.suggestions_wanted(tab).is_none() {
             return;
@@ -171,7 +243,7 @@ impl Workspace {
         }
     }
 
-    /// The open dialog follows the cards and the input lease.
+    /// The open dialog follows the cards, what is held and the input lease.
     pub(super) fn refresh_suggestions_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.suggestions.dialog.clone() else {
             return;
@@ -182,7 +254,7 @@ impl Workspace {
         }
         let props = self.decisions_props(&tab, cx);
         if self.screens.props(DIALOG).is_none_or(|old| {
-            ["id", "canAct", "cards"]
+            ["id", "canAct", "cards", "inbound"]
                 .iter()
                 .any(|k| old.get(*k) != props.get(*k))
         }) {
@@ -200,9 +272,6 @@ impl Workspace {
         click: Value,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let Some(view) = self.panes.get(&tab).and_then(|p| p.view.clone()) else {
-            return settled(Err("That terminal is gone.".into()));
-        };
         let mut frame = json!({"type": "suggestion.act", "sessionId": tab, "cardId": card_id, "generation": null});
         for key in FIELDS {
             if let Some(value) = click.get(key).filter(|v| !v.is_null()) {
@@ -212,7 +281,46 @@ impl Workspace {
         if let Some(worktree) = click.get("worktree").and_then(Value::as_bool) {
             frame["worktree"] = worktree.into();
         }
-        let Some(answer) = view.read(cx).request(frame) else {
+        let typed = frame["action"] != "dismiss";
+        self.decide(tab, frame, typed, [UNCONFIRMED, DROPPED], cx)
+    }
+
+    /// The dialog's click on what the bot's session `tab` holds (`action`, with the message or the post and its edited
+    /// text), as [`Self::suggestion_act`].
+    pub fn inbound_act(&mut self, tab: String, click: Value, cx: &mut Context<Self>) -> Answer {
+        let mut frame = json!({"type": "inbound.act", "sessionId": tab, "generation": null});
+        for key in INBOUND_FIELDS {
+            if let Some(value) = click.get(key).filter(|v| !v.is_null()) {
+                frame[key] = value.clone();
+            }
+        }
+        let typed = click.get("postId").is_none();
+        self.decide(tab, frame, typed, [UNHEARD; 2], cx)
+    }
+
+    /// Puts the person's answer `frame` at terminal `tab` to the core on the terminal's connection, whose input lease it
+    /// needs; or, when the session's bot is stopped and nothing is `typed` into an agent, on the window's, without one.
+    fn decide(
+        &mut self,
+        tab: String,
+        mut frame: Value,
+        typed: bool,
+        [late, gone]: [&'static str; 2],
+        cx: &mut Context<Self>,
+    ) -> Answer {
+        let Some(view) = self.panes.get(&tab).and_then(|p| p.view.clone()) else {
+            return settled(Err("That terminal is gone.".into()));
+        };
+        let stopped = self.suggestions.inbound.get(&tab);
+        let answer = if !typed && stopped.is_some_and(|state| state["stopped"] == true) {
+            if let Some(fields) = frame.as_object_mut() {
+                fields.remove("generation");
+            }
+            Some(self.ask(frame, cx))
+        } else {
+            view.read(cx).request(frame)
+        };
+        let Some(answer) = answer else {
             return settled(Ok(json!({
                 "outcome": "refused",
                 "reason": "Take control of this terminal first",
@@ -221,7 +329,7 @@ impl Workspace {
         let timer = cx.background_executor().timer(Duration::from_secs(60));
         let (tx, rx) = oneshot::channel();
         cx.spawn(async move |this, cx| {
-            let outcome = within(answer, timer, UNCONFIRMED, DROPPED).await;
+            let outcome = within(answer, timer, late, gone).await;
             // What was done changes the cards: ask again (the core also says so with `suggestions.changed`).
             let _ = this.update(cx, |ws, cx| {
                 ws.ask_suggestions(tab, cx);
@@ -250,5 +358,17 @@ mod tests {
         );
         assert_eq!(pending(&[card(&["started", "dismissed"])]), 0);
         assert_eq!(pending(&[]), 0);
+    }
+
+    #[test]
+    fn a_bots_posts_count_while_they_wait_and_a_refused_senders_note_never() {
+        let post = |kind: &str, state: &str| json!({"kind": kind, "state": state});
+        let state = json!({"held": [{"id": "m"}], "posts": [
+            post("reply", "held"), post("report", "failed"), post("reply", "unconfirmed"),
+            post("delivery", "unresolved"), post("refusal", "failed"), post("reply", "posted"),
+            post("reply", "dismissed"),
+        ]});
+        assert_eq!(held(&state), 5);
+        assert_eq!(held(&json!({"held": []})), 0);
     }
 }

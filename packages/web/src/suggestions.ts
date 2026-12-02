@@ -54,7 +54,8 @@ export interface SuggestionAction {
   cardId: string;
   action: "start" | "start_all" | "handed" | "dismiss";
   suggestionId?: string;
-  generation: number;
+  /** None: no lease. The core then only dismisses a stopped bot's tasks. */
+  generation?: number;
   agent?: string;
   model?: string;
   effort?: string;

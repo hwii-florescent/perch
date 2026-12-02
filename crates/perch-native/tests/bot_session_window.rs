@@ -1,5 +1,6 @@
 //! A bot's session in the window, against a real perch-core and a real process for its agent: the bot's session stays
-//! when its agent ends with the tab open and when its tab is closed, and Start resumes the same conversation.
+//! when its agent ends with the tab open and when its tab is closed, and Start resumes the same conversation. While it
+//! is stopped, what waits for the person is one Needs you row and is answered at its session, as Terminal and as Chat.
 //!
 //! The agent is a stand-in named `claude` (a script that keeps the arguments it was started with and ends on `/exit`),
 //! so nothing is paid and no account is used. The core, the agent and the daemon are `common`'s: private to a scratch
@@ -8,7 +9,13 @@
 mod common;
 
 use common::{Harness, Rig};
+use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Window};
+use gpui_shell::probe::{self, ProbeRecord};
+use perch_core::bots::source::Event;
+use perch_core::db::{Added, HistoryDb, NewBotPost};
+use perch_core::suggestions::Suggested;
 use perch_native::client::{follow, Command as Order};
+use perch_native::mods;
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
@@ -65,6 +72,100 @@ fn listed(h: &mut Harness, lead: &str) -> bool {
     })
 }
 
+/// The elements drawn with test id or name `wanted`.
+fn drawn(h: &mut Harness, wanted: &str) -> Vec<ProbeRecord> {
+    h.cx.run_until_parked();
+    h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+        probe::clear();
+        window.refresh();
+        let _ = window.draw(cx);
+    })
+    .unwrap();
+    let suffix = format!(":{wanted}");
+    let mut records: Vec<_> = probe::records().into_values().collect();
+    records.retain(|record| record.name == wanted || record.name.ends_with(&suffix));
+    records
+}
+
+fn click(h: &mut Harness, wanted: &str) {
+    let at = drawn(h, wanted)
+        .first()
+        .unwrap_or_else(|| panic!("{wanted} is drawn"))
+        .bounds
+        .center();
+    h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+        for input in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+        ] {
+            window.dispatch_event(input, cx);
+        }
+    })
+    .unwrap();
+    h.cx.run_until_parked();
+}
+
+/// Why the window says session `lead` needs the person, when it does.
+fn need(h: &mut Harness, lead: &str) -> Option<String> {
+    h.ws(|ws, cx| {
+        let store = &ws.sidebar().read(cx).model().store;
+        let event = store.needs_events.iter().find(|e| e.session_id == lead);
+        event.map(|e| e.summary.clone())
+    })
+}
+
+/// What a bot's work left for the person: a reply to approve, one that was not sent, and a job.
+fn leave(db: &HistoryDb, bot: &str, lead: &str, key: &str) -> [String; 2] {
+    let event = Event {
+        link: None,
+        event_id: key.into(),
+        thread_id: "t".into(),
+        sender_id: "42".into(),
+        sender_name: "Ana".into(),
+        text: "hi".into(),
+    };
+    db.record_bot_events(bot, "fake", &[event], None).unwrap();
+    let event = db.bot_events_in_state(bot, "new").unwrap().remove(0);
+    let posts = ["held", "failed"].map(|state| {
+        let post = NewBotPost {
+            bot_id: bot,
+            event: &event,
+            kind: "reply",
+            text: "the reply",
+            file: None,
+            state,
+            reason: "",
+        };
+        db.add_bot_post(&post).unwrap().id
+    });
+    let task = Suggested {
+        task: "fix it".into(),
+        name: None,
+        agent: "claude".into(),
+        model: None,
+        effort: None,
+        worktree: false,
+        quiet_after: None,
+        project: None,
+    };
+    assert!(matches!(
+        db.add_suggestions(lead, key, &[task]).unwrap(),
+        Added::New(_)
+    ));
+    posts
+}
+
 /// Show the bot's tab with its agent's terminal live in it.
 fn open(h: &mut Harness, lead: &str) {
     h.wait("the bot to be listed", |h| listed(h, lead));
@@ -91,7 +192,9 @@ fn window(rig: &mut Rig) {
     let log = rig.scratch.join("home/agent.log");
     let launches = move || -> Vec<String> {
         let text = std::fs::read_to_string(&log).unwrap_or_default();
-        text.lines().map(str::to_string).collect()
+        // Not Perch's own question for the CLI's commands, which the Chat asks.
+        let agents = text.lines().filter(|line| !line.contains("--print"));
+        agents.map(str::to_string).collect()
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -220,6 +323,84 @@ fn window(rig: &mut Rig) {
         !h.ws(|ws, _| ws.tabs().contains(&lead)),
         "the ended bot's tab is still in its own strip"
     );
+
+    // Stopped, with work left for the person: its session is in Needs you with the reason, and opening it there offers
+    // all of it, with no agent to take the input of. Nothing starts.
+    let db = HistoryDb::open(rig.scratch.join("history.sqlite")).unwrap();
+    let user = rig.scratch.join("native-mods");
+    std::env::set_var("HOME", rig.scratch.join("home"));
+    let workspace = h.window.entity(&h.cx).unwrap();
+    let handle = h.window.into();
+    h.cx.update(|cx| mods::start_in(user, &workspace, handle, cx));
+    let shown = |h: &mut Harness| {
+        h.window
+            .update(&mut h.cx, |ws, _, cx| {
+                ws.sidebar().update(cx, |sidebar, cx| {
+                    sidebar.open("local".into(), lead.clone(), Some("claude".into()), cx)
+                })
+            })
+            .unwrap()
+    };
+    let state = |post: &str| db.bot_post(post).unwrap().unwrap().state;
+    for (view, chip, [discard, dismiss, cancel]) in [
+        (
+            "cli",
+            "terminal-suggestions-chip",
+            [
+                "terminal-decisions-post-discard",
+                "terminal-decisions-unsent-dismiss",
+                "terminal-decisions-cancel",
+            ],
+        ),
+        (
+            "ui",
+            "chat-decisions-chip",
+            [
+                "native-cli-outbox-discard",
+                "native-cli-unsent-dismiss",
+                "native-cli-suggestion-cancel",
+            ],
+        ),
+    ] {
+        h.send(Order::UpdateSettings(json!({ "chatMode": view })));
+        let [held, failed] = leave(&db, &id, &lead, view);
+        // The bot's work tells the window itself; the test wrote to the database beside the core.
+        let resaved = ask(
+            &mut h,
+            json!({"type": "bots.save", "bot": {"id": id, "name": "Night", "agent": "claude"}}),
+        );
+        assert!(resaved["error"].is_null(), "{resaved}");
+        h.wait("the bot in Needs you", |h| need(h, &lead).is_some());
+        assert_eq!(
+            need(&mut h, &lead).unwrap(),
+            "1 job to approve, 1 reply to post, 1 reply not sent"
+        );
+        shown(&mut h);
+        h.wait(&format!("the chip in {view}"), |h| {
+            !drawn(h, chip).is_empty()
+        });
+        click(&mut h, chip);
+        h.wait("the dialog", |h| !drawn(h, discard).is_empty());
+        // A job is not started without its bot: Approve is off, and a press on it does nothing.
+        match view {
+            "cli" => click(&mut h, "terminal-decisions-approve"),
+            _ => assert!(drawn(&mut h, "native-cli-suggestion-approve").is_empty()),
+        }
+        h.settle();
+        assert!(need(&mut h, &lead).unwrap().contains("1 job to approve"));
+        click(&mut h, discard);
+        h.wait("the held reply to go", |_| state(&held) == "discarded");
+        h.settle();
+        click(&mut h, dismiss);
+        h.wait("the unsent reply to go", |_| state(&failed) == "dismissed");
+        h.settle();
+        click(&mut h, cancel);
+        h.wait("nothing to wait any more", |h| {
+            need(h, &lead).is_none() && drawn(h, chip).is_empty()
+        });
+    }
+    assert_eq!(bot(&mut h)["state"], "stopped");
+    assert_eq!(launches().len(), 3, "answering started nothing");
     h.close();
     follower.abort();
     drop(runtime);

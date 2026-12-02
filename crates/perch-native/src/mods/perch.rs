@@ -2184,6 +2184,15 @@ impl Perch {
                 Ok(answered(answer))
             }
         })
+        .async_function("inboundAct", {
+            let perch = self.clone();
+            move |args| {
+                let tab = args.string(0)?.to_string();
+                let click = args.get(1).map(from_host).unwrap_or(Value::Null);
+                let answer = perch.bridge(move |ws, cx| ws.inbound_act(tab, click, cx))?;
+                Ok(answered(answer))
+            }
+        })
         .function("suggestionsOpen", {
             let perch = self.clone();
             move |args| {
