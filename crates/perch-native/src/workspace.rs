@@ -2762,11 +2762,14 @@ impl Workspace {
             let Some(view) = view.filter(|_| !*settled) else {
                 continue;
             };
-            let refused = matches!(view.read(cx).status(), Status::Failed(_));
-            *settled = refused || *view.read(cx).status() == Status::Live;
-            if let (true, Some(Ok(core))) = (refused, self.locate.as_ref().map(|at| at())) {
-                view.update(cx, |view, cx| view.restart(core, cx));
-            }
+            *settled = match view.read(cx).status() {
+                Status::Live => true,
+                Status::Failed(_) => match self.locate.as_ref().map(|at| at()) {
+                    Some(Ok(core)) => view.update(cx, |view, cx| view.restart(core, cx)),
+                    _ => false,
+                },
+                _ => false,
+            };
         }
     }
 
