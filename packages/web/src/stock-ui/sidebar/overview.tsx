@@ -89,6 +89,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   const hosts = useHosts();
   const adding = useAddProject();
   const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, bots = [], activeWorkspaceId, activeSessionId: sessionId } = nav;
+  // Its row is in the Bots group, so its Project's row does not stand in for it.
+  const botShown = bots.some((session) => session.id === sessionId);
   const showNestHints = nav.shortcuts;
 
   // Which host the Add project dialog registers on; starts as the active one.
@@ -574,7 +576,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
               onBlur={() => setRenamingId(null)}
             />
           ) : (
-            <div className={cn("group/ws relative flex flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1")}>
+            <div className={cn("group/ws relative flex flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", workspaceActive && !botShown && workspace.sessions.length === 0 && "bg-surface-1")}>
               <button
                 type="button"
                 className={cn(ENTRY_BTN, "flex-1 bg-transparent pr-12", workspaceActive && "workspace-entry__button--active")}
@@ -640,7 +642,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       <div {...projectDnd.zone} className="workspace-project flex flex-col gap-[2px]" key={project.id} data-testid={`workspace-project-${project.id}`}>
         <div
           {...withDrag(longPress((x, y) => setMenu({ x, y, label: "Project actions", items: projectMenu(project) })), renamingProjectId === project.id ? {} : projectDnd.handle)}
-          className={cn("group/ph relative flex cursor-pointer flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", HOLDABLE, single && "workspace-entry", single && single.id === activeWorkspaceId && (projectCollapsed || project.sessions.length === 0) && "bg-surface-1")}
+          className={cn("group/ph relative flex cursor-pointer flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", HOLDABLE, single && "workspace-entry", single && single.id === activeWorkspaceId && !botShown && (projectCollapsed || project.sessions.length === 0) && "bg-surface-1")}
           data-testid={single ? `workspace-entry-${single.id}` : undefined}
           onClick={(event) => {
             if (renamingProjectId === project.id || (event.target as HTMLElement).closest("button, input, a")) return;

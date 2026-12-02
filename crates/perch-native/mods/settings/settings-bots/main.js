@@ -146,7 +146,8 @@ function PickText({ label, testId, disabled, onText, onError }) {
 function Editor({ draft, setDraft, unsaved, onSaved, saved, props, onDone }) {
     const { connected, projects, agents, actions } = props;
     const [error, setError] = useState(null);
-    const [busy, setBusy] = useState(false);
+    // Kept like the draft: the page left and opened again while a Save is out does not send a second one.
+    const [busy, setBusy] = useResourceState("settings:bots:saving", false);
     const [open, setOpen] = useState(false);
     const [homeNote, setHomeNote] = useState(null);
     const importText = (file) => (text) => {
@@ -507,8 +508,12 @@ export default function BotsSettings(props) {
     const target = wanted === "new" ? blank(agents) : asked && draftOf(asked);
     // A new bot starts with the first agent, so its form waits for them.
     const ready = wanted !== undefined && !!bots && (wanted !== "new" || agents.length > 0);
+    const held = useRef(false);
     useEffect(() => {
-        if (!ready || (unsaved && target && draft?.id !== target.id))
+        if (!ready || (held.current && draft))
+            return;
+        held.current = unsaved && !!target && draft?.id !== target.id;
+        if (held.current)
             return;
         if (!unsaved)
             target ? edit(target) : setDraft(null);

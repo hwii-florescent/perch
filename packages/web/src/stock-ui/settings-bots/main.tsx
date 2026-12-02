@@ -107,7 +107,8 @@ function PickText({ label, testId, disabled, onText, onError }: { label: string;
 function Editor({ draft, setDraft, unsaved, onSaved, saved, props, onDone }: { draft: SettingsBotDraft; setDraft: (next: SettingsBotDraft) => void; unsaved: boolean; onSaved: (sent: SettingsBotDraft, id: string | undefined, failed: boolean) => void; saved?: SettingsBot; props: BotsSettingsProps; onDone: () => void }) {
   const { connected, projects, agents, actions } = props;
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Kept like the draft: the page left and opened again while a Save is out does not send a second one.
+  const [busy, setBusy] = useResourceState("settings:bots:saving", false);
   const [open, setOpen] = useState(false);
   const [homeNote, setHomeNote] = useState<string | null>(null);
   const importText = (file: "soul" | "memory") => (text: string) => {
@@ -262,8 +263,11 @@ export default function BotsSettings(props: BotsSettingsProps) {
   const target = wanted === "new" ? blank(agents) : asked && draftOf(asked);
   // A new bot starts with the first agent, so its form waits for them.
   const ready = wanted !== undefined && !!bots && (wanted !== "new" || agents.length > 0);
+  const held = useRef(false);
   useEffect(() => {
-    if (!ready || (unsaved && target && draft?.id !== target.id)) return;
+    if (!ready || (held.current && draft)) return;
+    held.current = unsaved && !!target && draft?.id !== target.id;
+    if (held.current) return;
     if (!unsaved) target ? edit(target) : setDraft(null);
     setWanted(undefined);
   }, [ready, !draft]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest is read when one of these changes

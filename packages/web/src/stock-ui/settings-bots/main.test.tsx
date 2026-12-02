@@ -215,6 +215,26 @@ it("a new bot that was saved has nothing unsaved, however the core keeps it, and
   after.done();
 });
 
+it("a new bot's Save is sent once, also when the page is left while it is out, and its editor stays until Done", async () => {
+  const night = bot({ id: "b2", name: "Night" });
+  let answer = (_: object) => {};
+  const t = mount({ open: "new", bots: [night] });
+  t.type(t.q("bot-field-name") as HTMLInputElement, "Triage");
+  t.actions.save.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  act(() => t.q("bot-save")!.click());
+  act(() => t.unmount());
+  const back = mount({ open: "b2", bots: [night] });
+  expect([(back.q("bot-save") as HTMLButtonElement).disabled, back.button("Cancel").disabled]).toEqual([true, true]);
+  await act(async () => answer({ id: "b9" }));
+  const both = [night, bot({ id: "b9" })];
+  // The connection drops and returns: only Done opens the bot asked for.
+  for (const bots of [both, null, both]) back.render({ bots });
+  expect(back.q("bot-kept-draft")?.textContent).toBe("Press Done to open Night.");
+  act(() => back.button("Done").click());
+  expect(back.q("bot-editor")?.textContent).toContain("Edit Night");
+  back.done();
+});
+
 it("an older core says it has no bots instead of showing controls", () => {
   const t = mount({ available: false });
   expect(t.q("settings-bots")?.textContent).toContain("does not run bots");

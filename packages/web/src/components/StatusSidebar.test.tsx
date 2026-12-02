@@ -221,6 +221,14 @@ it("a bot's lead is one row of the Bots group, by name, with its jobs, and its h
   expect(get("workspace-bots")!.querySelector("[data-reorder-id]")).toBeNull();
   expect(get("workspace-session-plain")!.closest("[data-reorder-id]")).not.toBeNull();
   act(() => usePerchStore.setState({ serverInfo: null }));
+  // The job shown is lit under its bot, not also as its Project, which has no other session.
+  const filled = () => [...host.querySelectorAll("[class~='group/ph'][class~='bg-surface-1'], [class~='group/ws'][class~='bg-surface-1']")].length;
+  const before = usePerchStore.getState();
+  act(() => usePerchStore.setState({ sessions: before.sessions.filter((s) => s.id !== "plain"), activeWorkspaceId: before.workspaces[0]!.id, sessionId: null }));
+  expect(filled()).toBe(1);
+  act(() => usePerchStore.setState({ sessionId: "job" }));
+  expect(filled()).toBe(0);
+  act(() => usePerchStore.setState({ sessions: before.sessions, activeWorkspaceId: before.activeWorkspaceId, sessionId: before.sessionId }));
   expect(host.textContent).not.toContain("Bots ·");
   act(() => (get("workspace-bots-collapse") as HTMLElement).click());
   expect(rowsIn("workspace-bots")).toEqual([]);

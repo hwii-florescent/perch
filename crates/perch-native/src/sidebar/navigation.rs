@@ -1334,7 +1334,7 @@ impl<'a> Builder<'a> {
         // whatever the terminal filter says.
         let on_host = || store.sessions.iter().filter(|s| s.host_id == host_id);
         let mut leads: Vec<&SessionSummary> = on_host().filter(|s| is_bot_lead(s)).collect();
-        leads.sort_by(|a, b| a.bot_name.cmp(&b.bot_name));
+        leads.sort_by_cached_key(|s| (s.bot_name.as_ref().map(|n| n.to_lowercase()), &s.id));
         let mut bots: Vec<SessionInfo> = Vec::new();
         for lead in leads {
             let mut jobs: Vec<&SessionSummary> = on_host()
@@ -1616,8 +1616,8 @@ mod tests {
         let store = Store {
             sessions: vec![
                 bot("zed", "Zed", None, "claude"),
-                bot("ann", "Ann", None, "terminal"),
-                bot("job", "Ann", Some("ann"), "claude"),
+                bot("ann", "ann", None, "terminal"),
+                bot("job", "ann", Some("ann"), "claude"),
                 session("plain", LOCAL, "/a", 1),
             ],
             ..Store::default()

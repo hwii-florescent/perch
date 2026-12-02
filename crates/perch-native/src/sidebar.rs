@@ -690,10 +690,8 @@ impl State {
                 }
             }
             ServerMessage::DaemonHealth { healthy, problem } => {
-                // The bots' states are the daemon's answer: unknown while it gave none.
-                if *healthy && self.health.as_ref().is_some_and(|was| !was.healthy) {
-                    asks.extend(self.ask_bots());
-                }
+                // The bots' states are the daemon's answer: unknown while it gives none.
+                asks.extend(self.ask_bots());
                 self.health = Some(Health {
                     healthy: *healthy,
                     problem: problem.clone(),
@@ -1477,7 +1475,7 @@ fn saved_bots(bots: &[BotInfo]) -> Vec<navigation::SavedBot> {
             problem: problem(bot),
         })
         .collect();
-    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list.sort_by_cached_key(|bot| (bot.name.to_lowercase(), bot.id.clone()));
     list
 }
 
@@ -1769,12 +1767,15 @@ mod tests {
         assert_eq!(state.apply(&message(refused)), []);
         assert_eq!(state.apply(&job("idle")), [Request::Bots]);
 
-        // While the daemon gives no answer a bot's state is unknown: they are asked for once it does.
+        // While the daemon gives no answer a bot's state is unknown: they are asked for when it stops and when it is back.
         state.asked(&Request::Bots, "b4");
         assert_eq!(state.apply(&bots_state("b4", json!([]), Value::Null)), []);
         let health = |healthy| message(json!({"type": "daemon.health", "healthy": healthy}));
-        assert_eq!(state.apply(&health(false)), []);
-        assert_eq!(state.apply(&health(true)), [Request::Bots]);
+        for healthy in [false, true] {
+            assert_eq!(state.apply(&health(healthy)), [Request::Bots], "{healthy}");
+            state.asked(&Request::Bots, "b5");
+            state.apply(&bots_state("b5", json!([]), Value::Null));
+        }
     }
 
     #[test]
