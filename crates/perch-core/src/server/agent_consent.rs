@@ -58,10 +58,12 @@ impl Consent {
     }
 }
 
-fn tell(events: &tokio::sync::broadcast::Sender<Arc<ServerMessage>>, messages: Vec<ServerMessage>) {
-    for message in messages {
-        let _ = events.send(Arc::new(message));
-    }
+fn tell(
+    table: &rules::Consents,
+    events: &tokio::sync::broadcast::Sender<Arc<ServerMessage>>,
+    messages: Vec<ServerMessage>,
+) {
+    table.publish(events, messages);
 }
 
 /// Serve the consent socket in `dir` (the daemon directory beside `core.json`, kept 0700) for the core's life. A path
@@ -247,7 +249,7 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
                         Vec::new()
                     }
                     Ok(ClientMessage::AgentConsentRevoke { project_id: Some(project), .. }) if watching => {
-                        tell(&app.hub.hub_events_tx, app.consent.table.end_project(&project));
+                        tell(&app.consent.table, &app.hub.hub_events_tx, app.consent.table.end_project(&project));
                         Vec::new()
                     }
                     Ok(ClientMessage::AgentConsentRevoke { session_id, .. }) if watching => {
@@ -290,9 +292,8 @@ pub(super) async fn link(app: AppState, stream: tokio::net::UnixStream) {
     }
     super::browser_agent::forget(&app, &viewer);
     // Its cards show in every window now: the window may come back under another name.
-    for message in app.consent.table.unpin(&viewer) {
-        let _ = app.hub.hub_events_tx.send(Arc::new(message));
-    }
+    let told = app.consent.table.unpin(&viewer);
+    tell(&app.consent.table, &app.hub.hub_events_tx, told);
     if watching {
         app.consent.viewers.fetch_sub(1, Ordering::SeqCst);
     }
@@ -321,7 +322,7 @@ fn answer_card(app: &AppState, viewer: &str, projects: bool, request_id: &str, a
         "allow_project" if projects => table.allow_project(request_id, viewer, now_millis()),
         _ => return,
     };
-    tell(&app.hub.hub_events_tx, told);
+    tell(table, &app.hub.hub_events_tx, told);
     sessions_changed(app, &waiting);
 }
 
@@ -331,7 +332,7 @@ fn revoke(app: &AppState, session_id: Option<&str>) {
     let told = app.consent.table.stop(session_id);
     // Behind every command already sent: a window holds the session's commands from its Stop until it hears this.
     app.browser_agent.stopped(session_id);
-    tell(&app.hub.hub_events_tx, told);
+    tell(&app.consent.table, &app.hub.hub_events_tx, told);
     sessions_changed(app, &waiting);
 }
 
@@ -400,7 +401,7 @@ pub(super) async fn ensure(
         fn drop(&mut self) {
             let told = self.0.table.abandon(&self.2);
             if !told.is_empty() {
-                tell(self.1, told);
+                tell(&self.0.table, self.1, told);
                 (self.3)(&self.4);
             }
         }
@@ -416,7 +417,11 @@ pub(super) async fn ensure(
         Ok(Ok(outcome)) => outcome,
         Ok(Err(_)) => Outcome::NotAnswered,
         Err(_) => {
-            tell(events, consent.table.expire(&asked.request_id));
+            tell(
+                &consent.table,
+                events,
+                consent.table.expire(&asked.request_id),
+            );
             changed(&identity.session_id);
             Outcome::NotAnswered
         }
@@ -461,7 +466,7 @@ pub(super) fn spawn_sweep(app: AppState) {
             let waiting = app.consent.table.waiting_sessions();
             let told = app.consent.table.retain_runs(&live);
             if !told.is_empty() {
-                tell(&app.hub.hub_events_tx, told);
+                tell(&app.consent.table, &app.hub.hub_events_tx, told);
                 sessions_changed(&app, &waiting);
             }
         }

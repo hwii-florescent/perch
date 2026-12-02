@@ -813,6 +813,24 @@ impl Consents {
         out
     }
 
+    /// Sends `messages` to every viewer in the order the table changed: under its lock, each grants message taken anew. A
+    /// grants message built before a later change (a run's end swept just before a Project's answer) would otherwise
+    /// reach a window after that change's, and a window ends a Project's answer that the grants stop listing.
+    pub fn publish(
+        &self,
+        events: &tokio::sync::broadcast::Sender<std::sync::Arc<ServerMessage>>,
+        messages: Vec<ServerMessage>,
+    ) {
+        let inner = self.0.lock().unwrap();
+        for message in messages {
+            let message = match message {
+                ServerMessage::AgentConsentGrants { .. } => grants_message(&inner),
+                other => other,
+            };
+            let _ = events.send(std::sync::Arc::new(message));
+        }
+    }
+
     /// The sessions whose agent waits on the person's answer to a card.
     pub fn waiting_sessions(&self) -> HashSet<String> {
         self.0
@@ -1529,6 +1547,36 @@ mod tests {
         assert!(!table.grants("i1").is_empty());
         table.unpin("B");
         assert!(table.grants("i1").is_empty());
+    }
+
+    #[test]
+    fn a_grants_message_taken_before_a_projects_answer_never_reaches_a_window_after_it() {
+        let table = Consents::default();
+        let (events, mut heard) = tokio::sync::broadcast::channel(16);
+        // A run of another Project has local pages, then ends: the sweep takes its grants message first...
+        let other = identity("s9", "i9");
+        table.enter(&other, demo("p2"), 1);
+        let asked = table.ask(&other, Class::Act, local_card(), None, 1);
+        table.answer(&asked.request_id, true, 1);
+        let swept = table.retain_runs(&HashSet::new());
+        // ...and the person's answer for Project p1 is told before it.
+        let run = identity("s1", "i1");
+        table.enter(&run, demo("p1"), 2);
+        let asked = table.ask(&run, Class::Act, local_card(), None, 2);
+        let answered = table.allow_project(&asked.request_id, "A", 3);
+        table.publish(&events, answered);
+        table.publish(&events, swept);
+        let mut last = None;
+        while let Ok(message) = heard.try_recv() {
+            if let ServerMessage::AgentConsentGrants { projects, .. } = &*message {
+                last = Some(projects.clone());
+            }
+        }
+        assert_eq!(
+            last,
+            Some(vec![demo("p1").unwrap()]),
+            "the last grants a window hears still list the answer"
+        );
     }
 
     #[test]

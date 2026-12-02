@@ -1156,9 +1156,8 @@ fn window_lacks(
         _ => None,
     };
     if let Some(url) = lacking {
-        for message in ctx.consent.table.forget(&identity.incarnation, url) {
-            let _ = ctx.events.send(Arc::new(message));
-        }
+        let told = ctx.consent.table.forget(&identity.incarnation, url);
+        ctx.consent.table.publish(ctx.events, told);
     }
     refusal
 }
@@ -1249,9 +1248,8 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     let verb = request.verb.unwrap_or(Verb::Tabs);
     // The person may have allowed this run's whole Project its local pages.
     let project = ctx.host.project(&identity.workspace_id);
-    for message in ctx.consent.table.enter(identity, project, now_millis()) {
-        let _ = ctx.events.send(Arc::new(message));
-    }
+    let told = ctx.consent.table.enter(identity, project, now_millis());
+    ctx.consent.table.publish(ctx.events, told);
     if request.page.is_none() && !request.shown && !matches!(verb, Verb::Tabs | Verb::Open) {
         request.page = ctx.registry.own(&identity.incarnation);
     }
