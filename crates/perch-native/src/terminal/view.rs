@@ -124,9 +124,10 @@ pub enum TerminalEvent {
     Ended,
     /// The core would not end the session; it keeps running. The reason is the core's.
     EndRefused(String),
-    /// A person clicked a link with the link key held; `true` with Shift held too (a web link opens where Settings
-    /// does not say). Opening it is the window's: the terminal never runs a handler itself.
-    OpenLink(Target, bool),
+    /// A person clicked a link: a plain click that did not drag (the program does not take the mouse), or Cmd-click
+    /// (always). The booleans are Shift held (a web link opens where Settings do not say) and Cmd held (the system's
+    /// browser). Opening it is the window's: the terminal never runs a handler itself.
+    OpenLink(Target, bool, bool),
     /// A person right-clicked a selection where the Context Bridge is available: the window may
     /// offer "Ask agent about selection…" at this point. Nothing is captured or sent.
     AskAgentOffered(Point<Pixels>),
@@ -296,8 +297,12 @@ pub struct TerminalView {
     /// Tells the core `requested` once the size has held still.
     _resize_wait: Option<Task<()>>,
     scrolled: Point<f32>,
-    /// The link under the pointer while the link key is held, and where the pointer is.
+    /// The link under the pointer when a click would open it (Cmd held, or the program does not take the mouse), and
+    /// where the pointer is.
     hover_link: Option<links::Hit>,
+    /// A plain press that landed on a link: the link, its cell and whether the pointer left that cell. The click
+    /// opens the link on release unless it did (a drag selects).
+    link_press: Option<(links::Hit, (u16, u16), bool)>,
     last_pointer: Option<Point<Pixels>>,
     /// The terminal's folder when the shell has not said (OSC 7), for relative file links.
     cwd: Option<std::path::PathBuf>,
@@ -407,6 +412,7 @@ impl TerminalView {
             refit: false,
             zoom: 1.0,
             hover_link: None,
+            link_press: None,
             last_pointer: None,
             cwd: None,
             place: context::Place::default(),
@@ -1605,10 +1611,12 @@ impl TerminalView {
         if event.button == GpuiButton::Left && self.bar_press(event.position, cx) {
             return;
         }
-        // The link key and a click on a link opens it: no selection, no report to the program.
+        self.link_press = None;
+        // The link key and a click on a link opens it in the system's browser (Shift: the other place), always, even
+        // for a program that takes the mouse: no selection, no report to the program.
         if event.button == GpuiButton::Left
             && Self::link_key(event.modifiers)
-            && self.open_link_at(event.position, event.modifiers.shift, cx)
+            && self.open_link_at(event.position, event.modifiers.shift, true, cx)
         {
             return;
         }
@@ -1634,6 +1642,12 @@ impl TerminalView {
                 } else {
                     self.vt.select(Step::Press, at);
                     self.selecting = true;
+                    // A plain click opens a link on release, if the pointer stays in this cell.
+                    if Self::plain(event.modifiers) && event.click_count == 1 {
+                        self.link_press = self
+                            .link_under(event.position)
+                            .map(|hit| (hit, (at.col, at.row), false));
+                    }
                 }
                 cx.notify();
             }
@@ -1679,6 +1693,9 @@ impl TerminalView {
         let Some(at) = self.pointer(position) else {
             return;
         };
+        if let Some((_, cell, dragged)) = &mut self.link_press {
+            *dragged |= *cell != (at.col, at.row);
+        }
         self.drag_at = Some(position);
         self.vt.select(Step::Drag, at);
         // Past the top or bottom edge the viewport scrolls under the held pointer.
@@ -1735,6 +1752,19 @@ impl TerminalView {
         ) {
             return;
         }
+        // A plain click that did not drag, released on the link it pressed: the link opens, nothing stays selected.
+        if let (GpuiButton::Left, Some((hit, _, false))) = (event.button, self.link_press.take()) {
+            if self.link_under(event.position).as_ref() == Some(&hit)
+                && self.open_link_at(event.position, false, false, cx)
+            {
+                self.selecting = false;
+                self._autoscroll = None;
+                self.drag_at = None;
+                self.vt.clear_selection();
+                cx.notify();
+                return;
+            }
+        }
         if event.button == GpuiButton::Left && std::mem::take(&mut self.selecting) {
             self._autoscroll = None;
             self.drag_at = None;
@@ -1756,9 +1786,20 @@ impl TerminalView {
         self.cwd = cwd;
     }
 
-    /// Whether the key that turns the pointer over a link into a click on it is held: Command, with or without Shift.
+    /// Whether the key that sends a click on a link to the system's browser is held: Command, with or without Shift.
     fn link_key(modifiers: Modifiers) -> bool {
         modifiers.platform && !modifiers.alt && !modifiers.control
+    }
+
+    /// A click with no key held.
+    fn plain(modifiers: Modifiers) -> bool {
+        !(modifiers.platform || modifiers.control || modifiers.alt || modifiers.shift)
+    }
+
+    /// Whether the program takes the mouse (reporting on), so that a plain click is its own, not ours. Shift keeps the
+    /// click for the terminal.
+    fn takes_mouse(&self, modifiers: Modifiers) -> bool {
+        self.can_type() && self.vt.mouse_tracking() && !modifiers.shift
     }
 
     /// The link under the pointer, for the underline and the pointing hand.
@@ -1779,7 +1820,10 @@ impl TerminalView {
     ) {
         self.last_pointer = position;
         let hit = position
-            .filter(|_| Self::link_key(modifiers))
+            .filter(|_| {
+                Self::link_key(modifiers)
+                    || (Self::plain(modifiers) && !self.takes_mouse(modifiers))
+            })
             .and_then(|p| self.link_under(p));
         if hit != self.hover_link {
             self.hover_link = hit;
@@ -1798,6 +1842,7 @@ impl TerminalView {
         &mut self,
         position: Point<Pixels>,
         shift: bool,
+        command: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(hit) = self.link_under(position) else {
@@ -1806,7 +1851,7 @@ impl TerminalView {
         let cwd = self.cwd.clone().or_else(|| self.vt.pwd());
         match links::resolve(&hit.target, cwd.as_deref(), self.host_id() == "local") {
             Some(target) => {
-                cx.emit(TerminalEvent::OpenLink(target, shift));
+                cx.emit(TerminalEvent::OpenLink(target, shift, command));
                 true
             }
             None => false,
@@ -2102,7 +2147,7 @@ impl TerminalView {
         position: Point<Pixels>,
         modifiers: Modifiers,
     ) -> bool {
-        let takes = self.can_type() && self.vt.mouse_tracking() && !modifiers.shift;
+        let takes = self.takes_mouse(modifiers);
         match (action, button) {
             // Only a press the program was told of is remembered, so only its release is
             // reported: the program never sees the end of a click it did not see begin.

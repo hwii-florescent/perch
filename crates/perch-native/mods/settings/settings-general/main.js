@@ -121,7 +121,7 @@ function Browser({ settings, searchEngines, actions }) {
         children: [
             _jsx(SettingRow, {
                 title: "Open web links in",
-                description: "Links in terminals, chat and Markdown. Cmd-click opens one in the system browser, Shift-click in the place this setting does not. In the native app's terminal a link needs Cmd to open: it opens as set here, and Shift-Cmd-click opens the other place.",
+                description: "Links in terminals, chat and Markdown: a click opens one where this setting says, Cmd-click in the system browser, Shift-click in the other place. In a terminal, a program that uses the mouse (vim, tmux) keeps the plain click; Cmd-click still opens the link.",
                 children: _jsx(Select, {
                     className: settingsClass.select,
                     testId: "settings-browser-links",

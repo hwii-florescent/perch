@@ -2641,11 +2641,9 @@ impl Workspace {
         match event {
             // A click on a link is a person's: a file opens inside Perch where it can, anything
             // else goes to the system (a URL's handler, Finder for a file).
-            TerminalEvent::OpenLink(Target::File(path), _) => self.open_link_file(path, cx),
-            // ponytail: a terminal link only activates with Cmd held, so Cmd cannot also mean "system browser" here: it opens
-            // where Settings say, Shift the other place (docs/ARCHITECTURE.md, web links). Needs the owner's call.
-            TerminalEvent::OpenLink(Target::Url(url), shift) => {
-                self.open_web_link(url, *shift, false, cx)
+            TerminalEvent::OpenLink(Target::File(path), ..) => self.open_link_file(path, cx),
+            TerminalEvent::OpenLink(Target::Url(url), shift, command) => {
+                self.open_web_link(url, *shift, *command, cx)
             }
             TerminalEvent::AskAgentOffered(at) => self.offer_ask_agent(id, *at, cx),
             // The bridge's menu took this right-click (the web's stops it there).
