@@ -390,6 +390,17 @@ impl GitReviewStore {
             frame["path"] = json!(path);
         }
         self.last_diff.insert(id.to_string(), request);
+        // The shown listing's file reads end with it: they neither count against the next listing's reads nor
+        // answer it.
+        let reads: Vec<Ticket> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.kind == Kind::DiffFile && p.workspace == id)
+            .map(|(ticket, _)| *ticket)
+            .collect();
+        for ticket in reads {
+            self.settle(ticket, out);
+        }
         self.update(id, |s| {
             s.diff_state = LoadState::Loading;
             s.diff_error = None;
@@ -1699,6 +1710,21 @@ mod tests {
             .all(|f| f.new_path.as_deref() != Some("0.rs")));
         assert!(diff.unreadable.is_empty());
         assert!(store.load_diff_file(WS, &last, true, &mut vec![]).is_some());
+
+        // A new listing's files are read at once: the older listing's reads ended with it.
+        let mut out = vec![];
+        store.load_diff(WS, tree.clone(), None, true, false, 3, true, &mut out);
+        let (again, _) = sent(&out, "git.diff");
+        let files: Vec<Value> = (0..MAX_FILE_READS)
+            .map(|i| {
+                json!({ "oldPath": format!("{i}.rs"), "newPath": format!("{i}.rs"), "status": "modified",
+                "hunks": [], "isBinary": false, "deferred": true })
+            })
+            .collect();
+        store.on_answer(again, Ok(snapshot(files)), true, &mut vec![]);
+        assert!((0..MAX_FILE_READS).all(|i| store
+            .load_diff_file(WS, &format!("{i}.rs"), true, &mut vec![])
+            .is_some()));
     }
 
     #[test]

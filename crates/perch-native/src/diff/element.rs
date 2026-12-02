@@ -423,7 +423,7 @@ type Images = Rc<RefCell<HashMap<ImageKey, Picture>>>;
 /// The longest side a picture of the diff is decoded at: twice its box, for a Retina screen.
 const PICTURE_SIDE: u32 = 512;
 /// The most bytes read of one picture side (the core's own bound on `git-blob`).
-const PICTURE_BYTES: u64 = 8 * 1024 * 1024;
+const PICTURE_BYTES: u64 = 4 * 1024 * 1024;
 /// A picture's box: its height, and its width at most.
 const PICTURE_H: f32 = 8. * REM;
 

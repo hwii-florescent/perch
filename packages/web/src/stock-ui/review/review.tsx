@@ -676,6 +676,8 @@ function placementLabel(comment: ReviewComment, diff: GitDiffSnapshot | null): s
   if (!diff) return "Not shown in this diff";
   if (targetKey(comment.base) !== targetKey(diff.target)) return `Different target · ${targetLabel(comment.base)}`;
   if (!anchorMatchesComment(comment)) return "Anchor metadata needs review";
+  // A file listed without its patch has no revision of its own until it is read.
+  if (diff.files.some((file) => file.deferred && filePathForSide(file, comment.side) === comment.path)) return "Loading…";
   const revision = sourceRevisionFor(diff, comment.path, comment.side);
   if (!revision) return "Source revision unavailable";
   if (comment.baseRevision !== revision) return "Source changed since comment";

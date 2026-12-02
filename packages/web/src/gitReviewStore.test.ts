@@ -422,9 +422,12 @@ describe("a comparison too large to read whole", () => {
     expect(diff.files.map((file) => file.newPath)).not.toContain("0.ts");
     expect(diff.unreadable).toBeUndefined();
     expect(store.loadDiffFile("workspace-test", "6.ts")).not.toBeNull();
-    store.loadDiff("workspace-test", { kind: "compare", base: "origin/main" });
+    const again = store.loadDiff("workspace-test", { kind: "compare", base: "origin/main" });
     handleGitReviewMessage({ type: "git.diff.result", requestId: reads[1]!, workspaceId: "workspace-test", target: { kind: "compare", base: "origin/main" }, files: [], hunkCount: 0, truncated: false } as never);
     expect(store.loadDiffFile("workspace-test", "2.ts")).toBeNull();
+    // The new listing's files are read at once: the older listing's six reads ended with it.
+    handleGitReviewMessage({ type: "git.diff.result", requestId: again!, ...listed(paths.map((path) => ({ oldPath: path, newPath: path, status: "modified", hunks: [], isBinary: false, deferred: true }))) } as never);
+    expect(paths.slice(0, 6).map((path) => store.loadDiffFile("workspace-test", path)).every(Boolean)).toBe(true);
   });
 
   it("says a whole comparison's failure in plain words, never Git's", () => {

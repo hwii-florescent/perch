@@ -323,6 +323,10 @@ export const useWorkspaceGitReviewStore = create<GitReviewStoreState>((set, get)
       contextLines: options?.contextLines ?? 3,
     };
     lastDiffByWorkspace.set(workspaceId, { target, path, ...normalized });
+    // The shown listing's file reads end with it: they neither count against the next listing's reads nor answer it.
+    for (const [requestId, pending] of pendingRequests) {
+      if (pending.kind === "diffFile" && pending.workspaceId === workspaceId) settlePending(requestId);
+    }
     diffGeneration.set(workspaceId, (diffGeneration.get(workspaceId) ?? 0) + 1);
     fileLoads.delete(workspaceId);
     const requestId = newRequestId();

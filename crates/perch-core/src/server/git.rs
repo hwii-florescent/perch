@@ -729,8 +729,9 @@ pub(super) fn handle_git_commit(
     spawn_git_commit(state, request_id, workspace_id, preview_id, message);
 }
 
-/// Largest picture side the review reads (`GET git-blob`): past it the picture is not shown.
-const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
+/// Largest picture side the review reads (`GET git-blob`), the Git output bound's default: past it the picture is
+/// not shown (`side_bytes` holds both sides to that bound).
+const MAX_BLOB_BYTES: usize = 4 * 1024 * 1024;
 
 /// `GET {base}git-blob?workspaceId=&target=&path=&side=`: one side (`old` or `new`) of a changed picture in a
 /// comparison (`target`, the `DiffTarget` as JSON), read where the review reads that side's text. Only PNG, JPEG,

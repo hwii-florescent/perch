@@ -789,51 +789,86 @@ impl GitService {
         Ok(files)
     }
 
-    /// Fills in the size of each side of every binary or image file in `files`.
-    // ponytail: one `git cat-file -s` per side; a `--batch-check` over all of them would be one process.
+    /// Fills in the size of each side of every binary or image file in `files`: a working-tree side from the file
+    /// system, the rest in one `git cat-file --batch-check`, however many files there are.
     async fn fill_sizes(
         &self,
         target: &WorkspaceTarget,
         diff_target: &DiffTarget,
         files: &mut [DiffFile],
     ) {
-        for file in files
-            .iter_mut()
-            .filter(|file| file.is_binary || image_type(file.path()).is_some())
-        {
-            if let Some(path) = file.old_path.clone() {
-                file.old_size = self.side_size(target, diff_target, &path, "old").await;
+        // (file, old side, the object Git names that side by)
+        let mut objects: Vec<(usize, bool, String)> = Vec::new();
+        for (ix, file) in files.iter_mut().enumerate() {
+            if !file.is_binary && image_type(file.path()).is_none() {
+                continue;
             }
-            if let Some(path) = file.new_path.clone() {
-                file.new_size = self.side_size(target, diff_target, &path, "new").await;
+            for (old, path) in [
+                (true, file.old_path.clone()),
+                (false, file.new_path.clone()),
+            ] {
+                let Some(path) = path else {
+                    continue;
+                };
+                let side = if old { "old" } else { "new" };
+                let Ok(relative) = target.authorize_path(&path) else {
+                    continue;
+                };
+                let object = match source_location(diff_target, side) {
+                    Some(ReviewSourceLocation::Worktree) => {
+                        // The size of what `side_bytes` serves: a link's target, not the link.
+                        let size = fs::metadata(target.root.join(&relative))
+                            .ok()
+                            .filter(|metadata| !metadata.is_dir())
+                            .map(|metadata| metadata.len());
+                        if old {
+                            file.old_size = size;
+                        } else {
+                            file.new_size = size;
+                        }
+                        continue;
+                    }
+                    Some(ReviewSourceLocation::Index) => format!(":{}", relative.display()),
+                    Some(ReviewSourceLocation::Reference(reference))
+                        if validate_ref(reference).is_ok() =>
+                    {
+                        format!("{reference}:{}", relative.display())
+                    }
+                    _ => continue,
+                };
+                // One object per line: a path with a line break in it is not asked for.
+                if !object.contains('\n') {
+                    objects.push((ix, old, object));
+                }
             }
         }
-    }
-
-    /// The size in bytes of `path` on `side` (`old` or `new`) of `diff_target`, read where `review_source` reads it.
-    async fn side_size(
-        &self,
-        target: &WorkspaceTarget,
-        diff_target: &DiffTarget,
-        path: &str,
-        side: &str,
-    ) -> Option<u64> {
-        let relative = target.authorize_path(path).ok()?;
-        let object = match source_location(diff_target, side)? {
-            ReviewSourceLocation::Worktree => {
-                let metadata = fs::symlink_metadata(target.root.join(&relative)).ok()?;
-                return (!metadata.is_dir()).then_some(metadata.len());
-            }
-            ReviewSourceLocation::Index => format!(":{}", relative.display()),
-            ReviewSourceLocation::Reference(reference) => {
-                validate_ref(reference).ok()?;
-                format!("{reference}:{}", relative.display())
-            }
+        if objects.is_empty() {
+            return;
+        }
+        let input: String = objects
+            .iter()
+            .map(|(_, _, object)| format!("{object}\n"))
+            .collect();
+        let args = [
+            OsString::from("cat-file"),
+            OsString::from("--batch-check=%(objectsize)"),
+        ];
+        let Ok(output) = self.run(target.root(), &args, Some(input.as_bytes())).await else {
+            return;
         };
-        self.optional_text(target, &["cat-file", "-s", &object])
-            .await?
-            .parse()
-            .ok()
+        if output.truncated || output.code != Some(0) {
+            return;
+        }
+        // One line per object, in order; a missing one reads "<name> missing".
+        let lines = String::from_utf8_lossy(&output.stdout);
+        for ((ix, old, _), line) in objects.iter().zip(lines.lines()) {
+            let size = line.trim().parse().ok();
+            if *old {
+                files[*ix].old_size = size;
+            } else {
+                files[*ix].new_size = size;
+            }
+        }
     }
 
     /// The bytes of `path` on `side` (`old` or `new`) of `diff_target`, at most `limit` (else `OutputLimit`): what
@@ -2367,6 +2402,13 @@ pub fn parse_unified_diff(raw: &[u8]) -> Result<Vec<DiffFile>, GitError> {
             if let Some(file) = current.as_mut() {
                 file.is_binary = true;
                 file.status = DiffFileStatus::Binary;
+                // A binary file prints no `---`/`+++` lines: the side that does not exist is named here.
+                if line.starts_with("Binary files /dev/null and ") {
+                    file.old_path = None;
+                }
+                if line.ends_with(" and /dev/null differ") {
+                    file.new_path = None;
+                }
             }
             continue;
         }
@@ -3199,6 +3241,24 @@ mod tests {
     }
 
     #[test]
+    fn an_added_or_deleted_binary_file_names_no_side_it_does_not_have() {
+        let files = parse_unified_diff(
+            b"diff --git a/new.png b/new.png\nnew file mode 100644\nindex 0000000..e69de29\nBinary files /dev/null and b/new.png differ\ndiff --git a/gone.png b/gone.png\ndeleted file mode 100644\nindex e69de29..0000000\nBinary files a/gone.png and /dev/null differ\n",
+        )
+        .unwrap();
+        let sides: Vec<_> = files
+            .iter()
+            .map(|f| (f.old_path.as_deref(), f.new_path.as_deref(), f.is_binary))
+            .collect();
+        assert_eq!(
+            sides,
+            vec![
+                (None, Some("new.png"), true),
+                (Some("gone.png"), None, true)
+            ]
+        );
+    }
+
     fn unified_parser_preserves_no_hunk_paths_spaces_and_quoted_utf8() {
         for metadata in [
             "old mode 100644\nnew mode 100755\n",
