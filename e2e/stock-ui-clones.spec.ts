@@ -459,7 +459,7 @@ test("the sidebar runs from its stock package; a clone in its place behaves the 
     expect(text).toContain(from);
     fs.writeFileSync(at, text.replace(from, to));
   };
-  edit("overview.js", '"Projects" : "Sessions"', '"My projects" : "Sessions"');
+  edit("overview.js", 'children: "Projects"', 'children: "My projects"');
   edit("main.js", "_jsx(SidebarContent, {})", `_jsx("button", { type: "button", "data-testid": "e2e-sidebar-open", onClick: () => runCommand("session.open", { id: ${JSON.stringify(b)} }), children: "Open b" }), _jsx(SidebarContent, {})`);
   const clone = page.locator('[data-testid="mod-view-e2e-my-sidebar"]');
   await expect(clone.getByText("My projects", { exact: true })).toBeVisible({ timeout: 15000 });

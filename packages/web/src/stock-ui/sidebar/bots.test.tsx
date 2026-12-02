@@ -105,6 +105,7 @@ it("a bot that is not running opens its settings, unless it needs you; its menu 
   t.click("bot-start-b-off");
   expect(labels("bot:b-never")).toEqual(["Start", "Bot settings…"]);
   t.click("bot-settings-b-never");
+  expect(t.q("session-menu-button-lost")!.getAttribute("aria-label")).toBe("More for lost");
   const [start] = t.menu("lost");
   expect([start!.disabled, start!.title]).toEqual([true, expect.stringContaining("cannot tell whether")]);
   t.click("workspace-bots-new");

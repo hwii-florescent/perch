@@ -1191,7 +1191,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         className={cn(SESSION_MENU, END_MENU, active && "opacity-100")}
         data-testid={`session-menu-button-${session.id}`}
         title="More"
-        aria-label={`More for ${session.title || (variant === "tree" && group !== "chats" ? "session" : "chat")}`}
+        aria-label={`More for ${(isBot(session) && session.bot) || session.title || (variant === "tree" && group !== "chats" ? "session" : "chat")}`}
         aria-haspopup="menu"
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
