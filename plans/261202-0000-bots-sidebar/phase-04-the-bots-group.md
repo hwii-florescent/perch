@@ -47,8 +47,8 @@ One 28 px line: the harness mark, the bot's name, one muted reason, and the stat
    Today the pane of a stopped bot shows the core's refusal. Change `BOT_LEAD_STARTS_IN_SETTINGS` (`server/terminal.rs`) to
    name the row's menu too, and the two tests that match its text.
 3. Menu ("…", right-click, hold): **Start**, or **Stop…**, then **Bot settings…**. Start is disabled while unknown and says why.
-   Stop asks with the question and the count Settings > Bots uses; move that dialog to a file both screens can import only
-   if the stock-ui import rule allows it, else repeat its text and test both. This menu replaces `SessionMenu` for a lead:
+   Both run from the menu's own press (`bots.start`, `bots.stop`), and the window asks Stop's question, in the words and
+   with the count Settings > Bots uses. This menu replaces `SessionMenu` for a lead:
    Rename, Move up and Move down have no effect here, and Close is gone with phase 1. A job keeps `SessionMenu`.
 4. No drag for leads or jobs in this group, and a lead cannot be part of a multiple selection, whose only action is Close.
 5. Header: "Bots", the fold with `FoldedCount`, and "+" ("New bot") with `PROJECT_ICON` and an accessible name, running
