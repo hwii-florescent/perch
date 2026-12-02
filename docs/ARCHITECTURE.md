@@ -1082,12 +1082,30 @@ isolated content world `perch-agent`, which the page can neither see nor call. A
 `browser.own-scripts.v1` (the native one) runs only the page script it ships: the core sends it the verb and the
 script's JSON call (`args.call`), never code, and it refuses `bad_request` a call that does not fit the verb; a page with no live view answers
 `page_not_shown` and no view is made for it. The script never reads cookies, storage or secret fields' values, and
-the core drops them again. Output is capped (snapshot 256 KiB, text 64 KiB) and refused rather than cut, links are
+the core drops them again. A `snapshot` or `text` shows about 20,000 characters and is cut and marked past that, never
+refused for its size (`console` and `network` print all that was kept, up to 256 KiB): `complete: false`, what was left out by kind and the next command. A cut `snapshot` shows the focused control, an
+open dialog, the controls and headings, then the rest while there is room; `--find` keeps matches with their row, and
+`--full` writes the whole to `~/.perch/browser-reads/` (this user only, 24 h). Links are
 redacted, and everything is wrapped in the shared untrusted envelope (`untrusted.rs`, which computer use reuses).
 Reading a page needs the person's grant for its origin (below); a picture or PDF that would show a frame the page
 cannot read (another origin) is refused with `needs_consent`, since no grant of the page's origin covers it. A picture that would show a typed card,
 one-time-code or shown password field answers `secret_field`. Each command is broadcast to
 viewers as `browser.activity`.
+
+**One answer shape for browser and computer use** (`agent_answer.rs`, pure, beside `untrusted.rs`, with no word of pages
+or apps in it; [DECISIONS](DECISIONS.md) 2026-12-02). A failure has `code`, one sentence, `sent` (`no`, `yes`, `unknown`:
+whether anything that can change the page or app was delivered), `retry` (`safe` only for `no`, else `look_first`),
+`next` (one command, always a read, made only of ids Perch checked) and, when the page has something to say, `shows`
+inside the envelope. An action told what to expect answers `expect`: `met`, `already_true` or `not_met`. The module also
+picks what a cut read of any tree shows. `mayHaveStarted` stays in the JSON for older callers.
+
+**Waits** (`perch browser wait --text|--gone|--ref|--url|--load`, and `--expect…` on every action). The core looks
+through the window's `text` read, every 250 ms and after 5 s every second, for 10 s by default and 120 s at most, with a
+read's grant for the site, the run and its Stops checked at every look; a page on a site without a grant is looked at
+again and nothing of it is told. Text is searched in what `text` shows; the page answers with the words around each
+match and the core looks again in the redacted words, so a wait cannot guess a secret one letter at a time. An action's
+condition is checked just before it too (`already_true`), and the action is not sent when that cannot be told; one that
+navigates counts only once the page moved, and what held before counts only in another document. The action is sent once whatever comes of the wait, and a Stop or a lost window during it answers `sent: yes`.
 
 **A page's console, requests and PDF** (`browser_agent/capture.rs` rules with `capture.js` and `console_hook.js`,
 native `browser/capture.rs`, `perch browser console|network|pdf`; capability `browser.capture.v1`, riding
@@ -1105,7 +1123,7 @@ only when the person turns on Settings > General > Browser (`browserWebInspector
 **Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
 viewers, answers and the sweep, `server/browser_agent.rs` actions; `perch browser open|goto|back|forward|reload|
 click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport|wait`; capability `agent.consent.v1`, shared
-with computer use; [DECISIONS](DECISIONS.md) 2026-11-30). Every verb but `tabs` and `wait` needs a grant held by the
+with computer use; [DECISIONS](DECISIONS.md) 2026-11-30). Every verb but `tabs` and `wait --shown` needs a grant held by the
 agent's run (one incarnation): every loopback page of the Workspace, or one origin; `upload` needs that grant and asks
 every time too, naming the file and the origin, and the file goes only to that origin. Without a grant the core holds
 a card for the run and target and sends it to every connection that watches consent (the signed app's window, below); the
@@ -1131,14 +1149,17 @@ activation (the stock toolbar acts on those). ponytail: typing in the address fi
 as the text input's change, which carries no gesture yet; it only sets the draft that Enter loads. An agent's `open` counts every page it opened
 until the person closes it, whether or not a window has made it yet. Actions go only to a window that says it `acts` (`browser.pages`); an
 older window only reads, and an action for its page answers `window_too_old`. Before acting the core asks the page
-`where` it is and refuses `expected_url_mismatch` (`--expect-url`) or `origin_changed` with `mayHaveStarted: false`;
+`where` it is and refuses `expected_url_mismatch` (`--expect-url`) or `origin_changed` with `sent: no`;
 `goto`, `back` and `forward` need a grant for the destination too (for `back` and `forward`, the entry in the
 window's own history, which `where` tells the core only; `no_history` when there is none, and the page must still be
 where it was asked about), and an agent's address is one every parser reads alike (no user name,
 backslash or escaped host, and an international host in its `xn--` form; its origin is written as WebKit's parser
 writes it, without a default port; the page script also checks it goes to the origin consent was asked for). A ref names an
-element listed in the run's own last snapshot of that document (`stale_ref`, `navigated`). A failure the window reports
-after it was handed the script says `mayHaveStarted: true`. The window refuses an action within 2 s of the person's own input to that page
+element the run was shown in that document, by any read (`stale_ref`, `navigated`), and the action sends along the role
+and name it was last shown with: the page compares them in the step that acts, and an element that reads something else
+does nothing and answers `stale_ref` with what it reads now and the one element that reads as it did. Only a window that
+says `browser.checks.v1` is sent an action on a ref or a wait that reads the page (`window_too_old`). A failure the window reports
+after it was handed the script says `sent: unknown`. The window refuses an action within 2 s of the person's own input to that page
 (`person_is_using_page`) and the core retries for up to 5 s. Actions, navigations included, run in `perch-agent`, which
 checks the address and origin in the same step; actions use the DOM's own events and say `synthetic: true` (a page that
 checks `isTrusted` may ignore them). Nothing calls `focus()`, since WebKit then hands the page the window's keyboard
@@ -1148,7 +1169,7 @@ Tab (`secret_field`). If a page's own script focuses something, at once or later
 a page an agent acted on keeps it only when the person gave it the keyboard since it last went without (a press in it,
 picking it, Enter in its bar; a scroll is use and gives nothing). Otherwise the key monitor hands a key meant for it to
 the window before AppKit delivers it, and the window takes the keyboard back on its next page event or frame.
-`type` and `select` check the field again before each write. `type` stops, saying `navigated` and `mayHaveStarted: true`, if a key it typed sent the page elsewhere. After an action the
+`type` and `select` check the field again before each write. `type` stops, saying `navigated` and `sent: unknown`, if a key it typed sent the page elsewhere. After an action the
 core waits at most 1 s, its snapshot included, for the page to settle and reports what changed (address, title, a download the window counted,
 new console errors, changed snapshot lines). `open` adds a browser tab through the shared tabs, split beside the
 agent's session when that is on screen, in a WebKit data store of its own that holds none of the person's logins; only

@@ -50,7 +50,9 @@ Phase 1 can start once the owner answers unresolved questions 1 and 3. Every oth
   Credential field values, URL fragments and secret query values are removed by the core, with tests.
 - **Explicit send stays.** Notes reach an agent only through the person's Send, or through the person's explicit
   Share for a pull by `perch browser notes` (CONTEXT-BRIDGE).
-- **No hidden panes.** Agent verbs never create a page view the person cannot see. The native budget of +100 MB per
+- **No hidden panes.** Agent verbs never create a page view the person cannot see. Since 2026-12-02 an agent's own page
+  may be live as a background tab (phase 10B): a normal tab in the strip with the agent's mark, which the person can open,
+  stop or close, never an invisible page. Every other page keeps the rule. The native budget of +100 MB per
   browser pane, returned within 5 s of the last pane closing, holds (DECISIONS 2026-11-15).
 - **No focus theft.** An agent typing into a page never takes the keyboard from the person's terminal or window
   (AGENTS.md; terminal input authority).
@@ -68,6 +70,12 @@ Phase 1 can start once the owner answers unresolved questions 1 and 3. Every oth
   isolate `PERCH_DB`, `PERCH_HOSTS`, `PERCHD_DIR`, `PERCH_SETTINGS` and WebKit storage, and never take focus.
 
 ## Decisions this plan needs
+
+**Owner answers, 2026-12-02:** every recommendation of [research-replace-playwright.md](research-replace-playwright.md):
+phases 10A to 10D below, in that order. An agent's page may work as a background tab (a normal tab, never an invisible
+page); one Allow may cover a Project's local pages until Perch quits; the browser takes computer use's five points first,
+in one shape with it; `open --fresh`; up to four pages per run if memory allows; method and status of a local page's own
+requests; no `eval` yet. See DECISIONS 2026-12-02.
 
 **Owner answers, 2026-12-01:** D4 yes, D5 yes, D7 yes; a consent answer needs the signed app (code-signature check now, a Keychain secret after notarization); a non-local picture over a closed shadow root is refused unless the card allows pictures of that site; no consent shortcuts. See DECISIONS 2026-12-01.
 
@@ -91,10 +99,11 @@ These approved decisions or contracts would change. Each needs the owner's yes b
 
 - Computer use (desktop control) in this plan: it has its own plan, `plans/261130-2136-computer-use/`. Browser verbs act
   on element refs, not coordinates.
-- Running arbitrary JavaScript: no `eval`, `exec` or DevTools passthrough for agents.
+- Running arbitrary JavaScript: no `eval`, `exec` or DevTools passthrough for agents (asked again and kept,
+  DECISIONS 2026-12-02).
 - Cookie, storage, clipboard, HTTP credential, extra header or request interception verbs.
 - Importing cookies from another browser (BROWSER-INTEGRATION boundary 5), browser extensions, a password vault.
-- Headless or offscreen pages for agents.
+- Headless or invisible pages for agents. A background tab of the agent's own is not one (phase 10B).
 - User-agent spoofing (Orca's clean and native identities).
 - Publishing pages (Orca's Share as artifact) and session recording.
 - Local HTML file preview in a browser tab (DECISIONS 2026-11-28).
@@ -105,12 +114,13 @@ These approved decisions or contracts would change. Each needs the owner's yes b
 ## Consent model
 
 The core decides; phase 2 holds the detail. A grant belongs to one agent run (the token's incarnation) and ends when
-the run ends. "Loopback" means `localhost`, `*.localhost`, `127.0.0.0/8` and `::1`.
+the run ends. One exception is approved and not built yet (phase 10B): the card's third answer allows a Project's local
+pages to every run of that Project until Perch quits. "Loopback" means `localhost`, `*.localhost`, `127.0.0.0/8` and `::1`.
 
 | What the agent does | Loopback page of its own workspace | Any other origin |
 |---|---|---|
-| First browser verb of the run | One card: "Let <agent> use browser pages in <workspace>?" (Local pages only, or Not now) | Same card |
-| Observe: `tabs`, `snapshot`, `text`, `shot`, `console`, `network`, `wait` | Allowed after that grant | Asks once per origin per run |
+| First browser verb of the run | One card: "Let <agent> use browser pages in <workspace>?" (Local pages only, or Not now; from phase 10B also "local pages in this Project until Perch quits") | Same card |
+| Observe: `tabs`, `snapshot`, `text`, `shot`, `console`, `network`, `wait` (`wait --shown` reads nothing and asks nothing) | Allowed after that grant | Asks once per origin per run |
 | Act: `open`, `goto`, `back`, `forward`, `reload`, `click`, `fill`, `type`, `press`, `select`, `check`, `hover`, `scroll`, `viewport` | Allowed after that grant | Asks once per origin per run |
 | Upload a local file into a page | Asks every time, naming the file and the origin | Same |
 | Type into a password, credit-card or one-time-code field | Allowed (test logins on a dev server) | Refused |
@@ -125,7 +135,8 @@ agent, with Stop, which revokes that run's grants at once.
 - Agent verbs act only on pages that have a live view, which a page gets the first time it is shown, as today.
 - `perch browser open` shows its new page beside the agent's tab when that tab is on screen. Otherwise the tab is
   added to the strip without a view, and verbs on it answer `page_not_shown` until the person shows it.
-- A run keeps at most 2 live pages it opened; a further `open` navigates its least recently used one instead.
+- A run keeps at most 2 live pages it opened; a further `open` navigates its least recently used one instead. Phase 10B
+  gives an opened page its view at once, as a background tab, and raises the cap to 4 if the memory probe allows it.
 - The phone's pictures are snapshots of the existing view, never a second view.
 - Checks: a fake-factory unit test proves an agent command on an unshown page creates no view, and
   `scripts/measure-native-memory.sh --apps native --states g,h` stays within budget.
@@ -143,7 +154,8 @@ agent, with Stop, which revokes that run's grants at once.
    covers each, and the network log never holds headers or bodies.
 5. An action on a non-loopback origin is refused until the person grants it; the grant ends with the run; Stop revokes
    it at once.
-6. No agent verb creates a view the person cannot see, and the memory probe stays within budget.
+6. No agent verb creates a view the person cannot see (from phase 10B: no view without a tab in the strip, and only for
+   the agent's own pages), and the memory probe stays within budget.
 7. In Design mode the person picks three elements, writes a note on each, draws on one picture and sends all three in
    one Context Bridge packet. Claude gets it directly; other agents get it as D3 decides. Nothing reaches an agent
    before the person's Send or Share.
@@ -153,6 +165,9 @@ agent, with Stop, which revokes that run's grants at once.
 10. With D4 approved, a phone shows an agent's page actions and pictures and can answer a consent card.
 11. An agent on an authorized real remote Linux host drives a desktop page of its remote workspace. A loopback or
     localhost SSH run is a regression, not this evidence (ROADMAP item 1).
+12. With phase 10A, an agent fills a form and waits for its result in one call per step with no loop of its own; a page of
+    any size answers a first read of about 20,000 characters that says what it left out; every failure says whether
+    anything was sent, whether a retry is safe and one read-only next command; and a ref whose control changed does nothing.
 
 ## Phases
 
@@ -167,6 +182,14 @@ agent, with Stop, which revokes that run's grants at once.
 | 7 | [Remote hosts](phase-07-remote-hosts.md) | 20h | 2 | question 7 for 7B | pending |
 | 8 | [Everyday browser and profiles](phase-08-everyday-browser-and-profiles.md) | 24h | 2 for profiles; slices otherwise independent | D7 | done |
 | 9 | [Docs and decisions](phase-09-docs-and-decisions.md) | 4h | each phase | none | pending |
+| 10A | [Waits, small reads and one error shape](phase-10a-waits-small-reads-errors.md) | 5 to 7 days | 2, 3 | none | done (2026-12-02) |
+| 10B | [Pages nobody is watching](phase-10b-background-pages.md) | 6 to 9 days | 10A | none | pending |
+| 10C | [Real input and dialogs](phase-10c-real-input-and-dialogs.md) | 1 day, then 5 to 7 | 10A | its own spike | pending |
+| 10D | [Local pages: requests, frames and styles](phase-10d-requests-frames-styles.md) | 5 to 7 days | 10A; 10B for tabs | none | pending |
+
+`perch browser do` (several steps in one call) is in no phase here: it is built together with `perch computer do`
+(`plans/261130-2136-computer-use/`, phase 4). 10A and computer use answer in one shape,
+`crates/perch-core/src/agent_answer.rs`.
 
 Comparison with Orca and T3 Code, row by row with sources: [comparison.md](comparison.md).
 
@@ -215,7 +238,7 @@ does T3 Code (`apps/desktop/src/preview/AnnotationStroke.ts`).
 - **Pages that detect automation.** Synthetic events have `isTrusted == false`. Reported per action; not hidden.
 - **One shared tab in two windows** has two views with separate state. A command goes to the view on screen, then the
   most recently focused; the answer names which window acted.
-- **Scope and weight.** Nine phases against a "Light" product. Each phase ships alone and leaves no view, process or
+- **Scope and weight.** Thirteen phases against a "Light" product. Each phase ships alone and leaves no view, process or
   dependency behind.
 
 ## Unresolved questions
@@ -225,7 +248,7 @@ does T3 Code (`apps/desktop/src/preview/AnnotationStroke.ts`).
 2. Is the consent default right: loopback pages after one grant per run, every other origin asked once per run, and
    reads on other origins asked too (not only actions)?
 3. Where should `perch browser open` put a page: beside the agent's tab (proposed), or as a background tab the
-   person shows?
+   person shows? Settled 2026-12-02: beside the agent's tab when someone views it, else a live background tab (phase 10B).
 4. D3: may Codex, Pi and OMP get direct send of browser notes (and other Context Bridge packets) through agent mail's
    transports?
 5. D4: may a phone see still pictures of desktop browser pages and answer browser consent cards?
@@ -233,4 +256,4 @@ does T3 Code (`apps/desktop/src/preview/AnnotationStroke.ts`).
 7. Phase 7B: build the remote dev-server tunnel (macOS 14 and later only), or keep manual `ssh -L` forwarding?
 8. D6: keep local HTML preview refused, or plan a core-served, sandboxed preview later?
 9. Should notes survive a core restart (SQLite, proposed), or live in the core's memory only?
-10. Is 2 live agent-opened pages per run the right cap?
+10. Is 2 live agent-opened pages per run the right cap? Settled 2026-12-02: up to 4 with phase 10B, if memory allows.

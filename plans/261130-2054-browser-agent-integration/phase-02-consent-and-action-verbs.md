@@ -11,6 +11,12 @@ dependencies: [1]
 
 Status: done, approved by the lead's round 15 check (one nit, fixed in 7a2593cc), and main merged in f82d3d57. Rounds 11 to 14 were fixed as recorded in the report. Typing in a mod's address field stays a follow-up. 2026-12-01
 
+Changed since by the owner (DECISIONS 2026-12-02), and built in later phases, not here: a third answer on the card that
+allows a Project's local pages until Perch quits, an agent's page as a background tab, and up to four pages per run
+([10B](phase-10b-background-pages.md)); waits, one failure shape and the check of a ref's role and name before acting
+([10A](phase-10a-waits-small-reads-errors.md)); the trusted-input spike this phase planned and did not run
+([10C](phase-10c-real-input-and-dialogs.md)).
+
 Agents can navigate and act on pages after the person's grant, without taking the person's keyboard, and every action
 reports what it changed.
 

@@ -1078,6 +1078,7 @@ pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) ->
             perch_core::browser_agent::capture::CAPABILITY,
             perch_core::browser_agent::ACT_CAPABILITY,
             perch_core::browser_agent::OWN_SCRIPTS_CAPABILITY,
+            perch_core::browser_agent::CHECKS_CAPABILITY,
         ],
     })
 }

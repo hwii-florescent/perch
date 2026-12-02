@@ -4,7 +4,7 @@ title: "Docs and decisions"
 status: pending
 priority: P2
 effort: "4h"
-dependencies: [each phase]
+dependencies: [each phase, 10A to 10D included]
 ---
 
 # Phase 9: Docs and decisions

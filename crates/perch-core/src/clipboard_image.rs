@@ -107,7 +107,7 @@ pub fn stage(data: &[u8], extension: &str) -> io::Result<PathBuf> {
 }
 
 /// `stage` into `~/.perch/<folder>/` instead, with the same 24 h sweep: a browser page's picture
-/// (`browser-shots`, `perch browser shot`) or PDF (`browser-pdfs`). The extension is Perch's own, never a
+/// (`browser-shots`, `perch browser shot`), PDF (`browser-pdfs`) or whole text (`browser-reads`, `--full`). The extension is Perch's own, never a
 /// client's: only `stage` takes one from outside, and sanitizes it.
 pub fn stage_in(folder: &str, data: &[u8], extension: &'static str) -> io::Result<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());

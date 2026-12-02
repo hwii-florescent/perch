@@ -227,6 +227,10 @@ actions for every driver, so the Codex row is OpenAI's tool without OpenAI's age
 
 ## What Perch should take
 
+Items 1, 2 and the failure fields are built, for `perch browser` first, in `crates/perch-core/src/agent_answer.rs`
+(2026-12-02): computer use takes `Sent`, `failure`, `Expected`, `Cut`, `first_read` and `find` from there as they are, and
+adds only its own codes.
+
 Cost is extra work on top of the plan, as a rough estimate. "Decision" says whether it changes something the owner approved.
 
 | # | Take | From | Phase | Cost | Decision |

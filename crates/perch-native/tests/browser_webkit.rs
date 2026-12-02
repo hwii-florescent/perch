@@ -5,7 +5,8 @@
 //! the page and leaves typing to it, Design mode's picker takes every mouse event over the page (which sees none) and
 //! picks the element under a press with its details and picture, a press beside the page takes the keyboard back, and
 //! closing the last page ends its WebContent process. An agent's `fill` and `click` send a form without moving the
-//! window's first responder, and a page an agent opened keeps none of the person's cookies. The fixture's console,
+//! window's first responder, its waits see text come, an element go and a button become enabled, a click on a button
+//! that reads something else does nothing, a very large page is read in part, and a page an agent opened keeps none of the person's cookies. The fixture's console,
 //! requests and PDF are read as agents read them (its error, its 404 with the token redacted and no headers, the main
 //! document's status and a failed load). Everyday browsing: a page opens no popup without a click; a popup becomes a
 //! tab of its opener's workspace, keeps `window.opener` and may close itself, or closes when sent straight to a file
@@ -433,7 +434,13 @@ mod probe {
                                 && raw.contains("a@b.test"),
                         );
                         let answer1 = rules::check_answer(&first).unwrap();
-                        let lines1 = rules::render(&rules::check_snapshot(&answer1).unwrap());
+                        let lines = |answer: &rules::Answer| -> Vec<String> {
+                            rules::render(&rules::check_snapshot(answer).unwrap(), false)
+                                .into_iter()
+                                .map(|(_, line)| line)
+                                .collect()
+                        };
+                        let lines1 = lines(&answer1);
                         println!("browser_webkit: snapshot\n{}", lines1.join("\n"));
                         check(
                             "the password field is listed as secret",
@@ -459,7 +466,7 @@ mod probe {
                             &answer(&mut rx, &pages, &exec, "s2").await.unwrap(),
                         )
                         .unwrap();
-                        let lines2 = rules::render(&rules::check_snapshot(&second).unwrap());
+                        let lines2 = lines(&second);
                         let refs = |lines: &[String]| {
                             lines
                                 .iter()
@@ -488,13 +495,12 @@ mod probe {
                                 script(json!({ "verb": "text" }), None).as_deref(),
                             )
                             .unwrap();
-                        let text = rules::check_text(
+                        let (text, _) = rules::check_text(
                             &rules::check_answer(
                                 &answer(&mut rx, &pages, &exec, "t1").await.unwrap(),
                             )
                             .unwrap(),
-                        )
-                        .unwrap();
+                        );
                         check(
                             "the page's own world cannot see Perch's script",
                             text.contains("page world sees only its element, recorder undefined"),
@@ -668,7 +674,7 @@ mod probe {
                             .unwrap();
                         let console = answer(&mut rx, &pages, &exec, "c1").await.expect("a console");
                         let console = rules::capture::check_console(&rules::check_answer(&console).unwrap()).unwrap();
-                        let text = reply.console(&console, false).unwrap()["text"].as_str().unwrap().to_string();
+                        let text = reply.console(console.clone(), &rules::Request::default()).unwrap()["text"].as_str().unwrap().to_string();
                         println!("browser_webkit: console\n{text}");
                         check(
                             "console lists the page's error and the exception it threw",
@@ -804,11 +810,162 @@ mod probe {
                                 (read["error"] == json!("origin_changed")) == refused,
                             );
                         }
+                        // As the core sends it: a ref goes with the document and the reading this snapshot showed.
+                        let said = |reference: &serde_json::Value| {
+                            let node = seen["nodes"].as_array().into_iter().flatten().find(|n| n["ref"] == *reference)?;
+                            Some(rules::Said {
+                                role: node["role"].as_str()?.into(),
+                                name: node["name"].as_str()?.into(),
+                            })
+                        };
                         let acting = |body: serde_json::Value| {
-                            rules::action_script(&rules::parse_request(&body).unwrap(), Some(&doc), &origin, None, true, None)
+                            let said = said(&body["ref"]);
+                            let seen = said.as_ref().map(|said| (doc.as_str(), said));
+                            rules::action_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, true, None)
                         };
                         // What the core sends a window that runs only the script it ships: the call, never code.
                         let none = |script: Option<String>| json!({ "call": rules::call_of(&script.unwrap()).unwrap() });
+                        // Waits, and the check of what a ref reads, in a part added to the page and taken out again.
+                        let mut asked = 0;
+                        macro_rules! ask {
+                            ($verb:expr, $script:expr) => {{
+                                asked += 1;
+                                let id = format!("q{asked}");
+                                pages.borrow_mut().command(&key, &id, $verb, Some(&$script)).unwrap();
+                                answer(&mut rx, &pages, &exec, &id).await.expect("answered")
+                            }};
+                        }
+                        macro_rules! run {
+                            ($js:expr) => {
+                                ask!("text", format!("(() => {{ {}; return JSON.stringify({{ ok: true, clicks: window.__clicks }}); }})()", $js))
+                            };
+                        }
+                        // One look as the core's wait takes it, and how long it took to hold.
+                        macro_rules! held {
+                            ($condition:expr, $said:expr) => {{
+                                let condition: rules::Condition = $condition;
+                                let said: Option<&rules::Said> = $said;
+                                let started = Instant::now();
+                                loop {
+                                    let raw = ask!("text", rules::until_script(&condition, Some(doc.as_str()), said));
+                                    if rules::check_look(&raw, &condition).unwrap().holds {
+                                        break Some(started.elapsed());
+                                    }
+                                    if started.elapsed() > Duration::from_secs(3) {
+                                        break None;
+                                    }
+                                    pause(50).await;
+                                }
+                            }};
+                        }
+                        run!("window.__clicks = []; const at = document.createElement('div'); at.id = 'probe'; \
+                              at.innerHTML = '<ul><li>Blue mug <button>Delete</button></li><li>Red mug <button>Remove</button></li></ul>\
+                              <select id=closed><option>Loading</option></select><div id=words>Show more</div>\
+                              <button id=late disabled>Pay</button><p id=going>Saving</p><a href=\"/x?token=s3cret\">https://a.test/cb?token=s3cret</a>'; \
+                              document.body.append(at); \
+                              for (const b of at.querySelectorAll('button')) b.addEventListener('click', () => window.__clicks.push(b.textContent))");
+                        let fresh = rules::check_answer(&ask!("snapshot", script(json!({ "verb": "snapshot" }), Some(&doc)).unwrap())).unwrap();
+                        let nodes = rules::check_snapshot(&fresh).unwrap();
+                        let named = |name: &str| {
+                            let node = nodes.iter().rev().find(|node| node.name.contains(name)).expect("in the snapshot");
+                            (node.reference.clone(), node.said())
+                        };
+                        run!("setTimeout(() => document.getElementById('late').insertAdjacentHTML('afterend', '<p>Your Order\\n   placed!</p>'), 400)");
+                        let placed = held!(rules::Condition::Text("order placed".into()), None);
+                        println!("browser_webkit: a wait for text held after {placed:?}");
+                        check(
+                            "a wait finds text that comes later, in any case and spacing",
+                            placed.is_some_and(|took| took > Duration::from_millis(250)),
+                        );
+                        check(
+                            "a wait does not try a secret in an address on the page",
+                            held!(rules::Condition::Text("token=s3".into()), None).is_none(),
+                        );
+                        let (going, said_going) = named("Saving");
+                        let gone = rules::Condition::Gone(going);
+                        let there = rules::check_look(&ask!("text", rules::until_script(&gone, Some(doc.as_str()), Some(&said_going))), &gone).unwrap();
+                        run!("setTimeout(() => document.getElementById('going').remove(), 300)");
+                        check(
+                            "a wait sees an element go",
+                            !there.holds && held!(gone, Some(&said_going)).is_some(),
+                        );
+                        let (late, said_late) = named("Pay");
+                        run!("setTimeout(() => { document.getElementById('late').disabled = false; }, 400)");
+                        check(
+                            "a wait sees a button become enabled",
+                            held!(rules::Condition::Ref(late), Some(&said_late)).is_some_and(|took| took > Duration::from_millis(250)),
+                        );
+                        let (option, said_option) = named("Loading");
+                        let option = rules::Condition::Gone(option);
+                        let there = rules::check_look(&ask!("text", rules::until_script(&option, Some(doc.as_str()), Some(&said_option))), &option).unwrap();
+                        run!("document.querySelector('#closed option').textContent = 'Blue'");
+                        check(
+                            "an option of a closed select is there until it changes",
+                            !there.holds && held!(option, Some(&said_option)).is_some(),
+                        );
+                        // The list reuses its rows: the first row's button is another one's now.
+                        let (delete, said_delete) = named("Delete");
+                        let (remove, said_remove) = named("Remove");
+                        let click = |reference: &str, said: &rules::Said| {
+                            let request = rules::parse_request(&json!({ "verb": "click", "ref": reference })).unwrap();
+                            rules::action_script(&request, Some((doc.as_str(), said)), &origin, None, true, None).unwrap()
+                        };
+                        let (words, said_words) = named("Show more");
+                        run!("document.getElementById('words').addEventListener('click', () => window.__clicks.push('words'), { once: true })");
+                        let on_words = ask!("click", click(&words, &said_words));
+                        check(
+                            "a click on words goes to the element they are in",
+                            on_words["ok"] == json!(true) && run!("")["clicks"] == json!(["words"]),
+                        );
+                        run!("window.__clicks = []");
+                        run!("const [a, b] = document.querySelectorAll('#probe li button'); a.textContent = 'Remove'; b.textContent = 'Delete'");
+                        let changed = ask!("click", click(&delete, &said_delete));
+                        let renamed = rules::Renamed::of(&changed);
+                        check(
+                            "a click on a button that reads something else does nothing and names the one like it",
+                            changed["error"] == json!("stale_ref")
+                                && changed["mayHaveStarted"] == json!(false)
+                                && renamed == Some(rules::Renamed { now: Some(said_remove.clone()), same: Some(remove.clone()) })
+                                && run!("")["clicks"] == json!([]),
+                        );
+                        let gone = ask!("text", rules::page_script(&json!({ "verb": "text" })));
+                        check("and the page still answers", gone["ok"] == json!(true));
+                        let clicked = ask!("click", click(&remove, &said_delete));
+                        check(
+                            "the one it named takes the click",
+                            clicked["ok"] == json!(true) && run!("")["clicks"] == json!(["Delete"]),
+                        );
+                        run!("document.querySelectorAll('#probe li button')[1].remove()");
+                        let went = ask!("click", click(&remove, &said_delete));
+                        check(
+                            "with none like it left, none is named",
+                            went["error"] == json!("stale_ref") && rules::Renamed::of(&went).is_none(),
+                        );
+                        run!("document.getElementById('probe').innerHTML = '<ul><li><p><button>Deep</button></p></li></ul><fieldset disabled><button>Pay</button></fieldset>'");
+                        let few = rules::check_answer(&ask!("snapshot", script(json!({ "verb": "snapshot", "interactive": true, "depth": 1 }), Some(&doc)).unwrap())).unwrap();
+                        let few = rules::check_snapshot(&few).unwrap();
+                        let has = |name: &str, state: &str| few.iter().any(|n| n.role == "button" && n.name == name && (state.is_empty() || n.states.iter().any(|s| s == state)));
+                        check("--interactive counts its levels in controls", has("Deep", ""));
+                        check("a button in a disabled fieldset is listed as disabled", has("Pay", "disabled") && !has("Deep", "disabled"));
+                        // A page past what is read at once: read in part, and it says so.
+                        run!("document.getElementById('probe').innerHTML = Array.from({ length: 30000 }, (_, i) => '<p>Line ' + i + ' of a long page</p>').join('')");
+                        let started = Instant::now();
+                        let large = rules::check_answer(&ask!("snapshot", script(json!({ "verb": "snapshot" }), Some(&doc)).unwrap())).unwrap();
+                        let large_nodes = rules::check_snapshot(&large).unwrap();
+                        let (text, more) = rules::check_text(&rules::check_answer(&ask!("text", script(json!({ "verb": "text" }), None).unwrap())).unwrap());
+                        println!("browser_webkit: a large page gave {} nodes and {} characters in {:?}", large_nodes.len(), text.len(), started.elapsed());
+                        check(
+                            "a very large page is read in part and says there is more",
+                            rules::unread(&large, false) && large_nodes.len() > 1000 && more && text.len() > 100_000,
+                        );
+                        run!("document.getElementById('probe').insertAdjacentHTML('beforeend', '<button>Submit it all</button>')");
+                        let controls = rules::check_answer(&ask!("snapshot", script(json!({ "verb": "snapshot", "interactive": true }), Some(&doc)).unwrap())).unwrap();
+                        check(
+                            "the controls of a very large page are all read",
+                            !rules::unread(&controls, false)
+                                && rules::check_snapshot(&controls).unwrap().iter().any(|node| node.name == "Submit it all"),
+                        );
+                        run!("document.getElementById('probe').remove()");
                         // Shift+Tab with no focus of the agent's yet goes to the last element, as a browser's does.
                         let listen = "(document.addEventListener('focus', (e) => { window.__focused = e.target.localName; }, true), JSON.stringify({ ok: true }))";
                         pages.borrow_mut().command(&key, "t1", "text", Some(listen)).unwrap();
@@ -863,7 +1020,9 @@ mod probe {
                         pages.borrow_mut().command(&key, "s1", "text", Some(&secret(true))).unwrap();
                         answer(&mut rx, &pages, &exec, "s1").await.expect("the field made secret");
                         let remote = |body: serde_json::Value| {
-                            rules::action_script(&rules::parse_request(&body).unwrap(), Some(&doc), &origin, None, false, None)
+                            let said = said(&body["ref"]);
+                            let seen = said.as_ref().map(|said| (doc.as_str(), said));
+                            rules::action_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, false, None)
                         };
                         pages
                             .borrow_mut()

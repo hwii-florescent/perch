@@ -12,14 +12,17 @@
 //!
 //! An action checks where the page is (`where`, and `--expect-url`), waits out the person's own use of the page (the
 //! window refuses an action within `QUIET` of their input; the core retries for `QUIET_WAIT`), runs once, then waits
-//! for the page to settle and reports what changed. `open` adds a tab through the shared tabs, beside the agent's
+//! for the result it was told to expect ([`watch`]) or for the page to settle, and reports what changed. The element of
+//! its ref must still read as this run was last shown it ([`Seen::shown`]), which the page checks in the step that acts.
+//! `wait` looks for the same conditions, through the window's `text` read, with a read's consent at every look. `open` adds a tab through the shared tabs, beside the agent's
 //! own tab when someone views it.
 
 use super::agent_consent::Consent;
 use super::*;
+use crate::agent_answer::{Expected, Sent};
 use crate::agent_consent::{self as consent, Class, Field, Question};
 use crate::agent_identity::AgentIdentity;
-use crate::browser_agent::{self as rules, Refusal, Verb};
+use crate::browser_agent::{self as rules, Condition, Refusal, Said, Verb};
 use crate::protocol::BrowserPageReport;
 use axum::response::Response;
 use axum::Json;
@@ -56,6 +59,8 @@ struct Window {
     capture: bool,
     /// The window runs only the page script it ships (`browser.own-scripts.v1`): it is sent the call, never code.
     own_scripts: bool,
+    /// Its page script checks what a ref reads and looks for what a wait names (`browser.checks.v1`).
+    checks: bool,
 }
 
 struct Waiting {
@@ -63,13 +68,21 @@ struct Waiting {
     reply: oneshot::Sender<Result<Value, String>>,
 }
 
-/// This run's last snapshot of a page: its document, the options it was taken with, and its lines.
+/// What this run was shown of a page's document.
 struct Seen {
     doc: String,
-    options: String,
-    lines: Vec<String>,
+    /// The options and lines of its last snapshot, which `--changes` and an action's effects compare with; `None` when
+    /// it was too large to keep (`rules::KEPT_MAX`).
+    last: Option<(String, Vec<String>)>,
+    /// Every ref it was shown of this document, by any read, and how that ref last read.
+    shown: HashMap<String, Said>,
+    /// The ones before those, once there were `SHOWN_MAX`.
+    older: HashMap<String, Said>,
     at: u64,
 }
+
+/// Once this many refs of one document are remembered, the next ones start anew and the ones before those go.
+const SHOWN_MAX: usize = 50_000;
 
 /// Most remembered snapshots; the oldest goes first.
 const SEEN_MAX: usize = 256;
@@ -111,6 +124,7 @@ struct Target {
     acts: bool,
     /// The window builds the page script itself from its call (`rules::OWN_SCRIPTS_CAPABILITY`).
     own_scripts: bool,
+    checks: bool,
     /// The agent's session the command is for: a window that saw it stopped runs nothing of it.
     session: Option<String>,
 }
@@ -195,6 +209,8 @@ impl Registry {
                     acts,
                     capture: has(rules::capture::CAPABILITY),
                     own_scripts: has(rules::OWN_SCRIPTS_CAPABILITY),
+                    // A window that runs the script the core sends it runs the one that checks.
+                    checks: has(rules::CHECKS_CAPABILITY) || !has(rules::OWN_SCRIPTS_CAPABILITY),
                 },
             )
             .is_none();
@@ -405,6 +421,7 @@ impl Registry {
             out: window.out.clone(),
             acts: window.acts,
             own_scripts: window.own_scripts,
+            checks: window.checks,
             session: None,
         })
     }
@@ -483,7 +500,7 @@ impl Registry {
         };
         match tokio::time::timeout(timeout, answer).await {
             Ok(Ok(Ok(value))) => Ok(value),
-            Ok(Ok(Err(code))) => Err(rules::window_refusal(&code, None)),
+            Ok(Ok(Err(code))) => Err(rules::window_refusal(&code)),
             Ok(Err(_)) => Err(unconfirmed("the window closed before it answered")),
             Err(_) => Err(unconfirmed(&format!(
                 "the window did not answer within {} seconds",
@@ -501,19 +518,15 @@ impl Registry {
             .map(|seen| seen.doc.clone())
     }
 
-    /// The document of this run's last snapshot of `page`, when it listed `reference`.
-    fn seen_ref(&self, run: &str, page: &str, reference: &str) -> Option<String> {
+    /// The document `reference` was shown to this run in, and how it read then.
+    fn seen_ref(&self, run: &str, page: &str, reference: &str) -> Option<(String, Said)> {
         let inner = self.0.lock().unwrap();
-        let listed = format!("{reference} ");
-        inner
-            .seen
-            .get(&(run.to_string(), page.to_string()))
-            .filter(|seen| {
-                seen.lines
-                    .iter()
-                    .any(|line| line.trim_start().starts_with(&listed))
-            })
-            .map(|seen| seen.doc.clone())
+        let seen = inner.seen.get(&(run.to_string(), page.to_string()))?;
+        let said = seen
+            .shown
+            .get(reference)
+            .or_else(|| seen.older.get(reference))?;
+        Some((seen.doc.clone(), said.clone()))
     }
 
     /// This run's last snapshot of `page`, when it was of the same document taken with the same options.
@@ -522,17 +535,18 @@ impl Registry {
         inner
             .seen
             .get(&(run.to_string(), page.to_string()))
-            .filter(|seen| seen.doc == doc && seen.options == options)
-            .map(|seen| seen.lines.clone())
+            .filter(|seen| seen.doc == doc)
+            .and_then(|seen| seen.last.as_ref())
+            .filter(|(with, _)| with == options)
+            .map(|(_, lines)| lines.clone())
     }
 
     /// This run's last snapshot of `page`: its document, options and lines.
     fn seen(&self, run: &str, page: &str) -> Option<(String, String, Vec<String>)> {
         let inner = self.0.lock().unwrap();
-        inner
-            .seen
-            .get(&(run.to_string(), page.to_string()))
-            .map(|seen| (seen.doc.clone(), seen.options.clone(), seen.lines.clone()))
+        let seen = inner.seen.get(&(run.to_string(), page.to_string()))?;
+        let (options, lines) = seen.last.clone()?;
+        Some((seen.doc.clone(), options, lines))
     }
 
     /// Where `run`'s next `open` goes: a new page's key, or (at `OPEN_MAX` live pages) the least recently used one's,
@@ -636,24 +650,39 @@ impl Registry {
         (!pages.is_empty()).then(|| pages.contains(&true))
     }
 
-    /// Keeps this run's newest snapshot of `page` and returns the lines of the one before it, when that was of the
-    /// same document taken with the same options (else a diff would only list noise).
-    /// ponytail: a fixed number of remembered snapshots, oldest out; tie them to a run's end if runs ever pile up.
+    /// Keeps what this run was just shown of `page`: the refs (with those it was shown before of the same document), and
+    /// with `last` the options and lines of the snapshot they came from.
+    /// ponytail: a fixed number of remembered pages, oldest out; tie them to a run's end if runs ever pile up.
     fn remember(
         &self,
         run: &str,
         page: &str,
         doc: &str,
-        options: String,
-        lines: Vec<String>,
-    ) -> Option<Vec<String>> {
+        last: Option<(String, Vec<String>)>,
+        shown: impl IntoIterator<Item = (String, Said)>,
+    ) {
         let mut inner = self.0.lock().unwrap();
         let key = (run.to_string(), page.to_string());
-        let before = inner
+        let mut seen = inner
             .seen
             .remove(&key)
-            .filter(|seen| seen.doc == doc && seen.options == options)
-            .map(|seen| seen.lines);
+            .filter(|seen| seen.doc == doc)
+            .unwrap_or_else(|| Seen {
+                doc: doc.to_string(),
+                last: None,
+                shown: HashMap::new(),
+                older: HashMap::new(),
+                at: 0,
+            });
+        if seen.shown.len() >= SHOWN_MAX {
+            seen.older = std::mem::take(&mut seen.shown);
+        }
+        if let Some((options, lines)) = last {
+            let size: usize = lines.iter().map(String::len).sum();
+            seen.last = (size <= rules::KEPT_MAX).then_some((options, lines));
+        }
+        seen.shown.extend(shown);
+        seen.at = now_millis();
         if inner.seen.len() >= SEEN_MAX {
             if let Some(oldest) = inner
                 .seen
@@ -664,16 +693,7 @@ impl Registry {
                 inner.seen.remove(&oldest);
             }
         }
-        inner.seen.insert(
-            key,
-            Seen {
-                doc: doc.to_string(),
-                options,
-                lines,
-                at: now_millis(),
-            },
-        );
-        before
+        inner.seen.insert(key, seen);
     }
 }
 
@@ -761,7 +781,7 @@ fn status(code: &str) -> StatusCode {
         "too_large" | "picture_too_large" | "pdf_too_large" | "file_too_large" => {
             StatusCode::PAYLOAD_TOO_LARGE
         }
-        "unconfirmed" => StatusCode::GATEWAY_TIMEOUT,
+        "unconfirmed" | "wait_timeout" => StatusCode::GATEWAY_TIMEOUT,
         "window_gone" => StatusCode::SERVICE_UNAVAILABLE,
         "engine_unavailable" | "engine_error" | "no_picture" | "no_pdf" => StatusCode::BAD_GATEWAY,
         _ => StatusCode::CONFLICT,
@@ -978,13 +998,11 @@ pub(super) async fn agent_browser(
     };
     match run(&ctx, identity, body).await {
         Ok(value) => Json(value).into_response(),
-        Err(refusal) => {
-            let mut body = json!({ "error": refusal.message, "code": refusal.code });
-            if let Some(started) = refusal.may_have_started {
-                body["mayHaveStarted"] = json!(started);
-            }
-            (status(refusal.code), Json(body)).into_response()
-        }
+        Err(refusal) => (
+            status(refusal.code),
+            Json(refusal.json(body["page"].as_str().filter(|page| rules::is_page_id(page)))),
+        )
+            .into_response(),
     }
 }
 
@@ -1057,7 +1075,7 @@ async fn consent_for(
 
 /// The page moved to an origin this run has no grant for since Perch checked it.
 fn origin_changed() -> Refusal {
-    rules::window_refusal("origin_changed", None)
+    rules::window_refusal("origin_changed")
 }
 
 /// The window is an older Perch, without the quiet window, the keyboard guard or agents' pages.
@@ -1065,6 +1083,22 @@ fn too_old() -> Refusal {
     Refusal::new(
         "window_too_old",
         "the window showing this page is an older Perch that cannot act on pages safely, so nothing was done: update Perch",
+    )
+}
+
+/// The window's page script would drop what it is asked to check or wait for.
+fn cannot_check() -> Refusal {
+    Refusal::new(
+        "window_too_old",
+        "the window showing this page is an older Perch that cannot check what a ref reads or wait for a result, so nothing was done: update Perch",
+    )
+}
+
+/// The ref is not one this run was shown of the page's document.
+fn not_shown_ref() -> Refusal {
+    Refusal::new(
+        "stale_ref",
+        "that ref is not one you were shown of this page: take a snapshot, and use a ref it lists",
     )
 }
 
@@ -1102,7 +1136,12 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
             ));
         }
         Verb::Open => return open(ctx, identity, &request).await,
-        Verb::Wait => return wait_shown(ctx, identity, &request).await,
+        Verb::Wait => {
+            return match request.until.clone() {
+                Some(condition) => wait_until(ctx, identity, &request, &condition).await,
+                None => wait_shown(ctx, identity, &request).await,
+            }
+        }
         _ => {}
     }
     let capture = matches!(verb, Verb::Console | Verb::Network | Verb::Pdf);
@@ -1113,9 +1152,8 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     ctx.registry
         .touch(&identity.incarnation, &target.key, now_millis());
     if verb.acts() {
-        let value = act(ctx, identity, &request, verb, &target).await?;
-        activity(ctx, identity, &target.page, verb);
-        return Ok(value);
+        let done = || activity(ctx, identity, &target.page, verb);
+        return act(ctx, identity, &request, verb, &target, &done).await;
     }
     let stops = ctx.consent.table.stops(&identity.incarnation);
     consent_for(
@@ -1185,6 +1223,11 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     )?;
     // Told only once every check passed: the person's windows never show a read the core refused.
     activity(ctx, identity, &target.page, verb);
+    let mut value = value;
+    // An older core would leave these out without a word; the CLI tells by this.
+    if request.find.is_some() || request.errors || request.full {
+        value["narrowed"] = json!(true);
+    }
     Ok(value)
 }
 
@@ -1207,17 +1250,23 @@ async fn place(
     rules::check_place(&raw)
 }
 
-/// One action: consent, where the page is, the person's quiet, the action once, then what it changed.
+/// One action: consent, where the page is, the person's quiet, the action once, then what it changed. `done` is told
+/// as soon as the page did it, whatever comes of the wait for its result.
 async fn act(
     ctx: &Ctx<'_>,
     identity: &AgentIdentity,
     request: &rules::Request,
     verb: Verb,
     target: &Target,
+    done: &(dyn Fn() + Sync),
 ) -> Result<Value, Refusal> {
     let nothing = |refusal: Refusal| refusal.started(false);
     if !target.acts {
         return Err(nothing(too_old()));
+    }
+    let element = request.reference.as_deref().or(request.element.as_deref());
+    if !target.checks && (element.is_some() || request.until.is_some()) {
+        return Err(nothing(cannot_check()));
     }
     // A Stop (or the run's end) from here on stops this action, whatever is granted later.
     let stops = ctx.consent.table.stops(&identity.incarnation);
@@ -1276,7 +1325,7 @@ async fn act(
             };
             let entry = entry
                 .clone()
-                .ok_or_else(|| nothing(rules::window_refusal("no_history", None)))?;
+                .ok_or_else(|| nothing(rules::window_refusal("no_history")))?;
             if rules::origin(&entry).is_some() {
                 consent_for(ctx, identity, Class::Act, &entry, None, asks_in(target))
                     .await
@@ -1303,27 +1352,20 @@ async fn act(
     if verb == Verb::Upload && rules::origin(&before.url) != rules::origin(&target.url) {
         return Err(nothing(origin_changed()));
     }
-    // A ref names an element of this run's own last snapshot, of that document only.
-    let element = request.reference.as_deref().or(request.element.as_deref());
-    let doc = match element {
-        Some(reference) => Some(
-            ctx.registry
-                .seen_ref(&identity.incarnation, &target.page, reference)
-                .ok_or_else(|| {
-                    nothing(Refusal::new(
-                        "stale_ref",
-                        "that ref is not in your last snapshot of this page: take one, and use a ref it lists",
-                    ))
-                })?,
-        ),
+    // A ref names an element this run was shown, of that document only.
+    let shown = |reference: &str| {
+        ctx.registry
+            .seen_ref(&identity.incarnation, &target.page, reference)
+            .ok_or_else(|| nothing(not_shown_ref()))
+    };
+    let seen = element.map(shown).transpose()?;
+    let expected = match &request.until {
+        Some(condition) => Some((condition, condition.element().map(shown).transpose()?)),
         None => None,
     };
     if let Some(expected) = request.expect_url.as_deref() {
         if !rules::same_address(expected, &before.url) {
-            return Err(nothing(rules::window_refusal(
-                "expected_url_mismatch",
-                None,
-            )));
+            return Err(nothing(rules::window_refusal("expected_url_mismatch")));
         }
     }
     let origin = rules::origin(&before.url).unwrap_or_default();
@@ -1336,13 +1378,60 @@ async fn act(
     // Navigations too run in the page, so where it is and going elsewhere are one step.
     let script = rules::action_script(
         request,
-        doc.as_deref(),
+        seen.as_ref().map(|(doc, said)| (doc.as_str(), said)),
         &origin,
         expect_href,
         rules::is_loopback(&before.url),
         file,
     );
     let args = json!({ "ref": element, "url": request.url });
+    let still = || allowed() && ctx.host.run_live(&identity.incarnation);
+    // What holds before the action proves nothing after it, unless the page went to another document.
+    let mut held = false;
+    // Sent to the very address it is at, with a fragment, a page goes nowhere.
+    let stays = verb == Verb::Goto
+        && before.url.contains('#')
+        && request.url.as_deref() == Some(before.url.as_str());
+    let moves =
+        |condition: &Condition| !stays && (verb.navigates() || *condition == Condition::Load);
+    if let Some((condition, about)) = &expected {
+        let mut tries = 0;
+        let asks = **condition != Condition::Load && !blank;
+        while asks && tries < 2 {
+            tries += 1;
+            match look(
+                ctx,
+                target,
+                condition,
+                about.as_ref(),
+                rules::COMMAND_TIMEOUT,
+                &still,
+            )
+            .await
+            {
+                Ok(look) => {
+                    let grants = ctx.consent.table.grants(&identity.incarnation);
+                    held = look.holds && consent::covers(&grants, &look.url);
+                }
+                Err(refusal) if refusal.code == "engine_error" && tries == 1 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    continue;
+                }
+                // A page that cannot say is no reason not to leave it; staying in its document then proves nothing.
+                Err(refusal) if refusal.code != "stopped" && moves(condition) => held = true,
+                Err(refusal) => {
+                    return Err(nothing(window_lacks(
+                        ctx,
+                        identity,
+                        &target.url,
+                        None,
+                        refusal,
+                    )))
+                }
+            }
+            break;
+        }
+    }
     // The window refuses an action within `QUIET` of the person's input to the page; it is asked again until they
     // have been quiet, for at most `QUIET_WAIT`.
     let quiet_until = tokio::time::Instant::now() + rules::QUIET_WAIT;
@@ -1359,7 +1448,7 @@ async fn act(
                 args.clone(),
                 script.clone(),
                 rules::COMMAND_TIMEOUT,
-                &|| allowed() && ctx.host.run_live(&identity.incarnation),
+                &still,
             )
             .await
         {
@@ -1397,7 +1486,27 @@ async fn act(
             Ok(raw) => break raw,
         }
     };
-    let acted = rules::check_acted(&raw)?;
+    let acted = rules::check_acted(&raw).map_err(|refusal| {
+        let renamed = rules::Renamed::of(&raw).filter(|_| refusal.code == "stale_ref");
+        let (Some(renamed), Some(reference), Some((doc, said))) = (renamed, element, &seen) else {
+            return refusal;
+        };
+        // The agent is shown both, so both refs are now its to use.
+        ctx.registry.remember(
+            &identity.incarnation,
+            &target.page,
+            doc,
+            None,
+            [
+                renamed.now.clone().map(|now| (reference.to_string(), now)),
+                renamed.same.clone().map(|same| (same, said.clone())),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        renamed.explain(refusal, &before.url, reference, said)
+    })?;
+    done();
     // Where the page was as the script began; downloads only the window counts, from just before.
     let before = if acted.before.url.is_empty() {
         before
@@ -1407,8 +1516,34 @@ async fn act(
             ..acted.before.clone()
         }
     };
-    let (after, effects) = settle(ctx, identity, target, &before).await;
+    let mut outcome = None;
+    if let Some((condition, about)) = &expected {
+        outcome = Some(if held && !moves(condition) {
+            (Expected::AlreadyTrue, "")
+        } else {
+            let wait = Wait {
+                condition,
+                about: about.as_ref(),
+                since: moves(condition).then_some(&before),
+                timeout: request.wait_for(),
+                stops,
+            };
+            // Whatever ended the wait, the action was done.
+            match watch(ctx, identity, target, &wait).await {
+                Ok(None) => (Expected::Met, ""),
+                Ok(Some(why)) => (Expected::NotMet, why.code),
+                Err(refusal) => return Err(lost(refusal)),
+            }
+        });
+    }
+    let waited = matches!(outcome, Some((Expected::Met | Expected::NotMet, _)));
+    let (after, effects) = settle(ctx, identity, target, &before, waited).await;
     let after = after.unwrap_or_else(|| before.clone());
+    if held && after.doc == before.doc {
+        if let Some((outcome @ Expected::Met, _)) = &mut outcome {
+            *outcome = Expected::AlreadyTrue;
+        }
+    }
     let window = window_name(&target.window);
     let shown = consent::covers(&ctx.consent.table.grants(&identity.incarnation), &after.url);
     let reply = rules::Reply {
@@ -1417,11 +1552,195 @@ async fn act(
         url: if shown { &after.url } else { "" },
         title: if shown { &after.title } else { "" },
     };
-    let element = request.reference.as_deref().or(request.element.as_deref());
-    Ok(reply.acted(verb, element, Some(&acted), &effects, request.json))
+    Ok(reply.acted(verb, element, Some(&acted), &effects, outcome, request.json))
 }
 
-/// Waits up to `SETTLE` for the page to settle after an action and says what changed. Snapshot lines are compared
+/// A wait after an action ended without an answer to it: the action was done all the same.
+fn lost(refusal: Refusal) -> Refusal {
+    let why = match refusal.code {
+        "stopped" => "the person stopped you, or your run ended",
+        _ => "its page or window went away, or will not be read any more",
+    };
+    Refusal {
+        message: format!("the action was done, and then {why} before its result was seen"),
+        ..refusal
+    }
+    .sent(Sent::Yes)
+}
+
+/// One look of a wait, through the window's `text` read.
+async fn look(
+    ctx: &Ctx<'_>,
+    target: &Target,
+    condition: &Condition,
+    about: Option<&(String, Said)>,
+    timeout: std::time::Duration,
+    still: &(dyn Fn() -> bool + Sync),
+) -> Result<rules::Look, Refusal> {
+    let (doc, said) = about.map(|(doc, said)| (doc.as_str(), said)).unzip();
+    let script = rules::until_script(condition, doc, said);
+    let raw = ctx
+        .registry
+        .ask_if(target, "text", json!({}), Some(script), timeout, still)
+        .await?;
+    rules::check_look(&raw, condition)
+}
+
+/// What [`watch`] looks for, and until when.
+struct Wait<'a> {
+    condition: &'a Condition,
+    /// The document and reading of the element it is about.
+    about: Option<&'a (String, Said)>,
+    /// Counts only once the page is in another document or at another address than here.
+    since: Option<&'a rules::Place>,
+    timeout: std::time::Duration,
+    /// The run's Stops when it began: one more ends it.
+    stops: u64,
+}
+
+/// Looks until the condition holds (`None`) or its time is up (why it was not seen). An error ends it at once: a Stop, or
+/// a page that is gone. A page that is loading, does not answer, or passes through a site without a grant is looked at
+/// again; nothing is read there. A window that for a second has no Allow for the very site consent was checked for ends
+/// it: nothing in a wait asks the person again.
+async fn watch(
+    ctx: &Ctx<'_>,
+    identity: &AgentIdentity,
+    target: &Target,
+    wait: &Wait<'_>,
+) -> Result<Option<Refusal>, Refusal> {
+    use std::time::Duration;
+    let started = tokio::time::Instant::now();
+    let until = started + wait.timeout;
+    let still = || {
+        ctx.host.run_live(&identity.incarnation)
+            && ctx.consent.table.stops(&identity.incarnation) == wait.stops
+    };
+    let here = || {
+        let now = ctx
+            .registry
+            .target(&identity.workspace_id, Some(&target.page), false);
+        now.is_ok_and(|now| rules::origin(&now.url) == rules::origin(&target.url))
+    };
+    let mut lacking = None;
+    loop {
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        // A look is given a second even at the end, so a short wait still looks once.
+        let time = left.clamp(Duration::from_secs(1), rules::COMMAND_TIMEOUT);
+        let looked = look(ctx, target, wait.condition, wait.about, time, &still).await;
+        if !still() {
+            return Err(consent::Outcome::Stopped.refusal());
+        }
+        let why = match looked {
+            Ok(look) => {
+                let grants = ctx.consent.table.grants(&identity.incarnation);
+                let moved = wait
+                    .since
+                    .is_none_or(|before| look.doc != before.doc || look.url != before.url);
+                if !consent::covers(&grants, &look.url) {
+                    origin_changed()
+                } else if look.holds && moved {
+                    return Ok(None);
+                } else {
+                    Refusal::new(
+                        "wait_timeout",
+                        format!(
+                            "not within {} ms: {}",
+                            wait.timeout.as_millis(),
+                            wait.condition.what()
+                        ),
+                    )
+                }
+            }
+            // The element the condition needs is gone for good.
+            Err(refusal) if matches!(refusal.code, "stale_ref" | "navigated") => {
+                return Ok(Some(refusal))
+            }
+            Err(refusal)
+                if matches!(
+                    refusal.code,
+                    "origin_changed" | "engine_error" | "unconfirmed" | "no_window_grant"
+                ) =>
+            {
+                refusal
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        let now = tokio::time::Instant::now();
+        lacking = (why.code == "no_window_grant" && here()).then(|| lacking.unwrap_or(now));
+        let lacks = lacking.is_some_and(|since| now - since >= Duration::from_secs(1));
+        if now >= until || lacks {
+            return Ok(Some(why));
+        }
+        let pause = if now - started < Duration::from_secs(5) {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_secs(1)
+        };
+        tokio::time::sleep(pause.min(until - now)).await;
+    }
+}
+
+/// `wait --text | --gone | --ref | --url | --load`: a read that looks again until it finds what it waits for.
+async fn wait_until(
+    ctx: &Ctx<'_>,
+    identity: &AgentIdentity,
+    request: &rules::Request,
+    condition: &Condition,
+) -> Result<Value, Refusal> {
+    let mut target = ctx
+        .registry
+        .target(&identity.workspace_id, request.page.as_deref(), false)?;
+    target.session = Some(identity.session_id.clone());
+    if !target.checks {
+        return Err(cannot_check());
+    }
+    ctx.registry
+        .touch(&identity.incarnation, &target.key, now_millis());
+    let about = match condition.element() {
+        Some(reference) => Some(
+            ctx.registry
+                .seen_ref(&identity.incarnation, &target.page, reference)
+                .ok_or_else(not_shown_ref)?,
+        ),
+        None => None,
+    };
+    let stops = ctx.consent.table.stops(&identity.incarnation);
+    consent_for(
+        ctx,
+        identity,
+        Class::Observe,
+        &target.url,
+        None,
+        asks_in(&target),
+    )
+    .await?;
+    let began = tokio::time::Instant::now();
+    let wait = Wait {
+        condition,
+        about: about.as_ref(),
+        since: None,
+        timeout: request.wait_for(),
+        stops,
+    };
+    if let Some(why) = watch(ctx, identity, &target, &wait).await? {
+        // Where the page is by now: only that site's grants are in question.
+        let at = ctx
+            .registry
+            .target(&identity.workspace_id, Some(&target.page), false)
+            .map_or_else(|_| target.url.clone(), |target| target.url);
+        return Err(window_lacks(ctx, identity, &at, None, why));
+    }
+    activity(ctx, identity, &target.page, Verb::Wait);
+    let took = began.elapsed().as_millis() as u64;
+    Ok(if request.json {
+        json!({ "page": target.page, "met": true, "waitedMs": took })
+    } else {
+        json!({ "page": target.page, "text": format!("Page {}: {} (after {took} ms).", target.page, condition.what()) })
+    })
+}
+
+/// Waits up to `SETTLE` for the page to settle after an action (a moment only, when a wait for its result was just done:
+/// `waited`) and says what changed. Snapshot lines are compared
 /// when this run's last snapshot was of the document the page shows now. A page that moved to an origin this run has
 /// no grant for is named by origin only.
 async fn settle(
@@ -1429,11 +1748,14 @@ async fn settle(
     identity: &AgentIdentity,
     target: &Target,
     before: &rules::Place,
+    waited: bool,
 ) -> (Option<rules::Place>, rules::Effects) {
     let mut after = None;
     let started = tokio::time::Instant::now();
-    for step in [250u64, 250, 500] {
-        tokio::time::sleep(std::time::Duration::from_millis(step)).await;
+    // The last quarter of `SETTLE` is for the snapshot that tells what changed.
+    let steps: &[u64] = if waited { &[50] } else { &[250, 250, 250] };
+    for step in steps {
+        tokio::time::sleep(std::time::Duration::from_millis(*step)).await;
         let left = rules::SETTLE.saturating_sub(started.elapsed());
         if left.is_zero() {
             break;
@@ -1488,6 +1810,8 @@ async fn settle(
                 .await
                 .ok()
                 .and_then(|raw| rules::check_answer(&raw).ok())
+                // Read only in part, it does not tell what changed.
+                .filter(|answer| !rules::unread(answer, false))
                 // As granted when it answers: lines read after a Stop are not the agent's.
                 .filter(|answer| {
                     answer.doc == doc
@@ -1499,19 +1823,26 @@ async fn settle(
                 })
                 .and_then(|answer| rules::check_snapshot(&answer).ok());
             if let Some(nodes) = fresh {
-                let now_lines = rules::render(&nodes);
+                let rendered = rules::render(&nodes, snapshot.interactive);
+                let now_lines: Vec<String> =
+                    rendered.iter().map(|(_, line)| line.clone()).collect();
                 let (gone, new) = rules::changed_lines(&lines, &now_lines);
                 // The agent now knows the page as its snapshot plus these lines: the next diff starts here, unless
                 // some were left out.
-                if gone.len() <= rules::EFFECT_LINES && new.len() <= rules::EFFECT_LINES {
-                    ctx.registry.remember(
-                        &identity.incarnation,
-                        &target.page,
-                        &doc,
-                        options,
-                        now_lines,
-                    );
-                }
+                let printed: HashSet<&String> = new.iter().take(rules::EFFECT_LINES).collect();
+                let shown: Vec<(String, Said)> = rendered
+                    .iter()
+                    .filter(|(_, line)| printed.contains(line))
+                    .map(|(i, _)| (nodes[*i].reference.clone(), nodes[*i].said()))
+                    .collect();
+                let all = gone.len() <= rules::EFFECT_LINES && new.len() <= rules::EFFECT_LINES;
+                ctx.registry.remember(
+                    &identity.incarnation,
+                    &target.page,
+                    &doc,
+                    all.then_some((options, now_lines)),
+                    shown,
+                );
                 effects.lines = Some((gone, new));
             }
         }
@@ -1565,13 +1896,27 @@ async fn open(
             page: Some(page.clone()),
             url: Some(url),
             json: request.json,
+            until: request.until.clone(),
+            timeout_ms: request.timeout_ms,
             ..rules::Request::default()
         };
-        let value = act(ctx, identity, &goto, Verb::Goto, &target).await?;
         // Only once it went there: a refused goto leaves the page, and what later windows are told, as they were.
-        ctx.registry.retell(&key, told);
-        activity(ctx, identity, &page, Verb::Open);
-        return Ok(value);
+        let done = || {
+            ctx.registry.retell(&key, told.clone());
+            activity(ctx, identity, &page, Verb::Open);
+        };
+        // Which page it was is Perch's choice, so a refusal names it.
+        return act(ctx, identity, &goto, Verb::Goto, &target, &done)
+            .await
+            .map_err(|refusal| Refusal {
+                message: format!("in page {page}, opened before: {}", refusal.message),
+                next: Some(
+                    refusal.next.clone().unwrap_or_else(|| {
+                        rules::next_for(refusal.code, Some(&page), refusal.sent)
+                    }),
+                ),
+                ..refusal
+            });
     }
     // Each window that acts learns the address before the tab appears, so it makes the page there, in its own
     // store; an older window is never told. Each says whether it will: when every one that answers will not (the
@@ -1600,7 +1945,7 @@ async fn open(
             identity,
             &url,
             None,
-            rules::window_refusal(&code, None),
+            rules::window_refusal(&code),
         )));
     }
     let shown = ctx
@@ -1617,21 +1962,66 @@ async fn open(
     activity(ctx, identity, &page, Verb::Open);
     let origin = rules::origin(&url).unwrap_or_default();
     if !shown || ctx.registry.reported(&key) != Some(true) {
-        return Err(Refusal::new(
+        let mut refusal = Refusal::new(
             "page_not_shown",
             format!(
                 "opened page {page} ({origin}) as a tab, but no window shows it next to you: perch browser wait --shown --page {page} waits for the person to show it"
             ),
-        ));
+        )
+        .sent(Sent::Yes);
+        refusal.next = Some(rules::next_for(refusal.code, Some(&page), refusal.sent));
+        return Err(refusal);
     }
-    let text = format!(
-        "Opened page {page} at {origin}, beside your tab, without the person's logins (a data store of its own). perch browser snapshot --page {page} reads it."
-    );
-    Ok(if request.json {
+    let mut outcome = None;
+    let mut next = String::new();
+    if let Some(condition) = &request.until {
+        // The page is open whatever comes of the wait, and its id is what the next command needs.
+        let opened = |refusal: Refusal| Refusal {
+            message: format!("page {page} is open: {}", refusal.message),
+            next: Some(rules::next_for(refusal.code, Some(&page), Sent::Yes)),
+            ..refusal.sent(Sent::Yes)
+        };
+        let mut target = ctx
+            .registry
+            .target(&identity.workspace_id, Some(&page), false)
+            .map_err(|refusal| opened(lost(refusal)))?;
+        target.session = Some(identity.session_id.clone());
+        if !target.checks {
+            return Err(opened(Refusal::new(
+                "window_too_old",
+                "its window is an older Perch that cannot wait for a result: update Perch",
+            )));
+        }
+        let wait = Wait {
+            condition,
+            about: None,
+            since: None,
+            timeout: request.wait_for(),
+            stops,
+        };
+        outcome = Some(match watch(ctx, identity, &target, &wait).await {
+            Ok(None) => Expected::Met,
+            Ok(Some(why)) => {
+                next = rules::next_for(why.code, Some(&page), Sent::Yes);
+                Expected::NotMet
+            }
+            Err(refusal) => return Err(opened(lost(refusal))),
+        });
+    }
+    let mut out = if request.json {
         json!({ "page": page, "origin": origin, "onScreen": true })
     } else {
-        json!({ "page": page, "text": text })
-    })
+        let expected = outcome
+            .map(|outcome| format!("\n{}", outcome.lines(&next).trim_end()))
+            .unwrap_or_default();
+        json!({ "page": page, "text": format!(
+            "Opened page {page} at {origin}, beside your tab, without the person's logins (a data store of its own). perch browser snapshot --page {page} reads it.{expected}"
+        ) })
+    };
+    if let Some(outcome) = outcome {
+        outcome.add_to(&mut out, &next);
+    }
+    Ok(out)
 }
 
 /// `wait --shown`: until a window shows the page on screen, at most `--timeout`.
@@ -1744,7 +2134,7 @@ fn finish(
             .as_str()
             .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
             .filter(|data| data.len() <= rules::PICTURE_MAX && data.starts_with(magic))
-            .ok_or_else(|| rules::window_refusal(missing, None))?;
+            .ok_or_else(|| rules::window_refusal(missing))?;
         let path = crate::clipboard_image::stage_in(folder, &data, extension).map_err(|error| {
             tracing::warn!(%error, "a browser picture or PDF could not be staged");
             Refusal::new(missing, format!("Perch could not save the {what}"))
@@ -1776,33 +2166,79 @@ fn finish(
     match verb {
         Verb::Snapshot => {
             let nodes = rules::check_snapshot(&answer)?;
-            let lines = rules::render(&nodes);
+            let unread = rules::unread(&answer, request.find.is_some());
+            let rendered = rules::render(&nodes, request.interactive);
             let options = format!(
                 "{}|{}|{}",
                 request.interactive,
                 request.within.as_deref().unwrap_or(""),
                 request.depth.unwrap_or(0)
             );
-            let before = registry.last(&identity.incarnation, &target.page, &answer.doc, &options);
-            let changes = request.changes.then_some(before.as_deref());
-            let value = reply.snapshot(&nodes, &lines, changes, request.json)?;
-            // Only a snapshot the agent was given is what later `--changes` compare with.
+            let (value, shown, untold) = if request.full {
+                let body = rendered
+                    .iter()
+                    .map(|(_, line)| line.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let more = unread.then(|| reply.narrower(request));
+                let value = to_file(&reply, &body, more.as_deref(), request.json)?;
+                (value, rendered.iter().map(|(i, _)| *i).collect(), false)
+            } else {
+                let before =
+                    registry.last(&identity.incarnation, &target.page, &answer.doc, &options);
+                reply.snapshot(request, &nodes, unread, before.as_deref())
+            };
+            // Only a snapshot the agent was given is what later `--changes` compare with; `--find` is a look into one.
+            let lines = rendered.into_iter().map(|(_, line)| line).collect();
             registry.remember(
                 &identity.incarnation,
                 &target.page,
                 &answer.doc,
-                options,
-                lines,
+                (request.find.is_none() && !untold).then_some((options, lines)),
+                shown
+                    .into_iter()
+                    .map(|i| (nodes[i].reference.clone(), nodes[i].said())),
             );
             Ok(value)
         }
-        Verb::Console => reply.console(&rules::capture::check_console(&answer)?, request.json),
+        Verb::Console => reply.console(rules::capture::check_console(&answer)?, request),
         Verb::Network => {
             let (requests, document) = rules::capture::check_network(&answer)?;
             reply.network(&requests, &document, request.json)
         }
-        _ => Ok(reply.page_text(&rules::check_text(&answer)?, request.json)),
+        _ => {
+            let (text, more) = rules::check_text(&answer);
+            if request.full {
+                let within = request.within.as_ref();
+                let within = within.map_or(String::new(), |within| format!(" --within {within}"));
+                let more =
+                    more.then(|| format!("perch browser snapshot --page {}{within}", target.page));
+                return to_file(&reply, &text, more.as_deref(), request.json);
+            }
+            Ok(reply.page_text(request, &text, more))
+        }
     }
+}
+
+/// `--full`: `body` in its envelope in a file only this user reads, swept like the pictures.
+fn to_file(
+    reply: &rules::Reply<'_>,
+    body: &str,
+    more: Option<&str>,
+    as_json: bool,
+) -> Result<Value, Refusal> {
+    let path =
+        crate::clipboard_image::stage_in("browser-reads", reply.whole(body).as_bytes(), "txt")
+            .map_err(|error| {
+                tracing::warn!(%error, "a page's full text could not be staged");
+                Refusal::new("no_file", "Perch could not save the page's text")
+            })?;
+    Ok(reply.saved(
+        &path.display().to_string(),
+        body.chars().count(),
+        more,
+        as_json,
+    ))
 }
 
 #[cfg(test)]
@@ -2097,31 +2533,43 @@ mod tests {
     #[test]
     fn changes_compare_only_the_same_document_and_options() {
         let registry = Registry::default();
-        let lines = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let lines = |list: &[&str]| list.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let keep = |run: &str, doc: &str, options: &str, line: &str| {
+            registry.remember(run, "p1", doc, Some((options.into(), lines(&[line]))), [])
+        };
+        keep("run", "d1", "o", "a");
+        assert_eq!(registry.last("run", "p1", "d1", "o"), Some(lines(&["a"])));
+        keep("run", "d1", "o", "b");
+        assert_eq!(registry.last("run", "p1", "d1", "o"), Some(lines(&["b"])));
+        assert_eq!(registry.last("run", "p1", "d1", "other"), None);
         assert_eq!(
-            registry.remember("run", "p1", "d1", "o".into(), lines(&["a"])),
-            None
+            registry.last("run2", "p1", "d1", "o"),
+            None,
+            "another run's"
         );
+        keep("run", "d2", "o", "c");
         assert_eq!(
-            registry.remember("run", "p1", "d1", "o".into(), lines(&["b"])),
-            Some(lines(&["a"]))
-        );
-        assert_eq!(
-            registry.remember("run", "p1", "d2", "o".into(), lines(&["c"])),
+            registry.last("run", "p1", "d1", "o"),
             None,
             "a new document"
         );
-        assert_eq!(
-            registry.remember("run", "p1", "d2", "other".into(), lines(&["d"])),
-            None,
-            "other options"
+        // One too large to keep is compared with nothing, and its refs stay.
+        let said = Said {
+            role: "button".into(),
+            name: "Go".into(),
+        };
+        registry.remember(
+            "run",
+            "p1",
+            "d2",
+            Some(("o".into(), vec!["x".repeat(rules::KEPT_MAX + 1)])),
+            [("e1".to_string(), said.clone())],
         );
+        assert_eq!(registry.last("run", "p1", "d2", "o"), None);
         assert_eq!(
-            registry.remember("run2", "p1", "d2", "other".into(), lines(&["d"])),
-            None,
-            "another run"
+            registry.seen_ref("run", "p1", "e1"),
+            Some(("d2".into(), said))
         );
-        assert_eq!(registry.seen_doc("run", "p1").as_deref(), Some("d2"));
     }
 
     /// The window's side of one command: the frame sent, and `answer` given back for it.
@@ -2251,8 +2699,19 @@ mod tests {
                 "run",
                 &page,
                 doc,
-                "o".into(),
-                vec!["e1 form".into(), "  e3 button \"Go\"".into()],
+                Some((
+                    "false||0".into(),
+                    vec!["e1 form".into(), "  e3 button \"Go\"".into()],
+                )),
+                [("e1", "form", ""), ("e3", "button", "Go")].map(|(reference, role, name)| {
+                    (
+                        reference.to_string(),
+                        Said {
+                            role: role.into(),
+                            name: name.into(),
+                        },
+                    )
+                }),
             );
         }
 
@@ -2378,8 +2837,8 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("person_is_using_page", Some(false))
+            (refused.code, refused.sent.word()),
+            ("person_is_using_page", "no")
         );
         let clicks = frames
             .lock()
@@ -2441,8 +2900,8 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("expected_url_mismatch", Some(false))
+            (refused.code, refused.sent.word()),
+            ("expected_url_mismatch", "no")
         );
         let verbs: Vec<Value> = frames
             .lock()
@@ -2603,8 +3062,8 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("window_too_old", Some(false))
+            (refused.code, refused.sent.word()),
+            ("window_too_old", "no")
         );
         let refused = fx
             .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
@@ -2635,10 +3094,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap_err();
-        assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("stopped", Some(false))
-        );
+        assert_eq!((refused.code, refused.sent.word()), ("stopped", "no"));
         let clicks = frames
             .lock()
             .unwrap()
@@ -2743,10 +3199,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap_err();
-        assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("stopped", Some(false))
-        );
+        assert_eq!((refused.code, refused.sent.word()), ("stopped", "no"));
         let clicks = frames
             .lock()
             .unwrap()
@@ -2769,10 +3222,14 @@ mod tests {
                 .unwrap()
                 .unwrap();
         }
-        fx.run(json!({ "verb": "open", "url": "http://localhost:3000/c" }))
+        let refused = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/c" }))
             .await
             .unwrap()
             .unwrap_err();
+        // Perch chose the page, so it says which.
+        let page = rules::page_id(&fx.host.added.lock().unwrap()[0]);
+        assert!(refused.message.contains(&page), "{}", refused.message);
         let (b, mut told) = crate::ws_outbox::channel();
         fx.registry.report("B", &b, Vec::new());
         let mut urls = Vec::new();
@@ -2813,10 +3270,7 @@ mod tests {
         };
         fx.consent.table.answer(&card, true, 2);
         let refused = asking.await.unwrap().unwrap_err();
-        assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("stopped", Some(false))
-        );
+        assert_eq!((refused.code, refused.sent.word()), ("stopped", "no"));
         let uploads = frames
             .lock()
             .unwrap()
@@ -2839,10 +3293,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap_err();
-        assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("stopped", Some(false))
-        );
+        assert_eq!((refused.code, refused.sent.word()), ("stopped", "no"));
         let click = frames
             .lock()
             .unwrap()
@@ -2899,8 +3350,8 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("no_window_to_ask", Some(false))
+            (refused.code, refused.sent.word()),
+            ("no_window_to_ask", "no")
         );
         assert!(!frames.lock().unwrap().iter().any(|f| f["verb"] == "back"));
         fx.run(json!({ "verb": "forward" })).await.unwrap().unwrap();
@@ -3077,8 +3528,8 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("engine_error", Some(true))
+            (refused.code, refused.sent.word()),
+            ("engine_error", "unknown")
         );
     }
 
@@ -3131,8 +3582,8 @@ mod tests {
         fx.consent.table.answer(&card, true, 2);
         let refused = asking.await.unwrap().unwrap_err();
         assert_eq!(
-            (refused.code, refused.may_have_started),
-            ("origin_changed", Some(false))
+            (refused.code, refused.sent.word()),
+            ("origin_changed", "no")
         );
         assert!(
             !frames.lock().unwrap().iter().any(|f| f["verb"] == "upload"),
@@ -3431,30 +3882,609 @@ mod tests {
         let (fx, _activity, mut sent) = fixture(true);
         let registry = fx.registry.clone();
         let snapshot = |nodes: Value| json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "nodes": nodes });
-        let big: Vec<Value> = (0..4000)
-            .map(|i| json!({ "ref": format!("e{i}"), "role": "text", "name": "x".repeat(100), "depth": 0 }))
-            .collect();
         let small = json!([{ "ref": "e1", "role": "button", "name": "Go", "depth": 0 }]);
         for (nodes, want) in [
-            (json!(big), Err("too_large")),
-            (small.clone(), Ok("whole")),
-            (small, Ok("same")),
+            (json!("not a list"), Err("engine_error")),
+            (small.clone(), Ok("no earlier snapshot")),
+            (small, Ok("no change since")),
         ] {
             let asking = fx.run(json!({ "verb": "snapshot", "changes": true }));
             window_answers(&registry, &mut sent, snapshot(nodes)).await;
             let got = asking.await.unwrap();
             match want {
                 Err(code) => assert_eq!(got.unwrap_err().code, code),
-                Ok("whole") => assert!(got.unwrap()["text"]
-                    .as_str()
-                    .unwrap()
-                    .contains("no earlier snapshot")),
-                Ok(_) => assert!(got.unwrap()["text"]
-                    .as_str()
-                    .unwrap()
-                    .contains("no change since")),
+                Ok(says) => assert!(got.unwrap()["text"].as_str().unwrap().contains(says)),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn changes_a_cut_answer_left_out_are_told_again() {
+        let (fx, _activity, mut sent) = fixture(true);
+        let registry = fx.registry.clone();
+        let page = |count: usize| {
+            let nodes: Vec<Value> = (0..count)
+                .map(|i| json!({ "ref": format!("e{}", i + 1), "role": "button", "name": format!("{i} {}", "x".repeat(90)), "depth": 0 }))
+                .collect();
+            json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev", "nodes": nodes })
+        };
+        let mut said = Vec::new();
+        for (body, count) in [
+            (json!({ "verb": "snapshot" }), 1),
+            (json!({ "verb": "snapshot", "changes": true }), 500),
+            (json!({ "verb": "snapshot", "changes": true }), 500),
+        ] {
+            let asking = fx.run(body);
+            window_answers(&registry, &mut sent, page(count)).await;
+            let out = asking.await.unwrap().unwrap();
+            said.push(out["text"].as_str().unwrap().to_string());
+        }
+        assert!(said[1].contains("complete: false") && said[1].contains("+ e2 button"));
+        assert_eq!(said[1], said[2], "what was not told is still a change");
+    }
+
+    /// A window's answers to the looks of a wait: what `found` says of the look's `until` and how many came before.
+    fn looks(
+        doc: &str,
+        url: &str,
+        found: impl Fn(&Value, usize) -> bool,
+        count: &std::sync::atomic::AtomicUsize,
+        frame: &Value,
+    ) -> Result<Value, String> {
+        let call = rules::call_of(frame["script"].as_str().unwrap()).unwrap();
+        let until = &call["until"];
+        let nth = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let holds = found(until, nth);
+        let answer = if until["text"].is_string() {
+            json!({ "found": if holds { vec![until["text"].clone()] } else { vec![] } })
+        } else {
+            json!({ "gone": holds, "ready": holds })
+        };
+        Ok(
+            json!({ "ok": true, "doc": doc, "url": url, "title": "Dev", "ready": "complete", "until": answer }),
+        )
+    }
+
+    fn sent_verbs(frames: &Mutex<Vec<Value>>, verb: &str) -> Vec<Value> {
+        frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|f| f["verb"] == verb)
+            .cloned()
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_looks_until_it_finds_its_text_or_its_time_is_up() {
+        let (fx, mut heard, sent) = fixture(true);
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = count.clone();
+        let frames = window(fx.registry.clone(), sent, move |_, frame| {
+            // Between two documents a page answers nothing for a moment, or is on a site without a grant.
+            match counted.load(std::sync::atomic::Ordering::SeqCst) {
+                1 => {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Err("engine_error".into())
+                }
+                2 => looks("d1", "https://login.example/", |_, _| true, &counted, frame),
+                _ => looks(
+                    "d1",
+                    "http://localhost:3000/",
+                    |until, nth| until["text"] == "Order placed" && nth >= 4,
+                    &counted,
+                    frame,
+                ),
+            }
+        });
+        let out = fx
+            .run(json!({ "verb": "wait", "until": { "text": "Order placed" }, "json": true }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (&out["met"], &out["waitedMs"]),
+            (&json!(true), &json!(1000))
+        );
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 5);
+        assert!(
+            frames.lock().unwrap().iter().all(|f| f["verb"] == "text"),
+            "a wait is only ever a read"
+        );
+        let ServerMessage::BrowserActivity { verb, .. } = &*heard.recv().await.unwrap() else {
+            panic!("not an activity");
+        };
+        assert_eq!(verb, "wait");
+        let refused = fx
+            .run(json!({ "verb": "wait", "until": { "text": "Never" }, "timeout": 700 }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!((refused.code, refused.sent.word()), ("wait_timeout", "no"));
+        assert!(refused.message.contains("700 ms"), "{}", refused.message);
+        assert_eq!(
+            refused.json(Some("p0a1b2c3d"))["next"],
+            "perch browser snapshot --changes --page p0a1b2c3d"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_ends_at_a_stop_and_tells_nothing_of_a_site_without_a_grant() {
+        let (fx, _heard, sent) = fixture(true);
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        window(fx.registry.clone(), sent, move |_, frame| {
+            looks("d1", "https://login.example/", |_, _| true, &count, frame)
+        });
+        let refused = fx
+            .run(json!({ "verb": "wait", "until": { "text": "Password" }, "timeout": 600 }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            refused.code, "origin_changed",
+            "it was found there, and is not said to be"
+        );
+        let waiting = fx.run(json!({ "verb": "wait", "until": { "load": true } }));
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert!(!waiting.is_finished());
+        fx.consent.table.stop(None);
+        let refused = waiting.await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "stopped");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_ends_when_its_window_has_no_allow_for_the_page() {
+        let (fx, _heard, sent) = fixture(true);
+        window(fx.registry.clone(), sent, |_, _| {
+            Err("no_window_grant".into())
+        });
+        let began = tokio::time::Instant::now();
+        let refused = fx
+            .run(json!({ "verb": "wait", "until": { "text": "Done" }, "timeout": 120_000 }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "no_window_grant");
+        assert!(began.elapsed() < std::time::Duration::from_secs(3));
+        assert!(
+            fx.consent.table.grants("run").is_empty(),
+            "the next try asks the person again"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_goto_to_the_hash_route_the_page_is_at_needs_no_move() {
+        const AT: &str = "http://localhost:3000/#/orders";
+        for (to, want) in [
+            (AT, "already_true"),
+            ("http://localhost:3000/#/cart", "not_met"),
+        ] {
+            let (fx, _heard, sent) = fixture(true);
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            window(fx.registry.clone(), sent, move |verb, frame| match verb {
+                "where" => Ok(place("d1", AT, "Shop")),
+                "text" => looks("d1", AT, |_, _| true, &count, frame),
+                "goto" => Ok(json!({ "ok": true, "before": place("d1", AT, "Shop") })),
+                _ => Err("bad_request".into()),
+            });
+            let out = fx
+                .run(json!({ "verb": "goto", "url": to, "expect": { "text": "Orders" }, "timeout": 1000 }))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(out["expect"], want, "{to}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_held_before_a_route_change_in_the_same_document_proves_nothing() {
+        for (doc, want) in [("d1", "already_true"), ("d2", "met")] {
+            let (fx, _heard, sent) = fixture(true);
+            let went = std::sync::atomic::AtomicBool::new(false);
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            window(fx.registry.clone(), sent, move |verb, frame| {
+                let now = went.load(std::sync::atomic::Ordering::SeqCst);
+                let (doc, url) = if now {
+                    (doc, "http://localhost:3000/#/orders")
+                } else {
+                    ("d1", "http://localhost:3000/#/cart")
+                };
+                match verb {
+                    "where" => Ok(place(doc, url, "Shop")),
+                    // The navigation bar says it on every route.
+                    "text" => looks(doc, url, |_, _| true, &count, frame),
+                    "goto" => {
+                        went.store(true, std::sync::atomic::Ordering::SeqCst);
+                        Ok(json!({ "ok": true, "before": place("d1", url, "Shop") }))
+                    }
+                    _ => Err("bad_request".into()),
+                }
+            });
+            let out = fx
+                .run(json!({ "verb": "goto", "url": "http://localhost:3000/#/orders", "expect": { "text": "Orders" } }))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(out["expect"], want, "{doc}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_action_is_not_sent_when_what_held_before_it_cannot_be_told() {
+        for (fails, clicks) in [(1, 1), (9, 0)] {
+            let (fx, _heard, sent) = fixture(true);
+            fx.saw("d1");
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            let frames = window(fx.registry.clone(), sent, move |verb, frame| match verb {
+                "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+                "text" if count.load(std::sync::atomic::Ordering::SeqCst) < fails => {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Err("engine_error".into())
+                }
+                "text" => looks("d1", "http://localhost:3000/", |_, _| true, &count, frame),
+                "click" => Ok(
+                    json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Form") }),
+                ),
+                _ => Err("bad_request".into()),
+            });
+            let out = fx
+                .run(json!({ "verb": "click", "ref": "e3", "expect": { "text": "Saved" } }))
+                .await
+                .unwrap();
+            assert_eq!(sent_verbs(&frames, "click").len(), clicks);
+            match out {
+                Ok(out) => assert_eq!(out["expect"], "already_true"),
+                Err(refused) => {
+                    assert_eq!((refused.code, refused.sent.word()), ("engine_error", "no"))
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_result_lost_on_another_site_or_to_a_stop_next_asks_the_person_nothing() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        window(fx.registry.clone(), sent, move |verb, frame| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+            "text" if count.load(std::sync::atomic::Ordering::SeqCst) == 0 => {
+                looks("d1", "http://localhost:3000/", |_, _| false, &count, frame)
+            }
+            "text" => looks("d2", "https://login.example/", |_, _| true, &count, frame),
+            "click" => {
+                Ok(json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Form") }))
+            }
+            _ => Err("bad_request".into()),
+        });
+        let out = fx
+            .run(json!({ "verb": "click", "ref": "e3", "expect": { "text": "Welcome" }, "timeout": 1000 }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (&out["expect"], &out["next"]),
+            (&json!("not_met"), &json!("perch browser tabs"))
+        );
+        let opening = fx.run(json!({ "verb": "open", "url": "http://localhost:3000/shop", "expect": { "text": "Shop" }, "timeout": 60_000 }));
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        assert!(!opening.is_finished());
+        fx.consent.table.stop(None);
+        let refused = opening.await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "stopped");
+        assert_eq!(refused.json(None)["next"], "perch browser tabs");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_read_only_in_part_does_not_tell_what_an_action_changed() {
+        for (cut, told) in [(false, true), (true, false)] {
+            let (fx, _heard, sent) = fixture(true);
+            fx.saw("d1");
+            window(fx.registry.clone(), sent, move |verb, _| match verb {
+                "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+                "snapshot" => Ok(
+                    json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Form", "cut": cut, "nodes": [
+                    { "ref": "e1", "role": "form", "name": "", "depth": 0 },
+                    { "ref": "e3", "role": "button", "name": "Go", "depth": 1 },
+                ] }),
+                ),
+                "click" => Ok(
+                    json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Form") }),
+                ),
+                _ => Err("bad_request".into()),
+            });
+            let out = fx
+                .run(json!({ "verb": "click", "ref": "e3" }))
+                .await
+                .unwrap()
+                .unwrap();
+            let text = out["text"].as_str().unwrap();
+            assert_eq!(
+                text.contains("No line of your last snapshot changed."),
+                told,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refs_just_shown_outlast_the_bound_on_how_many_are_remembered() {
+        let registry = Registry::default();
+        let said = |i: usize| {
+            let name = i.to_string();
+            let role = "button".to_string();
+            (format!("e{i}"), Said { role, name })
+        };
+        let last = Some(("false||0".to_string(), vec!["e1".to_string()]));
+        registry.remember("run", "p", "d1", last, (0..SHOWN_MAX).map(said));
+        registry.remember("run", "p", "d1", None, [said(SHOWN_MAX)]);
+        for i in [0, SHOWN_MAX - 1, SHOWN_MAX] {
+            assert!(registry.seen_ref("run", "p", &format!("e{i}")).is_some());
+        }
+        assert!(
+            registry.seen("run", "p").is_some(),
+            "what changes compare with stays"
+        );
+        registry.remember(
+            "run",
+            "p",
+            "d1",
+            None,
+            (SHOWN_MAX + 1..2 * SHOWN_MAX).map(said),
+        );
+        registry.remember("run", "p", "d1", None, [said(2 * SHOWN_MAX)]);
+        assert!(
+            registry.seen_ref("run", "p", "e0").is_none(),
+            "and they stay bounded"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_without_a_grant_asks_first() {
+        let (fx, mut heard, sent) = fixture(false);
+        fx.consent.add_viewer();
+        let frames = window(fx.registry.clone(), sent, |_, _| Err("bad_request".into()));
+        let waiting = fx.run(json!({ "verb": "wait", "until": { "text": "x" }, "timeout": 500 }));
+        let asked = heard.recv().await.unwrap();
+        assert!(
+            matches!(&*asked, ServerMessage::AgentConsentRequest { .. }),
+            "{asked:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert!(
+            frames.lock().unwrap().is_empty(),
+            "nothing is looked at before the answer"
+        );
+        waiting.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_action_waits_for_its_result_and_is_done_once() {
+        for (holds_from, want) in [(0, "already_true"), (3, "met"), (usize::MAX, "not_met")] {
+            let (fx, _heard, sent) = fixture(true);
+            fx.saw("d1");
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            let frames = window(fx.registry.clone(), sent, move |verb, frame| match verb {
+                "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+                "text" => looks(
+                    "d1",
+                    "http://localhost:3000/",
+                    |_, nth| nth >= holds_from,
+                    &count,
+                    frame,
+                ),
+                "click" => Ok(
+                    json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Form") }),
+                ),
+                _ => Err("bad_request".into()),
+            });
+            let out = fx
+                .run(json!({ "verb": "click", "ref": "e3", "expect": { "gone": "e3" }, "timeout": 2000 }))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(out["expect"], want);
+            let text = out["text"].as_str().unwrap();
+            assert!(text.contains(&format!("\nexpect: {want}")), "{text}");
+            assert_eq!(
+                sent_verbs(&frames, "click").len(),
+                1,
+                "{want}: never repeated"
+            );
+            let call = rules::call_of(sent_verbs(&frames, "click")[0]["script"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(call["said"], json!({ "role": "button", "name": "Go" }));
+            if want == "not_met" {
+                assert_eq!(
+                    (&out["sent"], &out["retry"]),
+                    (&json!("yes"), &json!("look_first"))
+                );
+                let next = format!(
+                    "perch browser snapshot --changes --page {}",
+                    rules::page_id(TAB)
+                );
+                assert_eq!(out["next"], json!(next));
+                assert!(text.contains(&format!("next: {next}")), "{text}");
+            } else {
+                assert!(out["sent"].is_null());
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn going_somewhere_counts_only_once_the_page_moved() {
+        let (fx, _heard, sent) = fixture(true);
+        let went = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let frames = window(fx.registry.clone(), sent, move |verb, frame| {
+            let order = std::sync::atomic::Ordering::SeqCst;
+            // The old document still answers the first two looks, and it too has loaded.
+            let doc = if went.load(order) == 1 && count.load(order) >= 2 {
+                "d2"
+            } else {
+                "d1"
+            };
+            match verb {
+                "where" => Ok(place(doc, "http://localhost:3000/", "Dev")),
+                "text" => looks(doc, "http://localhost:3000/", |_, _| true, &count, frame),
+                "reload" => {
+                    went.store(1, order);
+                    Ok(
+                        json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Dev") }),
+                    )
+                }
+                _ => Err("bad_request".into()),
+            }
+        });
+        let out = fx
+            .run(json!({ "verb": "reload", "expect": { "load": true }, "json": true }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out["expect"], "met");
+        assert_eq!(
+            sent_verbs(&frames, "text").len(),
+            3,
+            "two of the old document, one of the new"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_while_an_action_waits_for_its_result_says_it_was_done() {
+        let (fx, mut heard, sent) = fixture(true);
+        fx.saw("d1");
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        window(fx.registry.clone(), sent, move |verb, frame| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+            "text" => looks("d1", "http://localhost:3000/", |_, _| false, &count, frame),
+            _ => Ok(json!({ "ok": true })),
+        });
+        let acting = fx.run(json!({ "verb": "click", "ref": "e3", "expect": { "text": "Done" } }));
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        fx.consent.table.stop(None);
+        let refused = acting.await.unwrap().unwrap_err();
+        assert_eq!((refused.code, refused.sent.word()), ("stopped", "yes"));
+        assert!(refused.message.contains("was done"), "{}", refused.message);
+        assert_eq!(
+            refused.json(None)["next"],
+            "perch browser tabs",
+            "nothing that asks the person again"
+        );
+        assert!(
+            matches!(&*heard.try_recv().unwrap(), ServerMessage::BrowserActivity { verb, .. } if verb == "click"),
+            "the person is told of the click all the same"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refs_of_every_read_work_until_the_element_reads_something_else() {
+        let (fx, _heard, sent) = fixture(true);
+        let frames = window(fx.registry.clone(), sent, |verb, frame| {
+            let call = rules::call_of(frame["script"].as_str().unwrap()).unwrap();
+            let node = |reference: &str, name: &str| json!({ "ref": reference, "role": "button", "name": name, "depth": 0 });
+            match verb {
+                "where" => Ok(place("d1", "http://localhost:3000/", "Dev")),
+                "snapshot" => Ok(
+                    json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Dev",
+                    "nodes": if call["within"] == "e5" { vec![node("e6", "Pay")] } else { vec![node("e3", "Delete Blue"), node("e5", "Cart")] } }),
+                ),
+                // The list reused its row: e3 is another mug's now, and e9 is the one the agent was shown.
+                "click" if call["ref"] == "e3" && call["said"]["name"] == "Delete Blue" => {
+                    Ok(json!({
+                    "ok": false, "error": "stale_ref", "mayHaveStarted": false,
+                    "now": { "role": "button", "name": "Delete Red" }, "match": "e9" }))
+                }
+                _ => Ok(json!({ "ok": true })),
+            }
+        });
+        fx.run(json!({ "verb": "snapshot" }))
+            .await
+            .unwrap()
+            .unwrap();
+        fx.run(json!({ "verb": "snapshot", "within": "e5" }))
+            .await
+            .unwrap()
+            .unwrap();
+        for reference in ["e5", "e6"] {
+            fx.run(json!({ "verb": "click", "ref": reference }))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let refused = fx
+            .run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!((refused.code, refused.sent.word()), ("stale_ref", "no"));
+        let shows = refused.shows.unwrap();
+        assert!(
+            shows.contains("e3 is now button \"Delete Red\"\ne9 is the one"),
+            "{shows}"
+        );
+        // Both were shown to it, each as it reads now.
+        for (reference, name) in [("e9", "Delete Blue"), ("e3", "Delete Red")] {
+            fx.run(json!({ "verb": "click", "ref": reference }))
+                .await
+                .unwrap()
+                .unwrap();
+            let clicks = sent_verbs(&frames, "click");
+            let call = rules::call_of(clicks.last().unwrap()["script"].as_str().unwrap()).unwrap();
+            assert_eq!(call["said"]["name"], name);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_window_that_cannot_check_is_sent_no_ref_and_no_wait() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        fx.registry.report_from(
+            "A",
+            &fx.host.out,
+            fx.host.pages.lock().unwrap().clone(),
+            &[rules::ACT_CAPABILITY, rules::OWN_SCRIPTS_CAPABILITY].map(String::from),
+        );
+        let frames = window(fx.registry.clone(), sent, |_, _| Err("bad_request".into()));
+        for body in [
+            json!({ "verb": "click", "ref": "e3" }),
+            json!({ "verb": "press", "key": "Enter", "expect": { "text": "x" } }),
+            json!({ "verb": "wait", "until": { "text": "x" } }),
+        ] {
+            let refused = fx.run(body.clone()).await.unwrap().unwrap_err();
+            assert_eq!(
+                (refused.code, refused.sent.word()),
+                ("window_too_old", "no"),
+                "{body}"
+            );
+        }
+        assert!(frames.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn open_waits_for_what_the_new_page_shows() {
+        let (fx, _heard, sent) = fixture(true);
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        window(fx.registry.clone(), sent, move |_, frame| {
+            // A page that has not gone anywhere yet is blank.
+            let url = if count.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                "about:blank"
+            } else {
+                "http://localhost:3000/a"
+            };
+            looks("d1", url, |until, _| until["text"] == "Shop", &count, frame)
+        });
+        let open = |text: &str| json!({ "verb": "open", "url": "http://localhost:3000/a", "expect": { "text": text }, "timeout": 900 });
+        let out = fx.run(open("Shop")).await.unwrap().unwrap();
+        assert_eq!(out["expect"], "met");
+        let out = fx.run(open("Sold out")).await.unwrap().unwrap();
+        assert_eq!(
+            (&out["expect"], &out["sent"]),
+            (&json!("not_met"), &json!("yes"))
+        );
+        let page = out["page"].as_str().unwrap();
+        assert!(out["text"].as_str().unwrap().contains(&format!(
+            "next: perch browser snapshot --changes --page {page}"
+        )));
     }
 
     #[tokio::test]

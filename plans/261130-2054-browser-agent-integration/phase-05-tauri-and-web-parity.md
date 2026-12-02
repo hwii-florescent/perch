@@ -12,6 +12,10 @@ dependencies: [1, 2, 3, 4]
 The Tauri app drives pages the same way as the native client, and every surface added by phases 1 to 4 looks and
 behaves the same in the web's stock screens. A page in a plain browser stays a viewer.
 
+New work does not target the Tauri app (DECISIONS 2026-12-01), so phases 10A to 10D are native only. What is left here for
+the web is showing the card's third answer and the mark of an agent's background tab
+([10B](phase-10b-background-pages.md)) as the native window does.
+
 ## Files to touch
 
 - Modify `crates/perch-desktop/src/browser.rs`: run the core's page script in an isolated content world on macOS (the
