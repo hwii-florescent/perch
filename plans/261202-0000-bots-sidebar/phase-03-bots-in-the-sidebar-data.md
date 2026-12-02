@@ -1,0 +1,76 @@
+---
+phase: 3
+title: "Bots in the sidebar's data"
+status: pending
+priority: P2
+effort: "2d"
+dependencies: []
+---
+
+# Phase 3: Bots in the sidebar's data
+
+## Goal
+
+The sidebar is given every saved bot and its state, each bot's jobs with the bot, and commands to start, stop, create and
+open a bot. Needs owner decisions 3, 4 and 6.
+
+## Shape
+
+```ts
+/** Every saved bot on this computer, by name. Absent on a remote host, from a core without `bots.v1`, and until listed. */
+savedBots?: {
+  id: string; name: string; state: "running" | "stopped" | "unknown";
+  /** Its session, when it has one. */ sessionId?: string;
+  /** Live jobs, for Stop's question. */ subSessions: number;
+  /** The first source that reports a problem, in words ("Slack has a problem"), and what it reports. */
+  problem?: { label: string; detail: string };
+}[];
+```
+
+`Navigation.bots` stays a `SessionInfo[]`: each lead by its bot's name, now followed by its sub-sessions, so
+`nestSessions` nests them. Nothing new is added to the core's protocol.
+
+## Files to modify
+
+- `crates/perch-native/src/sidebar/navigation.rs` (`Store.bots`, `Navigation.saved_bots`, the jobs rule), `src/sidebar.rs`,
+  `src/client.rs` (ask and keep `bots.state`), `src/mods/perch.rs`, `src/workspace.rs` (commands).
+- `packages/web/src/navigation.ts` (the jobs rule), `src/perch-sdk.d.ts`, `src/mod-runtime.ts` (`SDK_VERSION`),
+  `src/modCommands.ts`, `src/sdk.test.ts`.
+- `packages/web/src/stock-ui/settings-bots/main.tsx`, `crates/perch-native/mods/settings/main.js` and `react-runtime/settings-props.js`
+  (open at a bot or at New bot).
+- `docs/MOD-SDK.md`.
+
+## Steps
+
+1. **Jobs rule, both clients.** A session whose `parentSessionId` is a bot's lead on the same host is listed in `bots`
+   after that lead, and is left out of its Project's `workspaces[].sessions`, `sessions`, `top` and attention order.
+   By status and In one list do not change. Write one helper per client and use it at each of those places. The tab strip
+   does not change: the job runs in the Project's checkout and keeps its tab there. Check that a reorder in the strip or
+   the sidebar keeps the place of a session that the other does not show.
+2. **Native keeps the bots.** The client asks `bots.list` once connected to a core with `bots.v1` (this also subscribes it to
+   `bots.changed`), again on `bots.changed`, and again when a lead or one of its jobs changes as `botsLifecycleKey`
+   (`settingsRoutes.tsx`) defines. One request at a time, with at most one more after it. A failed answer keeps the last list. A lost
+   connection drops it, so no stopped or running state is claimed from memory.
+3. **Web** gives no `savedBots`. The shared screen then draws the group as today, with jobs. The web client is being
+   retired (2026-12-01, two apps), and the phone keeps its lead rows.
+4. **Commands** on native: `bots.start {id}`, `bots.stop {id, stopSubSessions, subSessions}`, which send the core's
+   existing requests and show its refusal as the window's notice; and `app.settings {page?, bot?}`, where `bot` is an id or
+   `"new"`. `open_screen("settings", {page})` already takes a page. An id that no longer exists opens the plain Bots page.
+   A kept New bot draft is not overwritten.
+5. **Only a person starts a bot.** `bots.start` and `bots.stop` must be refused to `perch mod do` and to a call without a
+   person's press, as `agent.consent.*` is in `run_command`. Find how the window tells the two apart. If it cannot for a
+   screen's command, do not add the commands: the row's menu opens the bot's settings instead, and the owner is told.
+6. Raise `SDK_VERSION` to the next minor version and describe the fields and commands in `docs/MOD-SDK.md`.
+
+## Verification
+
+- `navigation.rs`: extend `a_bots_lead_is_one_row_of_the_bots_group_by_name`. Its assertion that a bot's sub-session is not
+  in the group changes with owner decision 4. Add: a job is in no Project list; a promoted job is back in its Project; a
+  saved bot without a lead is in `saved_bots`; a remote host has none; a disconnect drops the list.
+- A new `packages/web/src/navigation.test.ts`: the same jobs rule with the same cases.
+- `client.rs`: three `bots.changed` in a row make at most two requests.
+- `npm test -w @perch/web -- sdk`.
+
+## Risk and rollback
+
+Both clients must agree on the jobs rule: use the same named cases in both tests. Revert the commits; the fields are optional.
