@@ -827,7 +827,7 @@ fn settings(rig: &mut Rig) {
         .filter(|n| n.contains("settings-page-error"))
         .collect();
     assert!(broken.is_empty(), "the Keyboard page draws: {broken:?}");
-    let row = by_test_id(rig, "keybinding-global.help");
+    let row = scroll_into_view(rig, "keybinding-global.help", "settings-body");
     rig.click(&row);
     assert!(
         rig.ws(|ws, _, _| ws.screens_open()) == ["settings"],
@@ -1206,6 +1206,25 @@ fn by_test_id(rig: &mut Rig, test_id: &str) -> String {
         .map(|r| r.name.to_string())
         .find(|name| name.ends_with(&suffix))
         .unwrap_or_else(|| panic!("{test_id} is drawn"))
+}
+
+/// Wheels the page under `body` until the element with `test_id` is wholly inside it, and returns its record's name. A
+/// click on a row drawn past the window's edge lands on nothing, and the Global group's rows now reach past it.
+fn scroll_into_view(rig: &mut Rig, test_id: &str, body: &str) -> String {
+    for _ in 0..20 {
+        let area = rig
+            .record(body)
+            .expect("the page's scroll area is drawn")
+            .bounds;
+        let name = by_test_id(rig, test_id);
+        let at = rig.record(&name).unwrap().bounds;
+        if at.top() >= area.top() && at.bottom() <= area.bottom() {
+            return name;
+        }
+        let centre = area.center();
+        rig.scroll(f32::from(centre.x), f32::from(centre.y));
+    }
+    panic!("{test_id} never came inside {body}");
 }
 
 /// The one question the window put to the core since the last call: its frame and its reply.
