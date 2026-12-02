@@ -299,10 +299,11 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             listed.push(session.id);
         // Folded away, a lead still says what needs you among its sub-sessions.
         const sections = Object.keys(SECTION_WORDS);
-        // Its own state is said instead when that is more urgent, where its row says one (a plain terminal's does not).
-        const until = session.provider === "terminal" && !isBot(session) ? sections.length : sections.indexOf(session.section) + 1;
-        const hidden = folded ? sections.slice(0, until).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
+        // Its own state is said instead when that is more urgent, where its row says one (a plain terminal's does not,
+        // nor a bot's that says Unknown or Stopped).
         const says = fixed ? botSays(session, savedOf.get(session.id)) : {};
+        const until = says.word || (session.provider === "terminal" && !isBot(session)) ? sections.length : sections.indexOf(session.section) + 1;
+        const hidden = folded ? sections.slice(0, until).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
         return (_jsx(SessionRow, {
             session: session,
             siblings: fixed ? "" : siblings.map((other) => other.id).join("\n"),
@@ -1148,7 +1149,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             _jsx("div", {
                 className: "flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto px-[3px] py-[3px] [&>*]:shrink-0",
                 "data-testid": "project-list",
-                children: organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : _jsxs(_Fragment, { children: [botsSection, inList && header, inList && noProjects, !projectsFolded && shownProjects.map(renderProject), chatsSection] })
+                children: organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : _jsxs(_Fragment, { children: [botsSection, inList && header, inList && noProjects, projectsFolded ? _jsx(WorktreeJobRows, { jobs: shownProjects.flatMap((project) => project.jobs) }) : shownProjects.map(renderProject), chatsSection] })
             }),
             (selection.ids.length > 1 || closeFailures.length > 0) && (_jsxs("div", {
                 className: "flex shrink-0 flex-col gap-1 border-t border-overlay-0 px-[11px] py-1.5 text-[12px] text-subtext-0",
@@ -1323,7 +1324,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         type: "button",
         className: cn(SESSION, lead && "w-auto min-w-0 flex-initial pr-1", variant === "status" && "min-h-9 py-0", variant === "status" && !nested && "pl-[1.875rem]", variant === "tree" && !spine && !nested && "pl-[1.525rem]", nested && "pl-1", active ? "workspace-entry__session--active text-fg" : "text-subtext-0"),
         "aria-current": active ? "page" : undefined,
-        title: variant === "tree" ? hint || [title, project, detail].filter(Boolean).join(" · ") : session.cwd,
+        title: variant === "tree" ? [title, project, hint || detail].filter(Boolean).join(" · ") : session.cwd,
         "data-testid": `workspace-session-${session.id}`,
         "data-session": variant === "status" ? session.id : undefined,
         onClick: (event) => pick(event),

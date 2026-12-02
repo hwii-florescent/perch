@@ -75,7 +75,7 @@ it("a row says the first that holds: what needs you, a state that is not running
   expect(says("off")).toEqual([undefined, "Stopped"]);
   expect(says("quiet")).toEqual([undefined, undefined]);
   expect(t.q("workspace-session-asks")!.textContent).toMatch(/^asks/);
-  expect(t.q("workspace-session-broken")!.title).toBe(problem.detail);
+  expect(t.q("workspace-session-broken")!.title).toBe("broken · Slack did not accept the token.");
   expect(t.q("workspace-session-lost")!.title).toContain("cannot tell whether this bot is running");
   expect(t.q("workspace-session-job")!.querySelector('[data-testid="session-row-project"]')!.textContent).toBe("work");
   // Folded, what its jobs do is not said in place of what it needs itself.
@@ -85,7 +85,10 @@ it("a row says the first that holds: what needs you, a state that is not running
   given.nav = { savedBots: [bot("asks"), bot("lost", { state: "unknown" })] };
   act(() => usePerchStore.setState((s) => ({ sessions: [...s.sessions, session("busy", { parentSessionId: "lost", status: "running" })] })));
   t.click("session-fold-lost");
-  expect([t.q("session-state-lost")?.textContent, t.q("session-rollup-lost")?.textContent]).toEqual(["Unknown", "Working"]);
+  for (const unseen of [false, true]) {
+    act(() => usePerchStore.setState((s) => ({ sessions: s.sessions.map((each) => (each.id === "lost" ? { ...each, unseen } : each)) })));
+    expect([t.q("session-state-lost")?.textContent, t.q("session-rollup-lost")?.textContent]).toEqual(["Unknown", "Working"]);
+  }
   // A plain terminal's row says no state of its own, so folded it says all of its sub-sessions'.
   act(() => usePerchStore.setState((s) => ({ sessions: [...s.sessions, session("shell", { ...quick, cliProviderId: "terminal", unseen: true }), session("kid", { ...quick, parentSessionId: "shell", status: "running" })] })));
   t.click("session-fold-shell");
@@ -158,6 +161,9 @@ it.each([false, true])("Bots, Projects and Quickchat each fold, stay folded and 
   act(() => usePerchStore.setState((s) => ({ sessions: s.sessions.map((each) => (each.id === "own" ? { ...each, blocked: true } : each)) })));
   expect([folded("projects"), t.q("workspace-needs-you")!.textContent]).toEqual([["false", "1"], "2 need you"]);
   expect(t.q("workspace-add-project")).not.toBeNull();
+  // A worktree that could not be made is still said.
+  act(() => usePerchStore.setState({ worktreeJobs: [{ id: "j", projectId: "work", hostId: "local", branch: "fix", path: "/fix", phase: "create", status: "failed", error: "No space left" }] as never }));
+  expect(t.q("worktree-job-fix")!.textContent).toContain("Create failed");
   // The workspace keys' hints need the projects, for as long as they show.
   given.nav = { ...given.nav, shortcuts: true };
   t.render();
