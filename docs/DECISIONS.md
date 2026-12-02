@@ -13,8 +13,8 @@ The owner approved the six decisions of `plans/261202-0000-bots-sidebar/plan.md`
 
 - A bot's row says what it needs (job cards, held replies, replies or messages that failed) and counts in Needs you.
   Source problems, refused senders and failed scheduled runs do not count. Amends 2026-11-03.
-- Closing a bot's tab, or its agent ending, keeps its session; the bot runs on, and Stop is explicit. Amends 2026-11-20
-  and the close guard (2026-11-18, and 2026-11-30's `a09bf607`, which has no entry here).
+- Closing a bot's tab, or its agent ending, keeps its session. After a closed tab the bot runs on; Stop is explicit.
+  Amends 2026-11-20 and the close guard (2026-11-18, and 2026-11-30's `a09bf607`, which has no entry here).
 - Every saved bot has a row; one not running reads Stopped and opens Settings > Bots at that bot.
 - A bot's jobs show under the bot with their Project's name, not under the Project; their tabs stay in the Project's
   strip. Amends 2026-11-26's one row per bot and 2026-11-18's one order.
@@ -22,6 +22,9 @@ The owner approved the six decisions of `plans/261202-0000-bots-sidebar/plan.md`
 - Start, Stop… and a new bot (+) are in the sidebar; editing and Delete stay in Settings.
 - **Every top-level section folds**: Bots, Projects and Quickchat each fold from their header and keep that state, so
   a long list of Projects and bots stays manageable.
+- The native mobile app starts and stops bots as the desktop app does: the saved-bot list, Stopped rows, Start, Stop
+  and +. The web client does not, including the phone's web client used until the native mobile app exists. Nothing
+  is built for this now.
 
 ## 2026-12-02 — The phone answers consent cards fully (owner)
 
