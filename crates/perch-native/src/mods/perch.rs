@@ -575,17 +575,22 @@ impl Perch {
         crate::files::markdown::register(host);
         // `perch-media` (and the `image` engine) and the chat's `chat-visual` engine, reading bytes from the attached
         // window's core.
+        let source = self.fetch_source();
+        crate::files::media::register(host, source.clone());
+        crate::mods::chat_visuals::register(host, source);
+    }
+
+    /// Where media bytes are read: the fetch a test or fixture set, else the attached window's core.
+    pub fn fetch_source(&self) -> crate::files::media::FetchSource {
         let perch = self.clone();
-        let source: crate::files::media::FetchSource = Rc::new(move |cx: &App| {
+        Rc::new(move |cx: &App| {
             if let Some(fetch) = perch.0.fetch.borrow().clone() {
                 return Some(fetch);
             }
             let workspace = perch.0.attached.borrow().as_ref()?.workspace.upgrade()?;
             let core = workspace.read(cx).core()?;
             Some(Arc::new(core) as Arc<dyn crate::files::media::Fetch>)
-        });
-        crate::files::media::register(host, source.clone());
-        crate::mods::chat_visuals::register(host, source);
+        })
     }
 
     /// Media files are read through `fetch` instead of the window's core (fixtures, tests).
@@ -3701,11 +3706,24 @@ fn diff_summary(diff: &crate::git::store::DiffSnapshot) -> Value {
             if let Some(path) = &file.new_path {
                 value["newPath"] = json!(path);
             }
+            for (key, on) in [("deferred", file.deferred), ("tooLarge", file.too_large)] {
+                if on {
+                    value[key] = json!(true);
+                }
+            }
+            for (key, size) in [("oldSize", file.old_size), ("newSize", file.new_size)] {
+                if let Some(size) = size {
+                    value[key] = json!(size);
+                }
+            }
             value
         })
         .collect();
     let mut value = json!({ "workspaceId": diff.workspace_id, "target": diff.target, "files": files,
         "hunkCount": diff.hunk_count, "truncated": diff.truncated });
+    if !diff.unreadable.is_empty() {
+        value["unreadable"] = json!(diff.unreadable);
+    }
     if let Some(revision) = &diff.source_revision {
         value["sourceRevision"] = json!(revision);
     }
@@ -3785,6 +3803,7 @@ fn git_action(
                 out,
             )
         }
+        "loadDiffFile" => store.load_diff_file(id, &text(0), ready, out),
         "stage" | "unstage" => {
             store.path_action(id, &format!("git.{action}"), paths(0), ready, out);
             None

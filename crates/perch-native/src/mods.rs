@@ -802,6 +802,7 @@ fn start_host(
     let engines = host.engines().clone();
     engines.register("editor", editors.clone());
     let diffs = crate::diff::host::Diffs::default();
+    diffs.set_fetch(perch.fetch_source());
     diffs.register(&host);
     engines.register("diff", diffs.clone());
     engines.register("browser", crate::browser::slot::Engine);

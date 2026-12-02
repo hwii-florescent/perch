@@ -4,7 +4,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! hidden worktrees and worktree progress rows. Part of the stock screen `stock:sidebar`.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { agentStateColor, buttonClass, cn, menuItemClass, menuPanel, runCommand } from "@perch/sdk";
+import { agentStateColor, buttonClass, cn, MenuCheckItem, menuItemClass, menuPanel, runCommand } from "@perch/sdk";
 export function basename(path) {
     const parts = path.replace(/\/+$/, "").split("/");
     return parts[parts.length - 1] || path;
@@ -79,7 +79,13 @@ export function RowMenu({ x, y, label, items, onClose }) {
         "data-testid": "row-menu",
         ref: ref,
         style: { position: "fixed", zIndex: 9999, minWidth: 180, left: Math.min(x, window.innerWidth - 188), top: Math.max(8, Math.min(y, window.innerHeight - height - 8)) },
-        children: items.map((item, index) => item === "divider" ? (_jsx("div", { className: "my-1 h-px bg-overlay-0" }, index)) : (_jsx("button", {
+        children: items.map((item, index) => item === "divider" ? (_jsx("div", { className: "my-1 h-px bg-overlay-0" }, index)) : item.checked !== undefined ? (_jsx(MenuCheckItem, {
+            checked: item.checked,
+            testId: item.testId,
+            className: "max-[700px]:min-h-11",
+            onSelect: () => { onClose(); item.onSelect(); },
+            children: item.label
+        }, item.testId)) : (_jsx("button", {
             type: "button",
             role: "menuitem",
             className: cn(menuItemClass({ danger: !!item.danger }), "max-[700px]:min-h-11"),

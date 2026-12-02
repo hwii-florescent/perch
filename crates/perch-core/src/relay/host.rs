@@ -7,7 +7,7 @@
 //! them as remote: the device token (cookie) is still checked exactly as it is
 //! for a phone on Wi-Fi, and `/pair` is still how a phone gets one.
 //!
-//! Only the nine data routes are reachable (`ROUTES`, matched by exact path; a
+//! Only the ten data routes are reachable (`ROUTES`, matched by exact path; a
 //! mod package's files and a mod's own data (`mods/data`), but not `mods/file`,
 //! `mods/exec` or `mods/fs`); the
 //! phone's page itself comes from the relay's static assets, not from here.
@@ -44,7 +44,7 @@ pub enum Link {
     Error(String),
 }
 
-const ROUTES: [&str; 9] = [
+const ROUTES: [&str; 10] = [
     "pair",
     "ws",
     "workspace-file",
@@ -54,6 +54,8 @@ const ROUTES: [&str; 9] = [
     "visual",
     // Diagrams and display math in a chat, drawn by the core.
     "diagram",
+    // One side of a changed picture in the review.
+    "git-blob",
     "mods/package",
     "mods/data",
 ];

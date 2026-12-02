@@ -953,6 +953,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             ignore_whitespace,
             context_lines,
             path,
+            old_path,
         } => git::handle_git_diff(
             state,
             raw_text,
@@ -963,7 +964,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             include_untracked,
             ignore_whitespace,
             context_lines,
-            path,
+            (path, old_path),
         ),
         ClientMessage::GitStage {
             request_id,

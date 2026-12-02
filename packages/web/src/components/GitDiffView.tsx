@@ -4,13 +4,17 @@
 //! surface (`git-diff`); each file scrolls sideways on its own. The diff and its comments are read from `gitReviewStore` by `workspaceId`; the props
 //! are view state and what the person does comes back through the callbacks. The native client draws the same rows
 //! natively (`crates/perch-native/src/diff/`).
-import { Fragment, useEffect, useRef, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { GitDiffFile, GitDiffLine, ReviewComment } from "@perch/shared";
 import type * as Sdk from "@perch/sdk";
 import { cn } from "../lib/cn";
 import { EMPTY_GIT_REVIEW_STATE, useWorkspaceGitReviewStore } from "../gitReviewStore";
 import { filePath, filePathForSide, isCommentOnLine, lineNumber, lineSide, statusSymbol } from "../gitReviewAnchors";
-import type { ReviewSide } from "./gitReviewModels";
+import type { GitDiffSnapshot, ReviewSide } from "./gitReviewModels";
+import { getGitBlobUrl } from "../base";
+import { useRelayUrl } from "../relay/transport";
+import { usePerchStore } from "../store";
+import { workspaceRecord } from "../terminalScope";
 
 // The gutter (two line numbers and the +/- marker) is the only fixed width; the line's "+" floats over it on hover, so
 // the code gets everything else. `ml-*` of a comment thread below must equal this gutter's width.
@@ -37,7 +41,65 @@ const COMMENT_ACTIONS = "flex items-center justify-end gap-[0.3rem]";
 const BTN_QUIET = "rounded-ui px-2 py-[0.3rem] whitespace-nowrap disabled:cursor-not-allowed! disabled:opacity-[0.45] [&:hover:not(:disabled)]:bg-surface-1 bg-transparent text-fg [&:hover:not(:disabled)]:text-accent";
 const COMPOSER = "workspace-git__comment-composer sticky left-0 mt-[0.2rem] mr-[0.7rem] mb-[0.45rem] ml-[6.1rem] max-w-[min(42rem,calc(100cqi-6.9rem))] rounded-ui bg-surface-0 p-[0.65rem] whitespace-normal [@container(max-width:700px)]:ml-[5.2rem]";
 const CA_BTN = "rounded-ui bg-transparent px-2 py-[0.3rem] text-[0.66rem]! whitespace-nowrap text-accent disabled:cursor-not-allowed! disabled:opacity-[0.45] [&:hover:not(:disabled)]:bg-surface-1";
-const EMPTY = "flex min-h-[10rem] flex-col items-center justify-center gap-[0.35rem] p-6 text-center text-subtext-0 [&_strong]:text-fg";
+// A file with no lines to show says why in one quiet line.
+const NOTE = "px-[0.7rem] py-[0.3rem] text-[0.7rem] text-subtext-0";
+
+/** Pictures the review shows before and after, by extension (the core serves only these: `git-blob`). */
+export const isImagePath = (path: string) => /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** "old → new" sizes of a binary file; one side when the other does not exist. */
+export function sizeChange(file: GitDiffFile): string {
+  const size = (bytes?: number) => (bytes === undefined ? "" : formatBytes(bytes));
+  if (file.oldSize !== undefined && file.newSize !== undefined) return `${size(file.oldSize)} → ${size(file.newSize)}`;
+  return size(file.oldSize ?? file.newSize);
+}
+
+/** The order files are shown in: binaries that are not pictures go last, as one-line rows. */
+export function displayOrder(files: GitDiffFile[]): GitDiffFile[] {
+  const last = (file: GitDiffFile) => file.isBinary && !isImagePath(filePath(file));
+  return [...files.filter((file) => !last(file)), ...files.filter(last)];
+}
+
+/** One side of a changed picture, small (a box 8rem tall), with its size. `url` null: this side cannot be read here;
+ * `exists` false: the file has no such side. */
+function ImageSide({ label, url, exists, bytes }: { label: string; url: string | null; exists: boolean; bytes?: number }) {
+  const [failed, setFailed] = useState(false);
+  const src = useRelayUrl(url, useCallback(() => setFailed(true), []));
+  return (
+    <figure className="m-0 flex min-w-0 flex-1 flex-col items-start gap-[0.25rem]" data-testid="git-image-side">
+      <div className="flex h-[8rem] w-full items-center text-[0.68rem] text-subtext-0">
+        {!exists ? "None" : url && !failed ? src && <img src={src} alt={`${label} version`} className="max-h-full max-w-full object-contain" onError={() => setFailed(true)} /> : "Could not be shown"}
+      </div>
+      <figcaption className="text-[0.66rem] text-subtext-0">{[label, bytes === undefined ? "" : formatBytes(bytes)].filter(Boolean).join(" · ")}</figcaption>
+    </figure>
+  );
+}
+
+/** A changed picture's before and after, side by side. */
+function ImagePair({ workspaceId, diff, file, local }: { workspaceId: string; diff: GitDiffSnapshot; file: GitDiffFile; local: boolean }) {
+  // Versioned by the side's revision (else the comparison's and its size), so a picture changed again is read again.
+  // ponytail: a binary side has no revision of its own, so one re-exported at the same size in a comparison whose
+  // other changes are also binary keeps its old picture until the comparison changes; a blob id per side would fix it.
+  const url = (path: string | undefined, side: "old" | "new", bytes?: number) => {
+    if (!local || !path) return null;
+    const version = diff.sourceRevisions?.[`${path}:${side}`] ?? `${diff.sourceRevision ?? ""}:${bytes ?? ""}`;
+    return `${getGitBlobUrl(workspaceId, diff.target, path, side)}&v=${encodeURIComponent(version)}`;
+  };
+  const before = url(file.oldPath, "old", file.oldSize);
+  const after = url(file.newPath, "new", file.newSize);
+  return (
+    <div className="flex gap-3 px-[0.7rem] py-[0.45rem]" data-testid="git-image-pair">
+      <ImageSide key={before ?? "before"} label="Before" url={before} exists={Boolean(file.oldPath)} bytes={file.oldSize} />
+      <ImageSide key={after ?? "after"} label="After" url={after} exists={Boolean(file.newPath)} bytes={file.newSize} />
+    </div>
+  );
+}
 
 /** A path with its directory dimmed and its name plain; the directory gives way first when the row is narrow. */
 function PathLabel({ path }: { path: string }) {
@@ -56,8 +118,28 @@ export function DiffView(props: Sdk.DiffViewProps) {
   const state = useWorkspaceGitReviewStore((current) => current.workspaces[workspaceId] ?? EMPTY_GIT_REVIEW_STATE);
   const { diff, comments } = state;
   const files = diff?.files ?? [];
-  const displayed = selectedFile && files.some((file) => filePath(file) === selectedFile) ? files.filter((file) => filePath(file) === selectedFile) : files;
+  const displayed = displayOrder(selectedFile && files.some((file) => filePath(file) === selectedFile) ? files.filter((file) => filePath(file) === selectedFile) : files);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  // Pictures are read through the core's own HTTP route, which serves only its local workspaces.
+  const local = usePerchStore((current) => (workspaceRecord(current, workspaceId)?.hostId ?? "local") === "local");
+  // A file listed without its patch (the comparison was too large to read whole) is read when it comes into view.
+  const deferredKey = displayed.filter((file) => file.deferred).map(filePath).join("\0");
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !deferredKey) return;
+    const load = (path: string) => useWorkspaceGitReviewStore.getState().loadDiffFile(workspaceId, path);
+    if (typeof IntersectionObserver === "undefined") {
+      for (const path of deferredKey.split("\0")) load(path);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) if (entry.isIntersecting) load((entry.target as HTMLElement).dataset.filePath ?? "");
+    }, { root, rootMargin: "400px 0px" });
+    for (const node of root.querySelectorAll<HTMLElement>("article[data-deferred]")) observer.observe(node);
+    return () => observer.disconnect();
+    // Each new snapshot (a file merged, a new listing) observes again, so the deferred files already in view are
+    // asked for again: one refused while others were read, or dropped with an older listing.
+  }, [deferredKey, workspaceId, diff]);
   // `reveal` scrolls to the file's header, once the diff holds it.
   const revealed = useRef<number | null>(null);
   useEffect(() => {
@@ -150,23 +232,45 @@ export function DiffView(props: Sdk.DiffViewProps) {
     );
   }
 
+  /** What a file shows instead of its lines, if anything: a picture's two sides, or one line saying why there are none. */
+  function body(file: GitDiffFile, displayPath: string) {
+    if (diff?.unreadable?.includes(displayPath)) return <div className={NOTE} data-testid="git-file-note">Could not be read</div>;
+    if (file.deferred) return <div className={NOTE} data-testid="git-file-note">Loading…</div>;
+    if (file.tooLarge) return <div className={NOTE} data-testid="git-file-note">Too large to show</div>;
+    if (diff && isImagePath(displayPath)) return <ImagePair workspaceId={workspaceId} diff={diff} file={file} local={local} />;
+    return null;
+  }
+
   function file(file: GitDiffFile) {
     const displayPath = filePath(file);
     const folded = props.collapsed?.includes(displayPath) ?? false;
     const viewed = props.viewed?.includes(displayPath) ?? false;
+    // A binary that is not a picture is one line: its path, "binary" and its sizes.
+    if (file.isBinary && !isImagePath(displayPath)) {
+      return (
+        <article key={displayPath} data-file-path={displayPath} data-testid="git-binary-row" className="flex items-center gap-3 px-[0.7rem] py-[0.25rem] text-[0.72rem]">
+          <span className="w-[0.9rem] shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 [font-family:var(--font-mono)]" title={displayPath}><PathLabel path={displayPath} /></span>
+          <span className="shrink-0 text-subtext-0">{["binary", sizeChange(file)].filter(Boolean).join(" · ")}</span>
+          {props.onToggleViewed && <label className={`inline-flex shrink-0 items-center gap-[0.3rem] text-[0.68rem] ${viewed ? "text-accent" : "text-subtext-0"}`}><input type="checkbox" data-testid="git-file-viewed" checked={viewed} onChange={() => props.onToggleViewed?.(displayPath)} />Viewed</label>}
+        </article>
+      );
+    }
+    const note = body(file, displayPath);
     return (
-      <article key={displayPath} data-file-path={displayPath}>
+      <article key={displayPath} data-file-path={displayPath} {...(file.deferred ? { "data-deferred": "" } : {})}>
         <header className="sticky top-0 left-0 z-[2] flex w-[100cqi] items-center justify-between gap-3 bg-[color-mix(in_srgb,var(--surface-1)_70%,var(--panel-bg))] px-[0.7rem] py-[0.3rem]">
           <button type="button" className="flex min-w-0 flex-1 items-center gap-[0.3rem] text-left text-fg [background:none] [font-family:var(--font-mono)] text-[0.75rem]" title={displayPath} aria-expanded={!folded} data-testid="git-file-fold" disabled={!props.onToggleCollapsed} onClick={() => props.onToggleCollapsed?.(displayPath)}>
             <span className="w-[0.9rem] shrink-0 text-[0.6rem] text-subtext-0" aria-hidden="true">{folded ? "▸" : "▾"}</span>
             <PathLabel path={displayPath} />
           </button>
-          <span className="shrink-0 text-[0.68rem] text-subtext-0 capitalize">{file.status}{file.isBinary ? " · binary" : ""}</span>
+          <span className="shrink-0 text-[0.68rem] text-subtext-0 capitalize">{file.status}</span>
           {props.onToggleViewed && <label className={`inline-flex shrink-0 items-center gap-[0.3rem] text-[0.68rem] ${viewed ? "text-accent" : "text-subtext-0"}`}><input type="checkbox" data-testid="git-file-viewed" checked={viewed} onChange={() => props.onToggleViewed?.(displayPath)} />Viewed</label>}
-          {props.onAskAgent && <button type="button" className={`${BTN_QUIET} shrink-0`} disabled={file.isBinary || state.diffState !== "ready"} aria-label="Ask agent about diff…" title="Ask agent about this diff" onClick={() => props.onAskAgent?.(displayPath)}>Ask agent</button>}
+          {props.onAskAgent && <button type="button" className={`${BTN_QUIET} shrink-0`} disabled={file.isBinary || file.hunks.length === 0 || state.diffState !== "ready"} aria-label="Ask agent about diff…" title="Ask agent about this diff" onClick={() => props.onAskAgent?.(displayPath)}>Ask agent</button>}
         </header>
         {/* Each file scrolls sideways on its own, with its own scrollbar (as GitHub's Files changed). */}
-        {folded ? null : file.isBinary ? <div className={EMPTY}>Binary content is not rendered. Status and path remain available for review.</div> : <div className={wrap ? "" : "overflow-x-auto overscroll-x-contain"} data-testid="git-diff-file-body"><div className={wrap ? "" : "min-w-max"}>{file.hunks.map((hunk, hunkIndex) => (
+        {folded ? null : note}
+        {folded || file.hunks.length === 0 ? null : <div className={wrap ? "" : "overflow-x-auto overscroll-x-contain"} data-testid="git-diff-file-body"><div className={wrap ? "" : "min-w-max"}>{file.hunks.map((hunk, hunkIndex) => (
           <section key={`${displayPath}:${hunkIndex}`}>
             <div className="sticky left-0 w-[100cqi] bg-[color-mix(in_srgb,var(--accent)_8%,var(--panel-bg))] px-[0.7rem] py-[2px] text-accent [font-family:var(--font-mono)] text-[0.68rem]">{hunk.header || `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`}</div>
             {hunk.lines.map((line, lineIndex) => {

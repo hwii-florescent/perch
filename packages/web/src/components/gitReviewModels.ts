@@ -58,6 +58,8 @@ export interface GitDiffSnapshot {
   /** Some protocol revisions issue one revision per path/side. Keep the
    * adapter forward-compatible while the scalar form remains the common case. */
   sourceRevisions?: Record<string, string>;
+  /** Files listed without their patch whose own read failed: the view says so (never with Git's words). */
+  unreadable?: string[];
 }
 
 export type ReviewBatchPreview = ReviewPacket;
@@ -80,6 +82,8 @@ export interface WorkspaceGitReviewActions {
   refreshStatus: () => string | null;
   selectAgentSession: (sessionId?: string) => void;
   loadDiff: (target: GitDiffTarget, path?: string, options?: { includeUntracked: boolean; ignoreWhitespace: boolean; contextLines: number }) => string | null;
+  /** Reads one file the comparison listed without its patch, once; it merges into `diff`. */
+  loadDiffFile: (path: string) => string | null;
   stage: (paths: string[]) => void;
   unstage: (paths: string[]) => void;
   discardPreview: (mode: "worktree" | "staged" | "all", paths: string[]) => Promise<GitPreviewReceipt | null>;

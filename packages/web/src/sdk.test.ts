@@ -6,12 +6,12 @@ import { sdkSurface } from "./sdk";
 describe("@perch/sdk", () => {
   // The public surface is versioned: adding or removing an export means changing this list and SDK_VERSION together
   // (a removal or an incompatible change is a new major), and docs/MOD-SDK.md with them.
-  it("exports exactly the 1.18 surface", async () => {
-    expect(SDK_VERSION).toBe("1.18.0");
+  it("exports exactly the 1.19 surface", async () => {
+    expect(SDK_VERSION).toBe("1.19.0");
     expect(Object.keys(sdkSurface()).sort()).toEqual([
       "AgentIcon", "BrowserPage", "ChatVisual", "Chevron", "CloseIcon", "CodeEditor", "ConfirmDialog", "CopyButton", "DecisionsDialog", "Dialog", "DiffView",
       "EllipsisIcon", "FileAsset", "FileEntryMenu", "FileIcon", "FolderBrowser", "GearIcon", "GitMarker", "HostStateDot", "InstructionsDialog",
-      "Layout", "Markdown", "MarkdownPreview", "MemoryDialog", "ModeSwitch", "NewFilePrompt", "NewSessionMenu",
+      "Layout", "Markdown", "MarkdownPreview", "MemoryDialog", "MenuCheckItem", "ModeSwitch", "NewFilePrompt", "NewSessionMenu",
       "PageIcon", "PlusIcon", "QrCode", "Select", "SessionDot", "SessionMenu", "SettingRow", "SettingsGroup", "SlashPopover", "Slot", "Submenu", "Switch",
       "TabDragLayer", "TabMenu", "WorktreeMenu", "agentStateColor", "anchoredPopoverStyle", "assetKind", "assetUrl",
       "beginReorderDrag", "beginTabDrag", "buttonClass", "cn", "fetchTerminal", "focus", "formatPath", "ghostButton", "glassClass", "iconButton",

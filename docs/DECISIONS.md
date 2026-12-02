@@ -7,6 +7,36 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-01 — Two apps: native desktop and native mobile (owner)
+
+Perch will end up as two apps: the native desktop app (`crates/perch-native`) and a native mobile app. The Tauri
+desktop app (`crates/perch-desktop`) is removed first; the browser web client goes last, right after it. New work does
+not target the Tauri app. Until the mobile app exists, the phone uses the web client as it does now.
+
+- A gap that only WebKit web clients have (Safari, the phone's web client, the Tauri app) may be accepted and
+  documented where native is sealed. The first case is an HTML visual's script-built connection hint (`preconnect`):
+  WebKit there resolves the host a page names and opens a connection to it, sending nothing on it. Native keeps
+  connection hints and DNS prefetching off.
+- HTML visuals ship Mermaid's `tiny` build (no mindmap or architecture diagrams, no math in diagram labels), which
+  brings a page with Mermaid within the +100 MB budget. Diagrams and math in chat are unaffected: perch-core draws them.
+
+## 2026-12-01 — The Git view: large comparisons, menus, notes bar and binary files (owner)
+
+The owner approved these fixes to the review, the same on the web and native.
+
+- **A large comparison never fails whole.** Past the core's output bound, the review lists the changed files (from
+  `--name-status` and `--numstat`) and reads each file's patch as it comes into view. Only a file past the bound on
+  its own shows one line, "Too large to show"; one whose own read fails shows "Could not be read". Git's own error
+  text never reaches the person; a failed comparison says so in plain words.
+- **Checkable menu rows put the check at the right end**, as the Select does, through one shared `MenuCheckItem`:
+  the review's … menu and the sidebar's Organize menu.
+- **Compare explains each choice** in one short line under its name (`SelectOption.description`).
+- **The notes bar shows only with notes.** It reads "Send N notes to [session]", the picker names each session by
+  its agent first (Claude, Codex, …), and Preview still comes before any send (Context Bridge's explicit send).
+- **Pictures show before and after.** PNG, JPEG, GIF, WebP and SVG (SVG only through the sealed path) show both
+  sides side by side, small, with their sizes, read from the core's `git-blob` route with the workspace-file sandbox
+  headers. Other binary files are one line at the end of the list: name, path, "binary" and old → new size.
+
 ## 2026-12-01 — Consent, pictures, diagrams and math, HTML visuals, the phone and everyday browsing (owner)
 
 The owner approved every recommendation in the lead's 2026-12-01 summary.
