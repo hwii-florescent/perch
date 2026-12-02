@@ -164,10 +164,27 @@ it("opening another bot or New bot keeps a draft's unsaved changes, says so, and
   act(() => own.unmount());
 
   const t = mount({ open: "b1", bots });
+  // Typed back to what it was for a moment, it is still the one being edited.
+  t.type(name(), "Night");
+  expect([name().value, t.q("bot-kept-draft")?.textContent]).toEqual(["Night", "Press Done to open Triage."]);
+  t.type(name(), "Night watch");
+  // What is typed while a Save is out stays, and nothing closes the editor until it answers.
+  let answer = (_: object) => {};
+  t.actions.save.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  act(() => t.q("bot-save")!.click());
+  expect(t.button("Cancel").disabled).toBe(true);
+  t.type(name(), "Night owl");
+  await act(async () => answer({}));
+  expect([name().value, t.button("Cancel").disabled]).toEqual(["Night owl", false]);
   await act(async () => t.q("bot-save")!.click());
-  expect(t.actions.save).toHaveBeenCalledWith(expect.objectContaining({ id: "b2", name: "Night watch" }));
+  expect(t.actions.save).toHaveBeenLastCalledWith(expect.objectContaining({ id: "b2", name: "Night owl" }));
   expect([name().value, t.q("bot-kept-draft")]).toEqual(["Triage", null]);
-  t.done();
+  act(() => t.unmount());
+
+  // Triage's editor was left with nothing changed: opened again, it says what the core has by now.
+  const newer = mount({ open: "b1", bots: [bot({ name: "Triage two" }), bots[1]!] });
+  expect(name().value).toBe("Triage two");
+  newer.done();
 });
 
 it("a new bot that was saved has nothing unsaved, however the core keeps it, and one with only its agent chosen has", async () => {

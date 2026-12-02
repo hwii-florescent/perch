@@ -57,6 +57,7 @@ export default class extends View {
     return v_flex().size_full()
       .child(div().id(`saved-${bot?.name}-${bot?.state}`).h(4))
       .child(button("bot-late", late))
+      .child(div().id("bot-outside").w(100).h(24).on_mouse_down_out(start))
       .child(button("bot-start", start))
       .child(button("bot-stop", () => quiet(() => perch.run("bots.stop", { id: bot.id }))))
       .child(button("bot-settings", () => quiet(() => perch.run("app.settings", { bot: bot.id }))));

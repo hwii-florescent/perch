@@ -290,6 +290,7 @@ const sessionsOf = (nav) => {
   const add = (list) => { for (const s of list ?? []) out.set(s.id, s); };
   const walk = (workspaces) => { for (const w of workspaces ?? []) { add(w.sessions); walk(w.children); } };
   add(nav.sessions);
+  add(nav.bots);
   for (const project of [...(nav.projects ?? []), nav.quickchat].filter(Boolean)) { add(project.sessions); walk(project.workspaces); }
   for (const section of nav.status ?? []) add(section.sessions);
   return out;

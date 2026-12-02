@@ -751,6 +751,24 @@ pub fn move_beside(ids: &[String], id: &str, target: &str, after: bool) -> Vec<S
     rest
 }
 
+/// The sidebar's `rows` with `id` moved beside `target`. In one workspace that is a move in its whole strip, as the web's
+/// `moveChat`: the strip also has a bot's jobs, which are no rows there and keep their places.
+pub fn move_row(
+    store: &Store,
+    rows: &[String],
+    id: &str,
+    target: &str,
+    after: bool,
+) -> Vec<String> {
+    let strip = store
+        .sessions
+        .iter()
+        .find(|s| s.id == id)
+        .map(|s| strip_of_workspace(store, s))
+        .filter(|strip| strip.iter().any(|other| other == target));
+    move_beside(strip.as_deref().unwrap_or(rows), id, target, after)
+}
+
 /// Above this many ids, an order written is pruned to the live ones (`PRUNE_ABOVE`).
 const PRUNE_ABOVE: usize = 256;
 
@@ -1720,7 +1738,7 @@ mod tests {
 
     /// A move in the sidebar names the rows it lists; the strip keeps the job it does not list in its place.
     #[test]
-    fn a_move_in_the_sidebar_keeps_the_place_of_a_job_it_does_not_list() {
+    fn a_move_in_the_sidebar_moves_one_tab_past_a_job_it_does_not_list() {
         let mut job = session("job", LOCAL, "/a", 2);
         job.parent_session_id = Some("lead".into());
         let mut store = Store {
@@ -1731,13 +1749,14 @@ mod tests {
             ],
             ..Store::default()
         };
-        let rows = move_beside(&ids(&["one", "two"]), "two", "one", false);
         for core in [vec![], ids(&["one", "job", "two"])] {
+            store.order.insert(LOCAL.into(), (vec![], core.clone()));
+            let rows = move_row(&store, &ids(&["one", "two"]), "two", "one", false);
             let order = write_scope(&core, &rows, None);
             store.order.insert(LOCAL.into(), (vec![], order));
             assert_eq!(
                 strip_of_workspace(&store, &store.sessions[0]),
-                ids(&["two", "job", "one"])
+                ids(&["two", "one", "job"])
             );
         }
     }

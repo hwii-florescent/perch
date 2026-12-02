@@ -3456,8 +3456,6 @@ impl Workspace {
                         "{target} is on another computer, so {id} was not moved."
                     ));
                 }
-                // The siblings are the sidebar's rows, which are the strip's order: the strip
-                // follows the core's order ([`Self::follow_order`]), so no refill is needed.
                 // Only this computer's sessions go into its order: an unknown id is left out.
                 let mut group: Vec<String> =
                     siblings.into_iter().filter(|s| live.contains(s)).collect();
@@ -3471,7 +3469,7 @@ impl Workspace {
                     .get(&host)
                     .map(|o| o.1.clone())
                     .unwrap_or_default();
-                let moved = navigation::move_beside(&group, &id, &target, after);
+                let moved = navigation::move_row(&store, &group, &id, &target, after);
                 let sessions = navigation::write_scope(&core, &moved, Some(&live));
                 self.sidebar.update(cx, |sidebar, cx| {
                     sidebar.set_order(host, None, Some(sessions), cx)

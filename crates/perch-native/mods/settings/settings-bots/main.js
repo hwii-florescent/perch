@@ -179,13 +179,9 @@ function Editor({ draft, setDraft, unsaved, onSaved, saved, props, onDone }) {
         setError(null);
         void actions.save(draft).then((answer) => {
             setBusy(false);
-            // A bot kept whose home or tokens then failed still has its id: the next Save edits it, never a second bot.
-            if (!draft.id && answer.id)
-                (answer.error ? setDraft : onSaved)({ ...draft, id: answer.id });
             if (answer.error)
                 setError(answer.error);
-            else if (draft.id)
-                onDone();
+            onSaved(draft, answer.id, !!answer.error);
         });
     };
     // The model is the agent's own list (Settings > Notifications' list), with the agent's default first; any other name
@@ -456,6 +452,7 @@ function Editor({ draft, setDraft, unsaved, onSaved, saved, props, onDone }) {
                     _jsx("button", {
                         type: "button",
                         className: small(),
+                        disabled: busy,
                         onClick: onDone,
                         children: draft.id && !unsaved ? "Done" : "Cancel"
                     }),
@@ -487,25 +484,36 @@ export default function BotsSettings(props) {
     // What the editor opened with, or last saved: the draft holds unsaved changes while it says anything else. Not the core's
     // record, which keeps the same bot in its own form (ids resolved, settings filled in).
     const [from, setFrom] = useResourceState("settings:bots:draft-from", null);
-    const keep = (next) => { setFrom(next); setDraft(next); };
-    const edit = (next) => { setOpened((n) => n + 1); keep(next); };
+    const edit = (next) => { setOpened((n) => n + 1); setFrom(next); setDraft(next); };
     const unsaved = !!draft && JSON.stringify(draft) !== JSON.stringify(from);
-    // What the page was opened at, until it is in the editor or a kept draft's changes are saved or cancelled.
+    // The answer to a Save is for the draft that was sent: another bot's editor and what was typed since stay. A new bot
+    // gets its id and its editor stays for its tokens, also when its home or tokens failed: the next Save edits it, never a
+    // second bot.
+    const onSaved = (sent, id, failed) => {
+        const kept = { ...sent, id: sent.id ?? id };
+        if (!failed)
+            setFrom((now) => (now && now.id === sent.id ? kept : now));
+        setDraft((now) => {
+            if (!now || now.id !== sent.id)
+                return now;
+            if (!sent.id)
+                return { ...now, id };
+            return !failed && JSON.stringify(now) === JSON.stringify(sent) ? null : now;
+        });
+    };
+    // What the page was opened at, until it is in the editor. A kept draft with changes stays until it is closed.
     const [wanted, setWanted] = useState(open);
     const asked = wanted === "new" ? undefined : bots?.find((bot) => bot.id === wanted);
     const target = wanted === "new" ? blank(agents) : asked && draftOf(asked);
-    const kept = unsaved && !!target && draft?.id !== target.id;
     // A new bot starts with the first agent, so its form waits for them.
     const ready = wanted !== undefined && !!bots && (wanted !== "new" || agents.length > 0);
     useEffect(() => {
-        if (!ready || kept)
+        if (!ready || (unsaved && target && draft?.id !== target.id))
             return;
-        if (target && (!draft || draft.id !== target.id))
-            edit(target);
-        if (!target && !unsaved)
-            setDraft(null);
+        if (!unsaved)
+            target ? edit(target) : setDraft(null);
         setWanted(undefined);
-    }, [ready, kept]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest is read when one of these changes
+    }, [ready, !draft]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest is read when one of these changes
     const { muted } = settingsClass;
     if (!available)
         return _jsx("p", {
@@ -539,7 +547,7 @@ export default function BotsSettings(props) {
         draft: draft,
         setDraft: setDraft,
         unsaved: unsaved,
-        onSaved: keep,
+        onSaved: onSaved,
         saved: bots?.find((bot) => bot.id === draft.id),
         props: props,
         onDone: () => setDraft(null)
@@ -556,14 +564,13 @@ export default function BotsSettings(props) {
                 "data-testid": "bots-error",
                 children: error
             }),
-            kept && _jsxs("p", {
+            ready && draft && target && draft.id !== target.id && _jsxs("p", {
                 className: muted,
                 role: "status",
                 "data-testid": "bot-kept-draft",
                 children: [
-                    "Unsaved changes to ",
-                    draft.name || "a new bot",
-                    ". Save or cancel them to open ",
+                    unsaved ? `Unsaved changes to ${draft.name || "a new bot"}. Save or cancel them` : "Press Done",
+                    " to open ",
                     target.name || "a new bot",
                     "."
                 ]

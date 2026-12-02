@@ -690,6 +690,10 @@ impl State {
                 }
             }
             ServerMessage::DaemonHealth { healthy, problem } => {
+                // The bots' states are the daemon's answer: unknown while it gave none.
+                if *healthy && self.health.as_ref().is_some_and(|was| !was.healthy) {
+                    asks.extend(self.ask_bots());
+                }
                 self.health = Some(Health {
                     healthy: *healthy,
                     problem: problem.clone(),
@@ -1764,6 +1768,13 @@ mod tests {
             json!({"type": "error", "requestId": "b3", "message": "no", "sessionId": null});
         assert_eq!(state.apply(&message(refused)), []);
         assert_eq!(state.apply(&job("idle")), [Request::Bots]);
+
+        // While the daemon gives no answer a bot's state is unknown: they are asked for once it does.
+        state.asked(&Request::Bots, "b4");
+        assert_eq!(state.apply(&bots_state("b4", json!([]), Value::Null)), []);
+        let health = |healthy| message(json!({"type": "daemon.health", "healthy": healthy}));
+        assert_eq!(state.apply(&health(false)), []);
+        assert_eq!(state.apply(&health(true)), [Request::Bots]);
     }
 
     #[test]

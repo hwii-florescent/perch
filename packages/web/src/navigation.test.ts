@@ -42,7 +42,7 @@ it("a bot's job is listed with the bot and in no list or order of its Project, u
   expect(lists()).toEqual({ bots: ["lead"], projects: [["b", ["job"], ["job"], "needs"], ["a", own, own, "idle"]], needsYou: 1, sessions: 4 });
 });
 
-it("a move in the sidebar keeps a job it does not list where the strip has it", () => {
+it("a move in the sidebar moves one tab, past a job it does not list", () => {
   usePerchStore.setState({
     serverInfo: { protocolVersion: 1, capabilities: ["workspace.order.v1"] } as never,
     activeWorkspaceId: "a", sessionId: "one", workspaceOrderByHost: {}, workspaceProjects: [project("a", 1)], workspaces: [workspace("a")],

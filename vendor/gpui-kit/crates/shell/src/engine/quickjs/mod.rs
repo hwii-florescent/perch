@@ -4485,7 +4485,10 @@ impl ShellRuntime {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let _gesture = crate::gesture::hold(crate::gesture::Gesture::Press);
+        // PERCH: a press outside the element (`on_mouse_down_out`) was made on something else.
+        let _gesture = bounds
+            .is_none_or(|b| b.contains(&position))
+            .then(|| crate::gesture::hold(crate::gesture::Gesture::Press));
         self.dispatch_simple_event(id, "mouse button", window, cx, move |ctx| {
             mouse_button_payload(ctx, button, position, click_count, modifiers, bounds)
         });
