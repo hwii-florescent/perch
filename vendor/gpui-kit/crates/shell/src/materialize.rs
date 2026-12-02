@@ -246,7 +246,7 @@ impl<'a> ChildSpecs<'a> {
         let component = node.component()?;
         let (mut refinement, behavior, states, motions, slots) = resolve_ops(self.arena, node);
         apply_motion(
-            motion_element_id(id, behavior.key.clone(), component),
+            motion_element_id(self.arena, id, behavior.key.clone(), component),
             &motions,
             &mut refinement,
             window,
@@ -828,7 +828,7 @@ fn materialize_node(
     };
 
     let (mut refinement, behavior, states, motions, slot_specs) = resolve_ops(arena, node);
-    let motion_identity = motion_element_id(id, behavior.key.clone(), &component);
+    let motion_identity = motion_element_id(arena, id, behavior.key.clone(), &component);
     apply_motion(motion_identity, &motions, &mut refinement, window, cx);
     let frame_text = apply_loops(&behavior, &mut refinement, window, cx);
     // HERDR: for hosted spinners (see `Spin`).
@@ -930,7 +930,7 @@ fn materialize_node(
             snapshot,
             arena,
             node,
-            element_id(id, behavior.key.clone()),
+            element_id(arena, id, behavior.key.clone()),
             component,
             inherited,
             Box::new(RegisteredMaterializeParts {
@@ -1138,6 +1138,7 @@ fn materialize_component(
         Component::ChildView(child) => child.view().clone().into_any_element(),
         Component::Div => flex_element(
             runtime,
+            arena,
             div(),
             id,
             refinement,
@@ -1149,6 +1150,7 @@ fn materialize_component(
         ),
         Component::HFlex => flex_element(
             runtime,
+            arena,
             h_flex(),
             id,
             refinement,
@@ -1160,6 +1162,7 @@ fn materialize_component(
         ),
         Component::VFlex => flex_element(
             runtime,
+            arena,
             v_flex(),
             id,
             refinement,
@@ -1580,7 +1583,7 @@ fn materialize_component(
             warn_unhonoured_a11y(&behavior, "image", &[]);
             match &file.image {
                 Some(picture) => {
-                    let mut image = gpui::img(picture.clone()).id(element_id(id, behavior.key.clone()));
+                    let mut image = gpui::img(picture.clone()).id(element_id(arena, id, behavior.key.clone()));
                     if let Some(fit) = object_fit(&behavior) {
                         image = gpui::StyledImage::object_fit(image, fit);
                     }
@@ -1601,7 +1604,7 @@ fn materialize_component(
             if let gpui::ImageSource::Resource(gpui::Resource::Embedded(path)) = &mut source {
                 *path = crate::AppAssets::cache_key(path);
             }
-            let mut image = gpui::img(source).id(element_id(id, behavior.key.clone()));
+            let mut image = gpui::img(source).id(element_id(arena, id, behavior.key.clone()));
             if let Some(fit) = object_fit(&behavior) {
                 image = gpui::StyledImage::object_fit(image, fit);
             }
@@ -2279,6 +2282,7 @@ fn warn_unhonoured_a11y(behavior: &Behavior, component: &str, honoured: &[&str])
 #[allow(clippy::too_many_arguments)]
 fn flex_element(
     runtime: &Rc<ShellRuntime>,
+    arena: &SpecArena,
     element: gpui::Div,
     id: SpecId,
     refinement: StyleRefinement,
@@ -2328,7 +2332,7 @@ fn flex_element(
     // needs to build the thing base has no component for: a listbox option, a
     // toolbar, a composite whose keyboard focus stays on its container.
     let focus = tracked_focus(runtime, &behavior, "div");
-    let identity = element_id(id, behavior.key.clone());
+    let identity = element_id(arena, id, behavior.key.clone());
     let stateful = element.id(identity.clone());
     let stateful = with_gpui_focus(stateful, &behavior, focus.as_ref());
     // The element's box, for the pointer listeners, kept by a wrapper (`observe`) and not a child.
@@ -2705,7 +2709,7 @@ pub(in crate::materialize) fn resolve_slot(
     };
     let (mut refinement, behavior, states, motions, inner) = resolve_ops(arena, node);
     apply_motion(
-        element_id(slot, behavior.key.clone()),
+        element_id(arena, slot, behavior.key.clone()),
         &motions,
         &mut refinement,
         window,
@@ -2807,10 +2811,16 @@ fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, center: bool, windo
 }
 
 /// The script's name for an element, or its address in the description.
-fn element_id(id: SpecId, key: Option<SharedString>) -> gpui::ElementId {
+fn element_id(arena: &SpecArena, id: SpecId, key: Option<SharedString>) -> gpui::ElementId {
     match key {
         Some(key) => gpui::ElementId::Name(key),
-        None => gpui::ElementId::NamedInteger("gpui-shell".into(), id as u64),
+        // PERCH: where it sits under its parent, so what GPUI keeps for it (a press under way, a
+        // hover) survives elements described before it (`SpecArena::identity`); a root keeps its
+        // address.
+        None => match arena.identity(id) {
+            Some(identity) => gpui::ElementId::NamedInteger("gpui-shell-at".into(), identity),
+            None => gpui::ElementId::NamedInteger("gpui-shell".into(), id as u64),
+        },
     }
 }
 
@@ -2821,6 +2831,7 @@ fn element_id(id: SpecId, key: Option<SharedString>) -> gpui::ElementId {
 /// visual track jump to another control whenever a conditional sibling shifts
 /// its `SpecId`.
 fn motion_element_id(
+    arena: &SpecArena,
     id: SpecId,
     key: Option<SharedString>,
     component: &Component,
@@ -2894,7 +2905,7 @@ fn motion_element_id(
         Component::OtpInput(handle) => {
             gpui::ElementId::NamedInteger("gpui-shell-otp-input".into(), *handle)
         }
-        _ => element_id(id, key),
+        _ => element_id(arena, id, key),
     }
 }
 
@@ -4060,15 +4071,15 @@ mod motion_identity_tests {
     #[test]
     fn control_motion_uses_the_constructor_identity_instead_of_spec_position() {
         assert_eq!(
-            motion_element_id(41, None, &Component::Button("save".into())),
+            motion_element_id(&SpecArena::new(), 41, None, &Component::Button("save".into())),
             gpui::ElementId::Name("save".into())
         );
         assert_eq!(
-            motion_element_id(7, None, &Component::Link("authorize".into())),
+            motion_element_id(&SpecArena::new(), 7, None, &Component::Link("authorize".into())),
             gpui::ElementId::Name("authorize".into())
         );
         assert_eq!(
-            motion_element_id(99, None, &Component::Checkbox("remember".into())),
+            motion_element_id(&SpecArena::new(), 99, None, &Component::Checkbox("remember".into())),
             gpui::ElementId::Name("remember".into())
         );
     }
@@ -4076,7 +4087,7 @@ mod motion_identity_tests {
     #[test]
     fn retained_input_motion_uses_its_entity_handle() {
         assert_eq!(
-            motion_element_id(41, None, &Component::Input(23)),
+            motion_element_id(&SpecArena::new(), 41, None, &Component::Input(23)),
             gpui::ElementId::NamedInteger("gpui-shell-input".into(), 23)
         );
     }

@@ -229,7 +229,7 @@ impl Decoration {
         // is; the script's own name for the slot wins over its address for the
         // same reason it does there.
         apply_motion(
-            element_id(slot, behavior.key.clone()),
+            element_id(arena, slot, behavior.key.clone()),
             &motions,
             &mut refinement,
             window,

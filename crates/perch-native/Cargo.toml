@@ -463,3 +463,8 @@ harness = false
 name = "outer_perch_env"
 path = "tests/outer_perch_env.rs"
 harness = false
+
+[[test]]
+name = "press_redescribed_window"
+path = "tests/press_redescribed_window.rs"
+harness = false
