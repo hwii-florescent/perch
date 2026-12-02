@@ -40,6 +40,14 @@ fn state() -> State {
         "snapshotRevision": 1, "projects": [project], "workspaces": [{"id": "w",
         "projectId": "p", "hostId": "local", "path": "/work", "name": "main",
         "dirty": false, "state": "active", "createdAt": 0, "updatedAt": 0, "pinned": false}]})));
+    // A sub-session of the Project (`s5`), and a session of another one (`s6`).
+    let session = |id: &str, project: &str| {
+        json!({"id": id, "title": id, "cwd": "/work", "createdAt": 0,
+            "status": "idle", "hostId": "local", "projectId": project, "cliProviderId": "codex"})
+    };
+    state.apply(&message(
+        json!({"type": "session.list", "sessions": [session("s5", "p"), session("s6", "q")]}),
+    ));
     state
 }
 
@@ -442,6 +450,15 @@ fn main() {
     rig.hear(click("x8", "s5"));
     assert_eq!(std::mem::take(&mut calls.borrow_mut().scripts).len(), 1);
 
+    // Another Project's session, and one this window does not know, have nothing from it, whatever page a core names.
+    rig.sent();
+    rig.hear(click("x8b", "s6"));
+    rig.hear(click("x8c", "s9"));
+    assert!(calls.borrow().scripts.is_empty());
+    let refused = rig.sent();
+    let refused = refused.iter().filter(|f| f["error"] == "no_window_grant");
+    assert_eq!(refused.count(), 2);
+
     // A sub-session's page, opened while nobody looks: its tab is one of the strip's, with the agent's mark, and the page
     // is live without being drawn, shown or given the keyboard. Nothing shows it by itself.
     let before =
@@ -464,11 +481,11 @@ fn main() {
         0,
         "no page before its tab: it would be one nobody can find"
     );
-    let strip = |rig: &mut Rig, revision: u64, with: bool| {
+    let strip = |rig: &mut Rig, revision: u64, key: &str, with: bool| {
         let mut strip = rig.ws(|ws, _, _| ws.tabs().strip().to_vec());
-        strip.retain(|id| id != mine);
+        strip.retain(|id| id != key);
         if with {
-            strip.push(mine.into());
+            strip.push(key.into());
         }
         let mut state = state();
         state.apply(&message(json!({
@@ -477,7 +494,7 @@ fn main() {
         rig.ws(|ws, _, cx| ws.sidebar().clone().update(cx, |s, cx| s.apply(update, cx)));
         rig.cx.run_until_parked();
     };
-    strip(&mut rig, 1, true);
+    strip(&mut rig, 1, mine, true);
     assert_eq!(
         views(&calls, mine),
         1,
@@ -495,7 +512,7 @@ fn main() {
         "what the person looks at and types into stays"
     );
     let mark = rig.ws(|ws, _, cx| ws.browser_tabs(cx)[mine]["provider"].clone());
-    assert_eq!(mark, json!("agent"));
+    assert_eq!(mark, json!("codex"));
     // Only the session that opened it closes it, and not while the person uses it; then its tab goes and it ends.
     let mut close = command("x9", "s1", "close", json!({}));
     close["key"] = json!(mine);
@@ -520,11 +537,23 @@ fn main() {
             json!(["x11", null])
         ]
     );
-    strip(&mut rig, 2, false);
+    strip(&mut rig, 2, mine, false);
     assert!(
         calls.borrow().log.contains(&format!("{mine} close")),
         "the page ends with its tab"
     );
+
+    // One this window said it would make, whose run may no longer: its tab arrives after the Allow ended, and no page
+    // is made for it.
+    let late = "w\n\0browser\nblank:agent-0a1b2c3e";
+    rig.ws(|ws, _, cx| {
+        ws.on_browser_command(&message(json!({"type": "browser.agent.open", "key": late,
+            "workspaceId": "w", "sessionId": "s5", "url": "http://localhost:3000/b", "requestId": "o2"})), cx)
+    });
+    assert!(rig
+        .sent()
+        .iter()
+        .any(|f| f["requestId"] == "o2" && f["ok"] == true));
 
     // Settings ends the Project's answer, here before the core hears.
     rig.ws(|ws, window, cx| {
@@ -542,6 +571,13 @@ fn main() {
     assert_eq!(rig.ws(|ws, _, _| ws.local_access()), json!([]));
     rig.hear(click("x12", "s5"));
     assert!(calls.borrow().scripts.is_empty(), "its runs ask again");
+    strip(&mut rig, 3, late, true);
+    rig.draw();
+    assert_eq!(
+        views(&calls, late),
+        0,
+        "nothing loads once the Allow is gone"
+    );
 
     let _ = std::fs::remove_dir_all(&scratch);
     println!("browser_consent_window: ok");

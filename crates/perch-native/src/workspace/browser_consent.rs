@@ -631,8 +631,7 @@ impl Workspace {
             request_id,
         } = message
         {
-            let project = self.project_of(workspace_id, cx);
-            self.consent.admit(session_id, project.as_deref());
+            self.admit(session_id, workspace_id, cx);
             if let Some(request_id) = request_id {
                 let will = self.consent.opens(key, workspace_id, session_id, url);
                 let answer = will
@@ -646,8 +645,26 @@ impl Workspace {
         }
     }
 
+    /// `session` is about to use a page of workspace `workspace`: it has the local pages of its Project when the person
+    /// allowed them ([`Consent::admit`]). Its own Project, as this window lists it, and the page's: a session of another
+    /// one, or one the window does not know, asks on a card.
+    pub(super) fn admit(&mut self, session: &str, workspace: &str, cx: &App) {
+        let store = &self.sidebar.read(cx).model().store;
+        let listed = store.sessions.iter().find(|s| s.id == session);
+        let own = listed.and_then(|s| {
+            let of = |workspace: &String| self.project_of(workspace, cx);
+            s.workspace_id
+                .as_ref()
+                .and_then(of)
+                .or(s.project_id.clone())
+        });
+        if own.is_some() && own == self.project_of(workspace, cx) {
+            self.consent.admit(session, own.as_deref());
+        }
+    }
+
     /// The Project of workspace `workspace`.
-    pub(super) fn project_of(&self, workspace: &str, cx: &App) -> Option<String> {
+    fn project_of(&self, workspace: &str, cx: &App) -> Option<String> {
         let store = &self.sidebar.read(cx).model().store;
         let found = store.workspaces.iter().find(|w| w.id == workspace);
         found.map(|w| w.project_id.clone())

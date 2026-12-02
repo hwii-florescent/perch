@@ -1188,7 +1188,9 @@ that ended or was stopped meanwhile, is given nothing. Local pages are pictured 
 `browser.background.v1` in `browser.pages`; [DECISIONS](DECISIONS.md) 2026-12-02). A page an agent opened is a normal tab
 in the strip with the agent's mark, and the window makes its view as the tab arrives, whether or not anything is drawn:
 `open` answers once the page is `live` in `browser.pages` and says whether it is on screen. It never takes the keyboard,
-the front tab or the app's activation (wry activates the app for each view it makes; that is held back for these). When
+the front tab or the app's activation (wry activates the app for each view it makes; that is held back for these, and a
+parked page's scripts cannot take the window's keyboard: WebKit's own switch). The Allow is checked again just before the
+tab is added and before the window makes the view, so a Stop while `open` waits opens nothing. When
 its tab leaves every strip the page ends, so nothing runs that the person cannot find. A page the person opened still
 gets its view when it is first shown. Off screen, the view is parked past the window's edge and not hidden, with WebKit's
 occlusion check off for it, because WebKit slows a hidden page's timers to about one a second and stops its animation
@@ -1196,7 +1198,7 @@ frames. Parked, it runs at full speed while the window is on the screen, even fu
 minimised no animation frame runs and timers are slower, which `perch guide browser` says. Pictures
 and PDFs of it pass the same checks as any page's. A file panel, the microphone or the camera opens for it only within 2 s
 of the person's own input there. `open --fresh` gives the page a non-persistent store of its own (its key says so:
-`blank:agent-fresh-<hex>`); other agents' pages share the Agent profile. ponytail: the cap is per run, and the pages of a
+`blank:agent-fresh-<hex>`), and its address travels as `fresh` without a `url`, so an older core opens nothing; other agents' pages share the Agent profile. ponytail: the cap is per run, and the pages of a
 run that ended stay live until somebody closes them; end them with the run if their memory is ever felt. Each costs about
 20 MB for a simple page, and 25 MB once for WebKit's helpers.
 
@@ -1205,7 +1207,8 @@ names the run's Project, and a window that offers it has a third answer, "Allow 
 quits" (`allow_project`); an older window is told of no Project and its `allow_project` is ignored. The card says that
 local means every port on this Mac. The answer is kept in memory twice, by the core (`Consents`: a run of that Project,
 sub-sessions too, is given the local pages grant as it first needs it, `enter`) and by the window that answered, which
-gives its own runs the same grant (`Consent::admit`) and so checks every command as for any other Allow. It never covers
+gives the sessions it lists in that Project the same grant (`admit`) and so checks every command as for any other Allow. A
+card that only another window shows is answered there. It never covers
 an upload, another site, a site's pictures or another Project. It ends when the window that gave it goes or loses its
 link, on Stop for any run of the Project, and by "Ask again" in Settings > General > Browser (`agent.consent.revoke` with
 `projectId`), with every grant it gave. Computer use asks through the same table and cards; this answer is for local pages

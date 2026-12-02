@@ -406,6 +406,9 @@ impl Gone {
 }
 
 impl PageView for Gone {
+    fn made(&self) -> bool {
+        false
+    }
     fn evaluate(&mut self, request: &str, _: &str) {
         self.refuse(request);
     }
@@ -881,10 +884,11 @@ impl PageView for WryPage {
     fn set_frame(&mut self, frame: Frame) {
         let _ = self.view.set_bounds(rect(frame));
         // A parked page is no part of the window to VoiceOver either.
-        let parked = Bool::new(frame.x >= super::PARKED);
+        let parked = frame.x >= super::PARKED;
         // SAFETY: main thread, live WKWebView (an NSView).
         unsafe {
-            let _: () = msg_send![self.web(), setAccessibilityHidden: parked];
+            let _: () = msg_send![self.web(), setAccessibilityHidden: Bool::new(parked)];
+            super::unseen::keep_keyboard(self.web(), parked);
         }
     }
 

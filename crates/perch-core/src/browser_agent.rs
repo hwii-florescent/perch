@@ -804,7 +804,9 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     if verb == Verb::Close && request.page.is_none() {
         return Err(bad("say which page: perch browser close --page <id>"));
     }
-    request.fresh = flag("fresh");
+    // The address of a fresh page goes by this name alone: a core that knows no `--fresh` misses the address and opens
+    // nothing, where it would pass over a flag and open the page with the agents' logins.
+    request.fresh = !body["fresh"].is_null();
     request.interactive = flag("interactive");
     request.changes = flag("changes");
     request.full = flag("full");
@@ -959,7 +961,10 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     if request.pixels.is_some() && request.direction.is_none() {
         return Err(bad("--pixels goes with --direction"));
     }
-    request.url = match &body["url"] {
+    if request.fresh && !body["url"].is_null() {
+        return Err(bad("a fresh page's address goes in `fresh` alone"));
+    }
+    request.url = match &body[if request.fresh { "fresh" } else { "url" }] {
         Value::Null => None,
         Value::String(url) => Some(web_address(url).ok_or_else(|| {
             bad("the address must be a web page: http:// or https:// with a host (an international name in its xn-- form)")
@@ -3523,7 +3528,7 @@ mod tests {
             json!({ "verb": "scroll", "ref": "e9" }),
             json!({ "verb": "goto", "url": "https://example.com/a" }),
             json!({ "verb": "open", "url": "http://localhost:3000/" }),
-            json!({ "verb": "open", "url": "http://localhost:3000/", "fresh": true }),
+            json!({ "verb": "open", "fresh": "http://localhost:3000/" }),
             json!({ "verb": "close", "page": "p00000001" }),
             json!({ "verb": "back", "page": "p00000001" }),
             json!({ "verb": "wait", "shown": true, "timeout": 5000 }),
@@ -3579,9 +3584,14 @@ mod tests {
                 "--page",
             ),
             (
-                json!({ "verb": "goto", "url": "http://localhost/", "fresh": true }),
+                json!({ "verb": "goto", "fresh": "http://localhost/" }),
                 "fresh",
             ),
+            (
+                json!({ "verb": "open", "url": "http://localhost/", "fresh": true }),
+                "fresh",
+            ),
+            (json!({ "verb": "open", "fresh": true }), "string"),
             (json!({ "verb": "close" }), "which page"),
             (
                 json!({ "verb": "upload", "file": "a.txt" }),

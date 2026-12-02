@@ -15,17 +15,8 @@ use objc2::{class, define_class, msg_send, sel, DefinedClass, MainThreadMarker, 
 /// # Safety
 /// `web` is a live `WKWebView`.
 pub(super) unsafe fn keep_running(web: *mut AnyObject) {
-    unsafe fn off(object: *mut AnyObject, switch: Sel) {
-        unsafe {
-            let has: Bool = msg_send![object, respondsToSelector: switch];
-            if has.as_bool() {
-                let set: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Bool) =
-                    std::mem::transmute(objc2::ffi::objc_msgSend as *const ());
-                set(object, switch, Bool::NO);
-            }
-        }
-    }
     unsafe {
+        let off = |object, switch| turn(object, switch, false);
         off(web, sel!(_setWindowOcclusionDetectionEnabled:));
         let configuration: *mut AnyObject = msg_send![web, configuration];
         let preferences: *mut AnyObject = msg_send![configuration, preferences];
@@ -34,6 +25,27 @@ pub(super) unsafe fn keep_running(web: *mut AnyObject) {
             preferences,
             sel!(_setPageVisibilityBasedProcessSuppressionEnabled:),
         );
+    }
+}
+
+/// Whether `web` is parked: its scripts then cannot take the window's keyboard, not for a moment. Without this switch of
+/// WebKit's own, `Browsers::keep_keyboard_out` gives it back.
+///
+/// # Safety
+/// `web` is a live `WKWebView`.
+pub(super) unsafe fn keep_keyboard(web: *mut AnyObject, parked: bool) {
+    unsafe { turn(web, sel!(_setShouldSuppressFirstResponderChanges:), parked) }
+}
+
+/// Sets `object`'s `switch`, a method of one Bool, when it has it.
+unsafe fn turn(object: *mut AnyObject, switch: Sel, on: bool) {
+    unsafe {
+        let has: Bool = msg_send![object, respondsToSelector: switch];
+        if has.as_bool() {
+            let set: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Bool) =
+                std::mem::transmute(objc2::ffi::objc_msgSend as *const ());
+            set(object, switch, Bool::new(on));
+        }
     }
 }
 

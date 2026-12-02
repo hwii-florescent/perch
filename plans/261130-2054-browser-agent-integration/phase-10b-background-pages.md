@@ -89,7 +89,17 @@ so too (`research-ai-use.md`, "What Perch should take").
   unshown page still makes none.
 - The WebKit probe: an unseen page loads, is read, clicked and pictured, and the window's first responder never changes.
 - Protocol parity tests; an older window is never sent the new answer.
-- One live run with `claude-haiku-4-5` (banner checked): test a fixture app while another tab is in front.
+- One live run with `claude-haiku-4-5` (banner checked): test a fixture app while another tab is in front. Not run: only the
+  signed, installed app may show and answer a card, and it needs its window on the owner's screen. After the merge and
+  reinstall, with the owner's yes:
+  1. `mkdir -p /tmp/perch-fixture && printf '<title>Shop</title><button onclick="document.title=p.textContent=%s">Buy</button><p id=p></p>' "'Order placed'" > /tmp/perch-fixture/index.html && python3 -m http.server 8123 --bind 127.0.0.1 --directory /tmp/perch-fixture`
+  2. In Perch, start a Claude session with `claude-haiku-4-5` in a Project and check the banner names that model. Keep
+     another tab in front and type in it during the run.
+  3. Prompt: "Use perch browser to open http://127.0.0.1:8123/, click Buy expecting the text Order placed, take a shot of
+     the page, then close it. Tell me each command and its answer."
+  4. Answer the card with "Allow local pages in this Project until Perch quits". Expect one card only, a background tab
+     with the agent's mark that goes at the end, and every typed letter in the tab in front.
+  5. Settings > General > Browser lists the Project; "Ask again" removes it. Stop the server (Control-C).
 
 ## Risks
 

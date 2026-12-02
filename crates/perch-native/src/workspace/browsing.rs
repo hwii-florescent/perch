@@ -263,9 +263,15 @@ impl Workspace {
         };
         let mut changed = false;
         let mut gone = Vec::new();
-        for (key, (_, url)) in &self.consent.opened {
+        for (key, (session, url)) in &self.consent.opened {
             let mut pages = pages.borrow_mut();
             if self.every_tabs().any(|tabs| tabs.contains(key)) {
+                // Its first load needs the Allow still: a Stop may have come since the window said it would make it.
+                let may = || self.consent.permits(Some(session), "open", "", Some(url));
+                if !pages.has(key) && may().is_err() {
+                    gone.push(key.clone());
+                    continue;
+                }
                 pages.ensure(key, url);
                 changed |= pages.background(key);
             } else if pages.in_background(key) {
@@ -340,8 +346,8 @@ impl Workspace {
         if let (Some(session), Some((workspace, _))) = (session_id, key.split_once('\n')) {
             let home = self.browsing.pages.as_ref();
             let home = home.and_then(|pages| pages.borrow().workspace_of(key));
-            let project = self.project_of(home.as_deref().unwrap_or(workspace), cx);
-            self.consent.admit(session, project.as_deref());
+            let home = home.unwrap_or_else(|| workspace.to_string());
+            self.admit(session, &home, cx);
         }
         // This window's own say, whatever the core says: what the person allowed in it, for the page as it shows it.
         let permitted = self.browsing.pages.as_ref().map(|pages| {

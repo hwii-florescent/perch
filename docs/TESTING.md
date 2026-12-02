@@ -561,8 +561,8 @@ three failures for the same reason.
   footprint and the CPU seconds of all three; `WORKLOAD=peers` gives the shells the peers benchmark's workload.
 - `PERCH_WEBKIT_PROBE=1 cargo test -p perch-native --test browser_webkit` drives real WebKit pages in a window that is
   never shown, with the app never active; without the variable it says so and passes. It covers agents' pages nobody
-  looks at: one loads, is read, clicked, pictured and made a PDF of with no frame drawn, the first responder stays, the
-  app is not brought forward, a file panel is refused, and two `--fresh` pages share no cookies. It cannot show that a
+  looks at: one loads, is read, clicked, pictured and made a PDF of with no frame drawn, no view ever takes the window's keyboard (every change is
+  counted, not only the end compared), the app is not brought forward, a file panel is refused, and two `--fresh` pages share no cookies. It cannot show that a
   parked page runs at full speed, which needs a window on screen. Measured once, on macOS 27.2 with the display awake
   (2026-12-02), for a page with a 50 ms interval and an animation frame loop over 24 s: hidden, 19 ticks and no frame;
   parked as `Browsers::background` does in a window ordered in and fully covered, 462 ticks and 1,442 frames; parked in a

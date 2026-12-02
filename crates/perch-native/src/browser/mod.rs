@@ -170,6 +170,10 @@ pub trait PageView {
     fn history(&self) -> (Option<String>, Option<String>) {
         (None, None)
     }
+    /// Whether there is a page at all: not when WebKit made no view.
+    fn made(&self) -> bool {
+        true
+    }
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
 }
@@ -412,6 +416,10 @@ impl Page {
                 self.visible = false;
             }
         }
+    }
+    /// It has a view with a page in it.
+    fn live(&self) -> bool {
+        self.view.as_ref().is_some_and(|view| view.made())
     }
     /// An agent's page that is not on screen: live, as large as when last drawn, outside the window, without the
     /// keyboard. Its view is made by `factory` when there is none. Nothing for any other page.
@@ -678,10 +686,15 @@ impl Browsers {
         let Some(page) = self.pages.get_mut(key) else {
             return false;
         };
-        let live = page.view.is_some();
+        let live = page.live();
         page.background = true;
         page.park(key, self.zoom, &mut *self.factory);
-        !live && page.view.is_some()
+        !live && page.live()
+    }
+
+    /// Whether the window has page `key`, live or not.
+    pub fn has(&self, key: &str) -> bool {
+        self.pages.contains_key(key)
     }
 
     /// Whether page `key` is one `background` keeps live.
@@ -893,7 +906,7 @@ impl Browsers {
                     on_screen,
                     focused_at: shown,
                     engine: Some("webkit".into()),
-                    live: page.is_some_and(|page| page.view.is_some()),
+                    live: page.is_some_and(Page::live),
                 })
             })
             .collect();
@@ -1240,6 +1253,8 @@ pub mod fake {
         pub grabbed: bool,
         /// Every script a page ran, in order.
         pub scripts: Vec<String>,
+        /// WebKit makes no view.
+        pub broken: bool,
         /// WebKit keeps named data stores (macOS 14 and later).
         pub named: bool,
         /// Stores cleared, not yet told.
@@ -1351,6 +1366,9 @@ pub mod fake {
         }
         fn may_hold_keyboard(&self) -> bool {
             !self.calls.borrow().grabbed
+        }
+        fn made(&self) -> bool {
+            !self.calls.borrow().broken
         }
         fn close(self: Box<Self>) {
             self.note("close".into());
@@ -1515,6 +1533,13 @@ mod tests {
             (of(&b, mine), of(&b, theirs)),
             ((false, true), (false, false))
         );
+        calls.borrow_mut().broken = true;
+        assert_eq!(
+            of(&b, mine),
+            (false, false),
+            "one WebKit made no view for is not live"
+        );
+        calls.borrow_mut().broken = false;
         // It is read, pictured and acted on there; the person's unshown page still makes no view.
         let call = |call: Value| serde_json::json!({ "call": call });
         let boxed = call(serde_json::json!({ "verb": "box" }));

@@ -148,61 +148,64 @@ mod probe {
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let mut stream = stream;
-                let mut head = [0u8; 2048];
-                let n = stream.read(&mut head).unwrap_or(0);
-                let path = String::from_utf8_lossy(&head[..n])
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap_or("/")
-                    .to_string();
-                if path == "/redirect.bin" {
-                    let _ = write!(
+                // Each on its own thread: WebKit also opens connections it sends nothing on.
+                std::thread::spawn(move || {
+                    let mut stream = stream;
+                    let mut head = [0u8; 2048];
+                    let n = stream.read(&mut head).unwrap_or(0);
+                    let path = String::from_utf8_lossy(&head[..n])
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .to_string();
+                    if path == "/redirect.bin" {
+                        let _ = write!(
                         stream,
                         "HTTP/1.1 302 Found\r\nLocation: /moved.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     );
-                    continue;
-                }
-                if let Some(name) = ["probe.bin", "report.bin", "moved.bin"]
-                    .into_iter()
-                    .find(|name| path == format!("/{name}"))
-                {
-                    let body = "perch probe download";
-                    let _ = write!(
+                        return;
+                    }
+                    if let Some(name) = ["probe.bin", "report.bin", "moved.bin"]
+                        .into_iter()
+                        .find(|name| path == format!("/{name}"))
+                    {
+                        let body = "perch probe download";
+                        let _ = write!(
                         stream,
                         "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
-                    continue;
-                }
-                let (status, body) = if path.starts_with("/form") {
-                    ("200 OK", FORM.replace("PORT", &port.to_string()))
-                } else if path.starts_with("/act") {
-                    ("200 OK", ACT.to_string())
-                } else if path.starts_with("/unseen") {
-                    ("200 OK", UNSEEN.to_string())
-                } else if path.starts_with("/done") {
-                    ("200 OK", "<title>Done</title>sent".to_string())
-                } else if path.starts_with("/frame") {
-                    ("200 OK", "<p>another origin's frame</p>".to_string())
-                } else if path.starts_with("/missing") {
-                    ("404 Not Found", "<title>Missing</title>missing".to_string())
-                } else if path.starts_with("/flood") {
-                    ("200 OK", FLOOD.to_string())
-                } else if path.starts_with("/opener-file") {
-                    ("200 OK", OPENER_FILE.to_string())
-                } else if path.starts_with("/opener") {
-                    ("200 OK", OPENER.to_string())
-                } else if path.starts_with("/popup") {
-                    ("200 OK", POPUP.to_string())
-                } else {
-                    ("200 OK", PROBE.to_string())
-                };
-                let _ = write!(
+                        return;
+                    }
+                    let (status, body) = if path.starts_with("/form") {
+                        ("200 OK", FORM.replace("PORT", &port.to_string()))
+                    } else if path.starts_with("/act") {
+                        ("200 OK", ACT.to_string())
+                    } else if path.starts_with("/unseen") {
+                        ("200 OK", UNSEEN.to_string())
+                    } else if path.starts_with("/done") {
+                        ("200 OK", "<title>Done</title>sent".to_string())
+                    } else if path.starts_with("/frame") {
+                        ("200 OK", "<p>another origin's frame</p>".to_string())
+                    } else if path.starts_with("/missing") {
+                        ("404 Not Found", "<title>Missing</title>missing".to_string())
+                    } else if path.starts_with("/flood") {
+                        ("200 OK", FLOOD.to_string())
+                    } else if path.starts_with("/opener-file") {
+                        ("200 OK", OPENER_FILE.to_string())
+                    } else if path.starts_with("/opener") {
+                        ("200 OK", OPENER.to_string())
+                    } else if path.starts_with("/popup") {
+                        ("200 OK", POPUP.to_string())
+                    } else {
+                        ("200 OK", PROBE.to_string())
+                    };
+                    let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nSet-Cookie: sid=c00kie\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
+                });
             }
         });
         port
@@ -299,6 +302,31 @@ mod probe {
     }
 
     static ACTIVATIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    static RESPONDERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// Counts every time a window's keyboard is to go to another view, and lets it.
+    unsafe fn count_responders() {
+        use objc2::runtime::{Imp, Sel};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        type Make = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool;
+        static THEIRS: AtomicUsize = AtomicUsize::new(0);
+        extern "C-unwind" fn make(window: *mut AnyObject, sel: Sel, to: *mut AnyObject) -> Bool {
+            unsafe {
+                let now: *mut AnyObject = msg_send![window, firstResponder];
+                if now != to {
+                    RESPONDERS.fetch_add(1, Ordering::Relaxed);
+                }
+                let theirs: Make = std::mem::transmute(THEIRS.load(Ordering::Relaxed));
+                theirs(window, sel, to)
+            }
+        }
+        let method = class!(NSWindow)
+            .instance_method(objc2::sel!(makeFirstResponder:))
+            .unwrap();
+        THEIRS.store(method.implementation() as usize, Ordering::Relaxed);
+        unsafe { method.set_implementation(std::mem::transmute::<Make, Imp>(make)) };
+    }
 
     /// Counts what would bring this app forward, in place of doing it (nothing here may).
     unsafe fn count_activations() {
@@ -1267,8 +1295,12 @@ mod probe {
                         // forward, shown or given their keyboard.
                         {
                             use std::sync::atomic::Ordering;
-                            unsafe { count_activations() };
+                            unsafe {
+                                count_activations();
+                                count_responders();
+                            }
                             let before = responder(cx);
+                            RESPONDERS.store(0, Ordering::Relaxed);
                             let of = |name: &str| format!("w1\n\0browser\n{}{name}", rules::AGENT_TAB);
                             let (unseen, fresh, other) = (of("0a1b"), of("fresh-0a1c"), of("fresh-0a1d"));
                             for (key, path) in [(&unseen, "/unseen"), (&fresh, "/done"), (&other, "/done")] {
@@ -1345,7 +1377,7 @@ mod probe {
                                 jars[0].contains("shared=1") && jars[1].contains("fresh=1") && !jars[1].contains("shared")
                                     && !jars[2].contains("fresh=1") && !jars[2].contains("shared"),
                             );
-                            check("unseen pages never move the window's first responder", responder(cx) == before);
+                            check("unseen pages never move the window's first responder", RESPONDERS.load(Ordering::Relaxed) == 0 && responder(cx) == before);
                             check("nor bring Perch forward", ACTIVATIONS.load(Ordering::Relaxed) == 0);
                             for key in [&unseen, &fresh, &other] {
                                 pages.borrow_mut().close(key);

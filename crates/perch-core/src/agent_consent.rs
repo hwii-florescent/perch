@@ -527,7 +527,7 @@ impl Consents {
     }
 
     /// The person answered card `request_id` in `window` for its whole Project: its run and every other run of the
-    /// Project, waiting on such a card or still to come, may use local pages, and nothing else. What to broadcast;
+    /// Project, waiting on such a card there or still to come, may use local pages, and nothing else. What to broadcast;
     /// nothing for a card that names no Project.
     pub fn allow_project(&self, request_id: &str, window: &str, now: u64) -> Vec<ServerMessage> {
         let mut inner = self.0.lock().unwrap();
@@ -554,7 +554,9 @@ impl Consents {
                     .cards
                     .iter()
                     .filter(|(id, waiting)| {
+                        // One shown only in another window is answered there: that window checks its own Allow.
                         id.as_str() != request_id
+                            && waiting.window.as_deref().is_none_or(|at| at == window)
                             && waiting.project.as_ref().is_some_and(|p| p.id == project.id)
                     })
                     .map(|(id, _)| id.clone()),
@@ -1405,7 +1407,15 @@ mod tests {
             &demo("p1"),
             "the card names the Project it may be answered for"
         );
+        // One of the Project's runs asks about a page only window B has: that window has no Allow to check.
+        let there = identity("s7", "i7");
+        table.enter(&there, demo("p1"), 1);
+        let mut elsewhere = table.ask(&there, Class::Act, local_card(), Some("B"), 1);
         let told = table.allow_project(&asked[0].request_id, "A", 2);
+        assert!(
+            elsewhere.answer.try_recv().is_err(),
+            "a card only another window shows is answered there"
+        );
         assert!(told.iter().any(|m| matches!(
             m,
             ServerMessage::AgentConsentGrants { projects, .. } if projects == &vec![demo("p1").unwrap()]

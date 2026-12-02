@@ -124,6 +124,20 @@ struct Opened {
     used_at: u64,
     /// When a window last reported it; never: it still counts (a window may not have made it yet).
     seen_at: Option<u64>,
+    /// It is being closed for another `open`'s page, so it counts no more and is no one else's to take ([`Leaving`]).
+    leaving: bool,
+}
+
+/// The page with a key closes for another's sake; one that did not close is the run's again when this goes.
+struct Leaving<'a>(&'a Registry, String);
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        let mut inner = self.0 .0.lock().unwrap();
+        if let Some(opened) = inner.opened.iter_mut().find(|o| o.key == self.1) {
+            opened.leaving = false;
+        }
+    }
 }
 
 /// Where an `open` goes.
@@ -612,7 +626,7 @@ impl Registry {
         let lru = inner
             .opened
             .iter_mut()
-            .filter(|o| o.run == run && o.key.starts_with(&prefix))
+            .filter(|o| o.run == run && !o.leaving && o.key.starts_with(&prefix))
             .fold((0, None::<&mut Opened>), |(count, oldest), o| {
                 let keep = match oldest {
                     Some(kept) if kept.used_at <= o.used_at => Some(kept),
@@ -625,6 +639,7 @@ impl Registry {
             if count >= rules::OPEN_MAX {
                 // A fresh page's store is its own: it never takes another address for another `open`.
                 if fresh || rules::is_fresh_key(&oldest.key) {
+                    oldest.leaving = true;
                     instead = Some(oldest.key.clone());
                 } else {
                     oldest.used_at = now;
@@ -644,6 +659,7 @@ impl Registry {
             key: key.clone(),
             used_at: now,
             seen_at: None,
+            leaving: false,
         });
         Slot::New { key, instead }
     }
@@ -698,10 +714,12 @@ impl Registry {
     /// Whether a window reports the page with `key`, and then whether one shows it and whether one has it live.
     fn reported(&self, key: &str) -> Option<(bool, bool)> {
         let inner = self.0.lock().unwrap();
-        let pages = inner.windows.values().flat_map(|w| &w.pages);
-        pages
-            .filter(|p| p.report.key == key)
-            .map(|p| (p.report.on_screen, p.report.live))
+        let windows = inner.windows.values();
+        windows
+            .flat_map(|w| w.pages.iter().map(|p| (w.background, &p.report)))
+            .filter(|(_, page)| page.key == key)
+            // An older window says nothing of live pages: those it has on screen are.
+            .map(|(background, p)| (p.on_screen, p.live || (p.on_screen && !background)))
             .reduce(|a, b| (a.0 || b.0, a.1 || b.1))
     }
 
@@ -2044,10 +2062,12 @@ async fn open(
         .await
         .map_err(nothing)?;
     // The card may have waited minutes: the run must still hold the grant, with no Stop or end meanwhile.
-    if ctx.consent.table.stops(&identity.incarnation) != stops
-        || !ctx.host.run_live(&identity.incarnation)
-        || !consent::covers(&ctx.consent.table.grants(&identity.incarnation), &url)
-    {
+    let allowed = || {
+        ctx.consent.table.stops(&identity.incarnation) == stops
+            && ctx.host.run_live(&identity.incarnation)
+            && consent::covers(&ctx.consent.table.grants(&identity.incarnation), &url)
+    };
+    if !allowed() {
         return Err(nothing(consent::Outcome::Stopped.refusal()));
     }
     let (acting, background) = ctx.registry.acting();
@@ -2070,6 +2090,7 @@ async fn open(
         Slot::New { key, instead } => (key, false, instead),
         Slot::Reuse(key) => (key, true, None),
     };
+    let instead = instead.map(|key| Leaving(ctx.registry, key));
     let page = rules::page_id(&key);
     let told = ServerMessage::BrowserAgentOpen {
         key: key.clone(),
@@ -2086,7 +2107,7 @@ async fn open(
         let goto = rules::Request {
             verb: Some(Verb::Goto),
             page: Some(page.clone()),
-            url: Some(url),
+            url: Some(url.clone()),
             json: request.json,
             until: request.until.clone(),
             timeout_ms: request.timeout_ms,
@@ -2139,10 +2160,19 @@ async fn open(
             rules::window_refusal(&code),
         )));
     }
-    if let Some(oldest) = instead {
-        if let Err(refusal) = close_page(ctx, identity, &oldest).await {
+    // Again after each wait: a Stop, or the Project's answer ending, while a window said whether it will, or while the
+    // person used the page that closes for this one.
+    let stopped = || {
+        ctx.registry.unslot(&key);
+        nothing(consent::Outcome::Stopped.refusal())
+    };
+    if !allowed() {
+        return Err(stopped());
+    }
+    if let Some(Leaving(_, oldest)) = &instead {
+        if let Err(refusal) = close_page(ctx, identity, oldest).await {
             ctx.registry.unslot(&key);
-            let oldest = rules::page_id(&oldest);
+            let oldest = rules::page_id(oldest);
             return Err(nothing(Refusal {
                 message: format!(
                     "you have {} pages and page {oldest} could not be closed for this one: {}",
@@ -2152,6 +2182,9 @@ async fn open(
                 ..refusal
             }));
         }
+    }
+    if !allowed() {
+        return Err(stopped());
     }
     let shown = ctx
         .host
@@ -2168,7 +2201,7 @@ async fn open(
         let now = tokio::time::Instant::now();
         let reported = ctx.registry.reported(&key);
         let done = match reported {
-            Some((true, _)) => true,
+            Some((true, live)) => live,
             Some((false, true)) => !shown || now >= soon,
             Some((false, false)) => !background,
             None => false,
@@ -2180,7 +2213,8 @@ async fn open(
     };
     activity(ctx, identity, &page, Verb::Open);
     let origin = rules::origin(&url).unwrap_or_default();
-    if !(live || (shown && on_screen)) {
+    // On screen is not enough: WebKit may have made no view there.
+    if !live {
         let mut refusal = Refusal::new(
             "page_not_shown",
             format!(
@@ -2855,7 +2889,7 @@ mod tests {
                 "about:blank"
             };
             let mut page = report(key, workspace, url, self.shown, None);
-            page.live = self.live;
+            page.live = self.live || self.shown;
             pages.push(page);
             self.registry.report("A", &self.out, pages.clone());
             Ok(self.shown)
@@ -3406,6 +3440,69 @@ mod tests {
         );
     }
 
+    #[test]
+    fn two_fresh_pages_opened_at_once_take_the_place_of_two_pages() {
+        let registry = Registry::default();
+        let open = |now| match registry.open_slot(&agent(), "http://localhost:3000/", true, now) {
+            Slot::New { key, instead } => (key, instead),
+            Slot::Reuse(key) => panic!("a fresh page never reuses one: {key}"),
+        };
+        let first: Vec<String> = (0..rules::OPEN_MAX as u64).map(|at| open(at).0).collect();
+        // Both are still closing theirs.
+        let (a, b) = (open(10).1.unwrap(), open(11).1.unwrap());
+        assert_eq!((&a, &b), (&first[0], &first[1]));
+        // One closed; the other did not, and is the run's oldest again.
+        registry.unslot(&a);
+        drop(Leaving(&registry, a));
+        drop(Leaving(&registry, b.clone()));
+        assert_eq!(open(12).1, Some(b));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_while_an_open_waits_on_a_window_adds_no_page() {
+        for (when, pages) in [("browser.agent.open", 0), ("close", rules::OPEN_MAX)] {
+            let (fx, _heard, sent) = unseen();
+            // On its consent link, as only such a window says whether it will make a page.
+            let linked = |registry: &Registry| {
+                let mut inner = registry.0.lock().unwrap();
+                let shown = inner.windows.remove("A").unwrap();
+                inner.windows.insert(format!("{LINK}A"), shown);
+            };
+            let (registry, fxs) = (fx.registry.clone(), fx.clone());
+            let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stops = armed.clone();
+            // Window A stops the run just before it answers: the open itself, then the close that makes room for it.
+            let mut sent = sent;
+            tokio::spawn(async move {
+                while let Some((frame, _)) = sent.recv().await {
+                    let frame: Value = serde_json::from_str(&frame).unwrap();
+                    let what = frame["verb"].as_str().or(frame["type"].as_str()).unwrap();
+                    if what == when && stops.load(std::sync::atomic::Ordering::SeqCst) {
+                        fxs.consent.table.stop(Some("s1"));
+                    }
+                    if let Some(id) = frame["requestId"].as_str() {
+                        for window in ["A".to_string(), format!("{LINK}A")] {
+                            registry.answer(&window, id, Ok(json!({ "ok": true })));
+                        }
+                    }
+                }
+            });
+            let open = json!({ "verb": "open", "fresh": "http://localhost:3000/a" });
+            for _ in 0..pages {
+                fx.run(open.clone()).await.unwrap().unwrap();
+            }
+            linked(&fx.registry);
+            armed.store(true, std::sync::atomic::Ordering::SeqCst);
+            let refused = fx.run(open).await.unwrap().unwrap_err();
+            assert_eq!(
+                (refused.code, refused.sent.word()),
+                ("stopped", "no"),
+                "{when}"
+            );
+            assert_eq!(fx.host.added.lock().unwrap().len(), pages, "{when}");
+        }
+    }
+
     /// The fixture, with window A keeping agents' pages live and none of them on screen.
     fn unseen() -> (
         Arc<Fixture>,
@@ -3570,7 +3667,7 @@ mod tests {
     async fn a_fresh_page_opens_only_in_a_window_that_gives_it_its_own_store() {
         let (fx, _heard, sent) = unseen();
         let frames = window(fx.registry.clone(), sent, |_, _| Ok(json!({ "ok": true })));
-        let open = json!({ "verb": "open", "url": "http://localhost:3000/a", "fresh": true });
+        let open = json!({ "verb": "open", "fresh": "http://localhost:3000/a" });
         let pages = fx.host.pages.lock().unwrap().clone();
         let older = [rules::ACT_CAPABILITY.to_string()];
         fx.registry

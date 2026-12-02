@@ -2109,14 +2109,16 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
             .ok_or(format!("{flag} needs a value"))
     }
     let mut body = json!({ "verb": verb });
+    let mut fresh = false;
     let mut said: Vec<&str> = Vec::new();
     let mut rest = words.into_iter();
     while let Some(word) = rest.next() {
         match word {
             "--json" => body["json"] = json!(true),
-            "--interactive" | "--changes" | "--shown" | "--fresh" if verb != "notes" => {
+            "--interactive" | "--changes" | "--shown" if verb != "notes" => {
                 body[&word[2..]] = json!(true)
             }
+            "--fresh" if verb == "open" => fresh = true,
             "--full" | "--errors" if verb != "notes" => body[&word[2..]] = json!(true),
             // One look the core repeats: what `wait` waits for, and what an action is to bring about.
             "--load" if verb == "wait" => body["until"]["load"] = json!(true),
@@ -2186,6 +2188,8 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                     | "viewport"
             ) => {}
         ("shot" | "pdf", [path]) => file = Some(path.to_string()),
+        // An older core finds no address there and opens nothing, instead of a page that is not fresh.
+        ("open", [url]) if fresh => body["fresh"] = json!(url),
         ("open" | "goto", [url]) => body["url"] = json!(url),
         ("close", [page]) if body["page"].is_null() => body["page"] = json!(page),
         ("viewport", [size]) => body["size"] = json!(size),
@@ -2284,6 +2288,11 @@ fn browser(args: &[String]) -> Result<(), String> {
 fn older_browser_verb(verb: &str, error: String) -> String {
     if error == "say what to wait for: perch browser wait --shown" {
         return "this Perch is older than every wait but `--shown`, so it did not wait: update Perch".into();
+    }
+    // Only a fresh page's address goes where such a core does not look for it.
+    if verb == "open" && error == "say where: perch browser open <url>" {
+        return "this Perch is older than `open --fresh`, so nothing was opened: update Perch"
+            .into();
     }
     match error.strip_prefix("say what to do: perch browser ") {
         Some(verbs) if !verbs.split('|').any(|known| known == verb) => {
@@ -3528,6 +3537,10 @@ mod tests {
             "say what to wait for: perch browser wait --shown".into()
         )
         .contains("update Perch"));
+        assert!(
+            older_browser_verb("open", "say where: perch browser open <url>".into())
+                .contains("older than `open --fresh`")
+        );
     }
 
     #[test]
@@ -3662,7 +3675,7 @@ mod tests {
         );
         assert_eq!(
             ok(&["open", "http://localhost:3000/", "--fresh"]),
-            json!({ "verb": "open", "url": "http://localhost:3000/", "fresh": true })
+            json!({ "verb": "open", "fresh": "http://localhost:3000/" })
         );
         for line in [
             &["close", "p0a1b2c3d"][..],
