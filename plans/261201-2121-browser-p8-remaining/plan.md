@@ -1,6 +1,6 @@
 ---
 title: "Phase 8 remaining slices: link routing, viewport, profiles"
-status: in-progress
+status: done
 created: 2026-12-01
 ---
 
