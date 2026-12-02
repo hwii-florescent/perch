@@ -55,9 +55,9 @@ that hides its onboarding card, and refactors.
 | Needed | Perch | State |
 | --- | --- | --- |
 | One owner of "needs you" shared by the count, By status and the next-session key | `server/attention.rs`; both clients already treat any event with `requiresAction` as a need and print its `summary` (`attention.ts`, `navigation.rs` `needs_you`, `need_reason`) | EXISTS |
-| The waiting items | `bot_posts` states `held`, `failed`, `unconfirmed`, `unresolved`; `suggestions_in_run` with state `Pending` | EXISTS |
+| The waiting items | `bot_posts` states `held`, `failed`, `unconfirmed`, `unresolved`; `suggestions_of` with state `Pending` | EXISTS |
 | Telling clients when they change | `bot_engine.rs` `announce` and `suggestions.rs` `announce` reach only the open chat | NEW: also send the attention snapshot |
-| Clearing every item that waits | A failed post can only be retried (`bot_engine.rs` `act`). The Terminal's Pending decisions lists job cards only. | NEW: Dismiss for failed posts; held and failed replies in the Terminal's dialog |
+| Clearing every item that waits | A failed post can only be retried (`bot_engine.rs` `act`). The Terminal's Pending decisions lists job cards only. A stopped bot's items cannot be answered at all, because every answer needs an input lease. | NEW: Dismiss for failed posts; held and failed replies in the Terminal's dialog; answers without a lease for a stopped bot |
 | Bot state and live jobs | `bots.list` → `BotInfo` (`state`, `lead_session_id`, `sub_sessions`, `source_problems`); `bots.changed` | EXISTS |
 | Bots in the native sidebar's data | `Store` has sessions only | NEW: keep the last `bots.state` |
 | Start, Stop | `bots.start`, `bots.stop`, refused while unknown; the Stop question in `settings-bots` | EXISTS; commands for the sidebar are NEW |

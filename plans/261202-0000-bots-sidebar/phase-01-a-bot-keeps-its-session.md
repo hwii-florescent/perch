@@ -12,7 +12,7 @@ dependencies: []
 ## Goal
 
 A bot's session goes only with its bot. Closing its tab, or its agent ending, closes the tab and keeps the session, so
-the row stays and Start resumes the conversation. Needs owner decision 2.
+the row stays and Start can resume the conversation. Needs owner decision 2.
 
 ## Cause
 

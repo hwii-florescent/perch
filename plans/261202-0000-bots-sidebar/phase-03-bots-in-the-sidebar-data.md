@@ -19,7 +19,8 @@ open a bot. Needs owner decisions 3, 4 and 6.
 ```ts
 /** Every saved bot on this computer, by name. Absent on a remote host, from a core without `bots.v1`, and until listed. */
 savedBots?: {
-  id: string; name: string; state: "running" | "stopped" | "unknown";
+  id: string; name: string;
+  /** Left out while the core cannot be reached: nothing is claimed. */ state?: "running" | "stopped" | "unknown";
   /** Its session, when it has one. */ sessionId?: string;
   /** Live jobs, for Stop's question. */ subSessions: number;
   /** The first source that reports a problem, in words ("Slack has a problem"), and what it reports. */
@@ -49,14 +50,17 @@ savedBots?: {
    the sidebar keeps the place of a session that the other does not show.
 2. **Native keeps the bots.** The client asks `bots.list` once connected to a core with `bots.v1` (this also subscribes it to
    `bots.changed`), again on `bots.changed`, and again when a lead or one of its jobs changes as `botsLifecycleKey`
-   (`settingsRoutes.tsx`) defines. One request at a time, with at most one more after it. A failed answer keeps the last list. A lost
-   connection drops it, so no stopped or running state is claimed from memory.
+   (`settingsRoutes.tsx`) defines. One request at a time, with at most one more after it. A failed answer keeps the last list. After a lost
+   connection the names and ids stay, so no row disappears, and `state` and `problem` are left out until the next answer.
 3. **Web** gives no `savedBots`. The shared screen then draws the group as today, with jobs. The web client is being
    retired (2026-12-01, two apps), and the phone keeps its lead rows.
 4. **Commands** on native: `bots.start {id}`, `bots.stop {id, stopSubSessions, subSessions}`, which send the core's
    existing requests and show its refusal as the window's notice; and `app.settings {page?, bot?}`, where `bot` is an id or
    `"new"`. `open_screen("settings", {page})` already takes a page. An id that no longer exists opens the plain Bots page.
-   A kept New bot draft is not overwritten.
+   Settings > Bots keeps one draft (`settings:bots:draft`) for a new bot and for edits alike, and this is the first way to
+   reach another bot while it is kept. A kept draft is never replaced. If it is another bot's, or a new bot's, the page opens
+   on that draft with the line "Unsaved changes to <name>. Save or cancel them to open <other>." Otherwise it opens the
+   bot asked for.
 5. **Only a person starts a bot.** `bots.start` and `bots.stop` must be refused to `perch mod do` and to a call without a
    person's press, as `agent.consent.*` is in `run_command`. Find how the window tells the two apart. If it cannot for a
    screen's command, do not add the commands: the row's menu opens the bot's settings instead, and the owner is told.
@@ -66,10 +70,11 @@ savedBots?: {
 
 - `navigation.rs`: extend `a_bots_lead_is_one_row_of_the_bots_group_by_name`. Its assertion that a bot's sub-session is not
   in the group changes with owner decision 4. Add: a job is in no Project list; a promoted job is back in its Project; a
-  saved bot without a lead is in `saved_bots`; a remote host has none; a disconnect drops the list.
+  saved bot without a lead is in `saved_bots`; a remote host has none; a disconnect keeps
+  the names and drops the states.
 - A new `packages/web/src/navigation.test.ts`: the same jobs rule with the same cases.
 - `client.rs`: three `bots.changed` in a row make at most two requests.
-- `npm test -w @perch/web -- sdk`.
+- `npm test -w @perch/web -- sdk`, and `settings-bots`: with a kept draft of bot A, opening bot B or New bot keeps A's edits.
 
 ## Risk and rollback
 

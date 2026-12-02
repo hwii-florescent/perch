@@ -14,6 +14,7 @@ created: 2026-12-02
 # Bots in the sidebar
 
 **Status: waits for the owner's six decisions below. Nothing is implemented.**
+Reviewed once by the `code-review` skill at high effort; every finding is fixed: [review](../reports/review-261202-bots-sidebar-round-1.md).
 Analysis, sources, licenses and full decision matrix: [xia report](../reports/xia-261202-0001-bots-sidebar.md).
 Written against `main` at `1eb73eaa`; this branch is older, so start implementation from `main`.
 
@@ -50,9 +51,10 @@ A bot that is running and needs nothing shows only its name and, while it works,
 - **Acceptance.**
   1. With one job card, one held reply and one failed reply waiting, the row reads Needs you with the reason, the bot is in
      By status > Needs you and in the "N need you" count, and answering each item clears it. All are answerable in Terminal
-     and in Chat.
+     and in Chat, and, except starting a job, while the bot is stopped.
   2. Stop from Settings with the bot's tab open, the agent's own `/exit`, and closing the tab each leave the bot's row
-     and its session; Start resumes the same conversation.
+     and its session. Start uses that session again, and resumes its conversation whenever Start can today (an agent that
+     cannot take a changed soul or memory on resume begins a new one, by the 2026-11-29 decision).
   3. A saved bot that never ran has a row; it opens Settings > Bots at that bot.
   4. A bot's job is listed once in By project, under its bot, with its Project's name.
   5. With no bots, the sidebar is the same as before.
@@ -64,7 +66,7 @@ Each changes or fills in an approved decision. The plan is written for the recom
 
 | # | Question | Recommendation | Changes | If no |
 | --- | --- | --- | --- | --- |
-| 1 | Do a bot's job cards, held replies, and replies or messages that failed count as **Needs you** (row, By status, the count, the next-session key)? | **Yes.** Ask and Hold are settings by which the owner chose to decide; a failed reply is already a thing only the owner can settle. A source problem, a refused sender and a failed schedule run do not count. | Attention definition (2026-11-03); Pending decisions shown only in that lead's pane | Phase 1's event and phase 2's dialog work drop out; the row never says why |
+| 1 | Do a bot's job cards, held replies, and replies or messages that failed count as **Needs you** (row, By status, the count, the next-session key)? | **Yes.** Ask and Hold are settings by which the owner chose to decide; a failed reply is already a thing only the owner can settle. A source problem, a refused sender and a failed schedule run do not count. | Attention definition (2026-11-03); Pending decisions shown only in that lead's pane | Phase 2 drops out; the row never says why |
 | 2 | Does closing a bot's tab, or its agent ending, **keep its session**? | **Yes.** Closing the tab only closes the tab and the bot runs on, always visible in its row. Stop is the way to stop it. | "An exit ends the session" (2026-11-20), the close guard (2026-11-30), "Closing a lead stops its bot" | At least the exit half is needed, or Stop then Start can lose the conversation |
 | 3 | Does a bot **without a session** get a row, and what does it open? | **Yes**, marked Stopped; a click opens Settings > Bots at that bot. | Deferred on 2026-11-26 | Such bots stay visible only in Settings |
 | 4 | Do a bot's **jobs** sit under the bot and no longer under the Project? | **Yes**, with the Project's name muted. They keep their tab in the Project's strip. | "One row per bot" (2026-11-26); one order (2026-11-18) has this exception | Jobs stay unmarked rows in the Project |
@@ -103,7 +105,7 @@ Phases 1 and 2 are useful alone and can ship first. Run 1 and 3 one after the ot
 | Risk | Answer |
 | --- | --- |
 | Needs you becomes noise | Only items the owner must settle count, one event per bot, no notification. Owner decision 1. |
-| A mark that cannot be cleared | Phase 2 makes every counted item answerable or dismissable in both views before it counts. |
+| A mark that cannot be cleared | Phase 2 makes every counted item answerable or dismissable in both views before it counts, also for a stopped bot. |
 | A bot runs on after its tab closes | Its row always stays, says Working while it works, and has Stop…. Owner decision 2. |
 | `bots.list` asks perchd per bot | Asked on connect and on change only, one request in flight and one after it; never on a timer. |
 | The sidebar's render budget | Rows stay memoised with string props; measured in phase 4. |
