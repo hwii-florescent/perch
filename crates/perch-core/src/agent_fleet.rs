@@ -1720,6 +1720,29 @@ impl AgentLifecycleRegistry {
         reason: impl Into<String>,
         at_ms: u64,
     ) -> Result<AgentTransition, LifecycleError> {
+        self.transition_inner(key, state, reason.into(), at_ms, false)
+    }
+
+    /// Like [`Self::transition`], for what the output of a process says: once the
+    /// process has exited it changes nothing, as a new process says Started first.
+    pub fn transition_while_running(
+        &self,
+        key: &AgentKey,
+        state: AgentState,
+        reason: impl Into<String>,
+        at_ms: u64,
+    ) -> Result<AgentTransition, LifecycleError> {
+        self.transition_inner(key, state, reason.into(), at_ms, true)
+    }
+
+    fn transition_inner(
+        &self,
+        key: &AgentKey,
+        state: AgentState,
+        reason: String,
+        at_ms: u64,
+        running_only: bool,
+    ) -> Result<AgentTransition, LifecycleError> {
         if state == AgentState::Sleeping {
             return Err(LifecycleError::UseHibernationApi);
         }
@@ -1729,8 +1752,12 @@ impl AgentLifecycleRegistry {
             .agents
             .get_mut(key)
             .ok_or_else(|| LifecycleError::NotFound(key.clone()))?;
-        let transition =
-            transition_record(record, state, reason.into(), at_ms, self.history_limit)?;
+        let state = if running_only && record.state == AgentState::Exited {
+            record.state
+        } else {
+            state
+        };
+        let transition = transition_record(record, state, reason, at_ms, self.history_limit)?;
         if transition.changed {
             let _ = self.provider_transitions.send((
                 key.clone(),
@@ -3176,6 +3203,9 @@ mod tests {
         ] {
             registry.signal(&key, signal, 2_000).unwrap();
         }
+        registry
+            .transition_while_running(&key, AgentState::Idle, "terminal title reports idle", 2_000)
+            .unwrap();
         assert_eq!(registry.get(&key).unwrap().state, AgentState::Exited);
         registry
             .signal(&key, ProviderSignal::Started, 2_001)

@@ -87,8 +87,10 @@ Outcomes on 2026-12-02:
 - The round 2 fixes changed no pixel (a tooltip, the retry of a tab, and the order of two signals), so the parity
   captures and the render numbers of the walk stand.
 
-Review: rounds 1 and 2 by `pi` (REQUEST_CHANGES each, files in `plans/reports/`). Both rounds' only open finding is the
-keyboard folding of the native sidebar, which is not met and which the lead and the owner decide.
+Review: rounds 1, 2 and 3 by `pi` (REQUEST_CHANGES each, files in `plans/reports/`). Round 3's late-title finding is
+fixed; `cargo test -p perch-core` passed again (1,473) and `bot_session_window` passed six times in a row. The suite run
+above is of the commit before that fix, which touches only core. Open at the end: the keyboard folding of the native
+sidebar (not met; the lead and the owner decide) and the walk's gaps (Chat in Perch, a schedule, and Retry in native Chat).
 
 ## Risk and rollback
 

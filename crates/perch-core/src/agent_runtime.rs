@@ -1383,7 +1383,7 @@ impl AgentRuntimeAdapter {
                 } else if let Some((previous, next)) = title_change {
                     data_title_status.store(true, Ordering::Release);
                     if previous.is_none() && next == crate::agent_title::TitleStatus::Idle {
-                        let _ = lifecycle.transition(
+                        let _ = lifecycle.transition_while_running(
                             &event_key,
                             AgentState::Idle,
                             "terminal title reports idle",
