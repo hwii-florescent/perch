@@ -876,7 +876,12 @@ pub struct ItemSpecs {
 }
 
 impl ItemSpecs {
-    pub(crate) fn new(arena: SpecArena, roots: SmallVec<[SpecId; 16]>, keys: Vec<String>) -> Self {
+    pub(crate) fn new(
+        mut arena: SpecArena,
+        roots: SmallVec<[SpecId; 16]>,
+        keys: Vec<String>,
+    ) -> Self {
+        arena.set_roots(&roots);
         Self { arena, roots, keys }
     }
 
@@ -1044,6 +1049,8 @@ pub struct SpecArena {
     mounted_views: HashSet<crate::entities::EntityHandle>,
     /// The shape of everything recorded so far. See [`StructureFingerprint`].
     structure: u64,
+    /// PERCH: what is drawn of it: a snapshot's root, or a batch's rows in order.
+    roots: SmallVec<[SpecId; 1]>,
     /// PERCH: every node's [`Self::identity`], worked out when the first one is asked for, once
     /// the description is whole.
     identities: OnceCell<Vec<u64>>,
@@ -1061,6 +1068,7 @@ impl SpecArena {
         self.parented.clear();
         self.claimed.clear();
         self.mounted_views.clear();
+        self.roots.clear();
         self.identities.take();
         self.virtual_items = 0;
         self.structure = 0;
@@ -1132,6 +1140,13 @@ impl SpecArena {
         Ok(self.push(Component::DockArea(handle)))
     }
 
+    /// PERCH: says what is drawn, once the description is whole. Not every node without a parent is:
+    /// a script may describe an element and leave it out.
+    pub(crate) fn set_roots(&mut self, roots: &[SpecId]) {
+        self.roots = SmallVec::from_slice(roots);
+        self.identities.take();
+    }
+
     /// PERCH: what tells node `id` from every other node here and stays with it from one
     /// description to the next: its place among its siblings, and that of each ancestor up to the
     /// root, as React tells unkeyed children apart. A `SpecId` is the order the script described
@@ -1143,23 +1158,24 @@ impl SpecArena {
     /// theirs on GPUI's path, and motion and scroll state are looked up with no ancestor on it.
     pub(crate) fn identity(&self, id: SpecId) -> u64 {
         let identities = self.identities.get_or_init(|| {
-            // A node nothing below reaches (a style's declarations) keeps its address.
+            // A node nothing below reaches keeps its address: a style's declarations, an element left
+            // out, an element given to a registered component as an argument.
             let mut found: Vec<u64> = (0..self.nodes.len() as u64).map(|id| mix(14, id)).collect();
             let mut open: Vec<SpecId> = Vec::new();
-            // A virtual list's batch has a root per row: each counts from the first.
-            let roots = (0..self.nodes.len()).filter(|id| !self.parented[*id] && !self.claimed[*id]);
-            for (place, root) in roots.enumerate() {
-                found[root] = mix(13, place as u64);
-                open.push(root as SpecId);
+            for (place, root) in self.roots.iter().enumerate() {
+                found[*root as usize] = mix(13, place as u64);
+                open.push(*root);
                 while let Some(id) = open.pop() {
                     let (node, here) = (&self.nodes[id as usize], found[id as usize]);
                     for (place, child) in node.children.iter().enumerate() {
                         found[*child as usize] = mix(here, place as u64);
                         open.push(*child);
                     }
-                    for (place, op) in node.ops.iter().enumerate() {
-                        if let SpecOp::Slot(_, slot) = op {
-                            found[*slot as usize] = mix(mix(here, 12), place as u64);
+                    for op in &node.ops {
+                        // By its name, which no child's place is. Of two with one name only the
+                        // last is drawn.
+                        if let SpecOp::Slot(name, slot) = op {
+                            found[*slot as usize] = mix(here, static_name(name));
                             open.push(*slot);
                         }
                     }

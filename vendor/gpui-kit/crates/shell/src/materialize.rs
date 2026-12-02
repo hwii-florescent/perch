@@ -354,11 +354,10 @@ struct Behavior {
     pressed: bool,
     /// A name the script gave this element, used as its GPUI identity.
     ///
-    /// Without one, identity falls back to the node's address in the
-    /// description — which is stable only while the script builds the same tree
-    /// in the same order. A conditional child earlier in the tree shifts every
-    /// address after it, and with it the active state, the focus, and anything
-    /// else GPUI keys by id. `id("toolbar")` is how a script says which element
+    /// Without one, identity falls back to the node's place in the tree
+    /// (PERCH: `SpecArena::identity`). A conditional sibling before it, or before
+    /// one of its ancestors, shifts that place, and with it the active state, the
+    /// focus, and anything else GPUI keys by id. `id("toolbar")` is how a script says which element
     /// this is, rather than where it happened to land.
     key: Option<SharedString>,
     /// What a screen reader announces. An icon-only control has no text of its
@@ -2276,8 +2275,8 @@ fn warn_unhonoured_a11y(behavior: &Behavior, component: &str, honoured: &[&str])
 ///
 /// A script-given name wins, because it is the only identity that survives the
 /// script reordering its own tree. Without one the identity is the node's
-/// address in the description, which is stable for as long as the snapshot lives
-/// and across rebuilds only while the tree keeps its shape.
+/// place in the tree, which is stable for as long as the snapshot lives and across
+/// rebuilds only while what comes before it among its siblings, and its ancestors', does.
 // Nine arguments, because a scroll area now also has to reach window element
 // state for the position it shares with an explicit `Scrollbar`. Bundling them
 // into a struct would move the same nine values one line up and no further.
@@ -2812,7 +2811,7 @@ fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, center: bool, windo
     true
 }
 
-/// The script's name for an element, or its address in the description.
+/// The script's name for an element, or its place in the tree.
 fn element_id(arena: &SpecArena, id: SpecId, key: Option<SharedString>) -> gpui::ElementId {
     match key {
         Some(key) => gpui::ElementId::Name(key),

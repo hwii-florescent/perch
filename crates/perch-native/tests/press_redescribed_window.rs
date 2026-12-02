@@ -6,11 +6,13 @@
 //! rows of the Files tree) named its boxes anew, the press was forgotten and the click never came.
 //!
 //! Elements without an id must still never share one: GPUI would give them one scroll place. Two
-//! scroll areas without an id, in boxes of the same name in two panes, are scrolled apart.
+//! scroll areas without an id, in boxes of the same name in two panes, are scrolled apart, and so are
+//! one in a control's slot and one among its children.
 //!
 //! The screen here is that shape and nothing else: a row with an id inside two boxes without one
 //! (each with a handler, so GPUI gives it a place in the path), and the row's own press describes
-//! marks before those boxes. Offscreen, as the other render
+//! marks before those boxes and attaches an element it had described, unused, before the root.
+//! Offscreen, as the other render
 //! tests: no window is shown or focused, no core runs, every event goes through the window's own
 //! dispatch.
 
@@ -24,15 +26,19 @@ use std::sync::Arc;
 
 const SCREEN: &str = r##"
 import { View, div } from "gpui-kit";
+import { Collapsible } from "gpui-base";
 export default class extends View {
   init() { this.marks = 0; this.clicks = 0; }
   render() {
-    const pane = (side) => div().id(side).child(div().id("body").child(
-      div().h(40).w(100).overflow_y_scroll().child(div().id(`${side}-text`).h(400).w(100))));
+    const area = (name) =>
+      div().h(40).w(100).overflow_y_scroll().child(div().id(`${name}-text`).h(400).w(100));
+    const pane = (side) => div().id(side).child(div().id("body").child(area(side)));
+    // Described before the root, and part of the screen only once the row is pressed.
+    const banner = div().h(1).w(1);
     // Described first, so each mark comes before the boxes below in the description's order.
     const marks = [];
     for (let i = 0; i < this.marks; i++) marks.push(div().h(1).w(1));
-    return div().id("root").size_full().flex().flex_col()
+    const root = div().id("root").size_full().flex().flex_col()
       .child(div().flex().children(marks))
       .child(div().id(`clicks-${this.clicks}`).h(1).w(1))
       .child(div().id(`marks-${this.marks}`).h(1).w(1))
@@ -43,7 +49,12 @@ export default class extends View {
             .on_mouse_down("left", (_e, cx) => { this.marks = 30; cx.notify(); })
             .on_click((_e, cx) => { this.clicks += 1; cx.notify(); }))))
       .child(pane("left"))
-      .child(pane("right"));
+      .child(pane("right"))
+      .child(Collapsible.new().open(true)
+        .children(Array.from({ length: 12 }, () => div().h(1).w(1)))
+        .child(div().child(div().h(1).w(1)).child(area("child")))
+        .content(area("slot")));
+    return this.marks ? root.child(banner) : root;
   }
 }
 "##;
@@ -142,26 +153,28 @@ fn main() {
         "the press, released on the same row, is its click though marks were described above it"
     );
 
-    let left = step(&mut cx, "left-text").expect("the left pane is drawn");
-    let right = step(&mut cx, "right-text").expect("the right pane is drawn");
-    input(
-        &mut cx,
-        PlatformInput::Scroll(gpui::ScrollEvent {
-            source: gpui::ScrollSource::Pointer,
-            position: left.origin + gpui::point(px(10.), px(10.)),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-50.))),
-            modifiers: Modifiers::default(),
-            touch_phase: gpui::TouchPhase::Moved,
-        }),
-    );
-    step(&mut cx, "left-text");
-    let moved = step(&mut cx, "left-text").expect("the left pane is drawn");
-    assert!(moved.top() < left.top(), "the wheel scrolls the left pane");
-    assert_eq!(
-        step(&mut cx, "right-text").map(|b| b.top()),
-        Some(right.top()),
-        "the right pane stays where it was"
-    );
+    for (wheeled, other) in [("left-text", "right-text"), ("slot-text", "child-text")] {
+        let before = step(&mut cx, wheeled).expect("the wheeled area is drawn");
+        let still = step(&mut cx, other).expect("the other area is drawn");
+        input(
+            &mut cx,
+            PlatformInput::Scroll(gpui::ScrollEvent {
+                source: gpui::ScrollSource::Pointer,
+                position: before.origin + gpui::point(px(10.), px(10.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-50.))),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+            }),
+        );
+        step(&mut cx, wheeled);
+        let moved = step(&mut cx, wheeled).expect("the wheeled area is drawn");
+        assert!(moved.top() < before.top(), "the wheel scrolls {wheeled}");
+        assert_eq!(
+            step(&mut cx, other).map(|b| b.top()),
+            Some(still.top()),
+            "{other} stays where it was when {wheeled} is scrolled"
+        );
+    }
     let _ = std::fs::remove_dir_all(&scratch);
     println!("press_redescribed_window: ok");
 }
