@@ -46,7 +46,8 @@ it.each(["status", "project", "list", "scratchpad"])("%s sessions have one full-
   expect(selected.className).not.toContain("bg-surface-1");
   expect(selected.parentElement!.className).toContain("bg-surface-1");
   expect(other.parentElement!.className).not.toMatch(/(^|\s)bg-surface-1/);
-  expect(more.parentElement).toBe(selected.parentElement);
+  // The "…" sits in the row's end slot, over the row's end until hover or focus shows it (4e3dbc66).
+  expect(more.parentElement!.parentElement).toBe(selected.parentElement);
   expect(more.className).toContain("group-focus-within/row:opacity-100");
   expect(more.className).toContain("[@media(hover:none)]:opacity-100");
   expect(more.className).toMatch(/(^|\s)opacity-100/);

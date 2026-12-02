@@ -13,7 +13,8 @@
 # (claude, codex) work as usual, and ~/.perch/worktrees, uploads and bot-files are shared with the real app.
 #
 # It has its own bundle id, so macOS asks for its permissions once more, and it does not register the
-# perch:// link, so links keep opening the real app.
+# perch:// link, so links keep opening the real app. It answers no agent's consent card: the core takes answers
+# only from its bundle's main executable, and the clone's is the launcher, not the window.
 #
 # Usage:  sh scripts/install-desktop-native-clone.sh          build, install, open without taking focus
 #         sh scripts/install-desktop-native-clone.sh --quit   stop the clone's window and core only

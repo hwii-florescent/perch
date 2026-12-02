@@ -11,11 +11,16 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
 
 The owner approved every recommendation in the lead's 2026-12-01 summary.
 
-- **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process on
-  the other end of a connection before it accepts an answer (Allow, Not now, Stop); the token in `core.json` alone
-  is not enough. After notarization, a per-launch secret in the login Keychain that only Perch can read is added on
-  top. Same-user processes are not a boundary Perch can fully enforce, but no agent answers a card with a file it can
-  read or a command it can run.
+- **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process that
+  connected before it shows a card or accepts an answer (Allow, Not now, Stop): the core's own signer, the app's
+  identifier and the build the core started from; nothing missing loosens that. The token in `core.json` alone is not
+  enough. `core.json`, `~/.perch` and the app bundle belong to the user, so an agent can point the window at a core of
+  its own or replace Perch. The window therefore checks too: it talks consent only to the bundle's own core, runs only
+  the page scripts it ships, and acts on a page, or reads or pictures a site that is not local, only on an Allow the
+  person gave in that window. Such a core can raise cards and can't act on a page without the person's click. This
+  stops an agent that has the token and can run ordinary commands. It cannot stop one that rebuilds or re-signs Perch
+  itself (agents may reinstall the app), or one that clicks the card through macOS Accessibility. After notarization, a per-launch secret in the login Keychain that only Perch can read
+  is added on top as defence in depth; it rests on the same signing requirement, so it does not close those gaps.
 - **No keyboard shortcuts for consent cards.** The card's own buttons, and the person's own key for Stop, answer it.
 - **The browser consent card and the agent bar are host-owned** (the browser plan's D5): the same card computer use
   shows, never a stock screen a mod can clone.
@@ -71,8 +76,8 @@ The owner approved every recommendation in the lead's 2026-12-01 summary.
   written is refused). Neither client fetches what an SVG
   names: the web draws the copy as an `<img>` behind the workspace-file sandbox headers, and the native client draws
   SVG with usvg set to read no file or URL (`files::media::sealed_svg`, also used by the Files viewer), one picture
-  at a time, off the UI thread, at display size. GPUI's own SVG renderer keeps usvg's default, which reads local files
-  an SVG names; sealing it there needs a `PERCH:` patch the owner has not approved. Only a person's token reads a
+  at a time, off the UI thread, at display size. GPUI's own SVG renderer is sealed the same way by a `PERCH:` patch
+  (approved 2026-12-01). Only a person's token reads a
   visual; an agent's token shows one only into its own session.
 - **Defaults for the plan's open questions.**
   - Placement: after the block that was live when the picture was shown (the running Run, else the last block). The
@@ -115,6 +120,12 @@ The owner approved every recommendation in the lead's 2026-12-01 summary.
   - Keys and clicks use public APIs only: an app comes to the front only after the person's consent, then the person's app is restored. Orca's private SkyLight calls for background input are revisited only with measured need.
   - System Settings is refused entirely, along with Perch, its helper, password stores, security prompts, the login window and lock screen, and secure fields.
   - Plan: `plans/261130-2136-computer-use/`.
+- **Browser D5 follows from those answers (lead's reading, 2026-11-30; the owner may overrule).** The browser and
+  computer use share one consent system and one card, and computer use's card and bar are host-owned, so the
+  browser's consent card and the page's agent bar with Stop are host-owned too: drawn by the host itself (native
+  `workspace/browser_consent.rs`, web `BrowserConsent.tsx` and `BrowserAgentBar.tsx`), never a cloneable stock
+  screen, so no copy of a screen can approve for the person. The one message family is `agent.consent.*`
+  (capability `agent.consent.v1`), not `browser.consent.*`, and computer use's phase 3 reuses it.
 - **Unchanged.** Sends stay explicit (CONTEXT-BRIDGE). Page content reaching an agent is labelled untrusted. Anything
   that takes focus on the person's computer or acts in another app needs the person's consent first (AGENTS).
 

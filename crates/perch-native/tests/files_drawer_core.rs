@@ -98,7 +98,7 @@ fn scenario(rig: &mut Rig) {
     // A clone of this repository (its tracked files, as the owner's checkout has them) and a few small projects.
     let repo = rig.scratch.join("perch");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cloned = std::process::Command::new("git")
+    let cloned = perch_core::source_control::git_command()
         .args(["clone", "-q", "--local"])
         .arg(&source)
         .arg(&repo)

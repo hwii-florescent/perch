@@ -431,6 +431,23 @@ fn drawn(
     .into_any_element()
 }
 
+/// `text` drawn as an assistant message's Markdown (the `chat-markdown` look) under `key`: what an engine that falls
+/// back to text draws (a diagram the core could not draw, as its code). [`forget`] lets it go.
+pub(crate) fn chat_text(key: &str, text: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    DOCUMENTS.with(|d| {
+        let mut documents = d.borrow_mut();
+        if documents.get(key).map(|t| t.as_ref()) != Some(text) {
+            documents.insert(key.to_string(), text.to_string().into());
+        }
+    });
+    drawn(key, 0.95, 1.6, false, window, cx)
+}
+
+/// Lets go of what [`chat_text`] drew under `key`.
+pub(crate) fn forget(key: &str) {
+    DOCUMENTS.with(|d| d.borrow_mut().remove(key));
+}
+
 /// The `markdown` engine kind: `data-perch-engine="markdown"` draws [`element`] for its key.
 pub struct MarkdownEngine;
 

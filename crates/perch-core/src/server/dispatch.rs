@@ -388,6 +388,11 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             value,
             error,
         } => super::browser_agent::handle_result(state, request_id, ok, value, error),
+        // Consent is shown and answered only over the consent socket (`agent_consent::listen`): a WebSocket's, a relay's
+        // included, is ignored.
+        ClientMessage::AgentConsentWatch {}
+        | ClientMessage::AgentConsentAnswer { .. }
+        | ClientMessage::AgentConsentRevoke { .. } => {}
         ClientMessage::BrowserNotesList {
             request_id,
             workspace_id,

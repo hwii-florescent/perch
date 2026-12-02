@@ -244,16 +244,31 @@ fn openers_give_the_web_fields(scratch: &Path) {
         .unwrap();
     let native = rig.props("navigator");
     let web = navigator.expected("empty-query")["props"].clone();
-    check("navigator (palette key)", &web, &native, &[VIEWPORT]);
+    check(
+        "navigator (palette key)",
+        &web,
+        &native,
+        &[VIEWPORT, "workspace.projectId"],
+    );
     assert_eq!(
         native["viewport"],
         json!({ "width": WIDTH, "height": HEIGHT })
     );
     // The values the window derives from the same data, as the web derives them; the agents and
     // what the native Navigator can do are its own (no file search, no run).
-    for key in ["sessions", "connected", "workspace"] {
+    for key in ["sessions", "connected"] {
         assert_eq!(native[key], web[key], "navigator {key}");
     }
+    // The workspace also carries its project for the window's own Save command answer (99a8e575),
+    // which the screen never reads.
+    let mut focused = native["workspace"].clone();
+    let project = focused.as_object_mut().and_then(|w| w.remove("projectId"));
+    assert_eq!(focused, web["workspace"], "navigator workspace");
+    assert_eq!(
+        project,
+        Some(json!("p-perch")),
+        "navigator workspace's project"
+    );
     rig.close_all();
 
     // A right-click in a pane opens the pane menu on it.

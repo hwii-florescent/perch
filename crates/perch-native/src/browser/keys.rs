@@ -15,12 +15,97 @@
 //! so the page receives none: the window asks the page script what is under the pointer instead.
 //!
 //! All AppKit focus juggling for pages is here and in `view.rs`; nothing else touches first responder.
+//!
+//! The monitor also stamps the person's own input to a page (a key in it, a press or a scroll wheel on it): an
+//! agent's action waits until the person has been quiet for `perch_core::browser_agent::QUIET` ([`input_at`]).
+//!
+//! A page an agent acted on ([`agent_acted`]) may hold the keyboard only when the person gave it (a press on it, or
+//! picking it) after the window last had it ([`may_hold`]): a scroll or any other use gives nothing. WebKit hands the
+//! keyboard to a page whose own script focuses something, whenever that runs; a key that would then reach such a page is
+//! the window's, the monitor taking the keyboard back before AppKit delivers it, so nothing typed reaches the page.
 
 use crate::keymap::Hit;
 use gpui::{Keystroke, Modifiers};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send, Encode, Encoding};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
+
+thread_local! {
+    /// The person's last input to each page, by its `WKWebView`.
+    static INPUT: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// Pages an agent acted on, by their `WKWebView`.
+    static ACTED: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// When the person last gave each page the keyboard.
+    static GIVEN: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// When each page was last seen without the keyboard (the window took it, or it went elsewhere).
+    static TAKEN: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+}
+
+fn note(
+    map: &'static std::thread::LocalKey<RefCell<HashMap<usize, Instant>>>,
+    page: *mut AnyObject,
+) {
+    map.with(|m| m.borrow_mut().insert(page as usize, Instant::now()));
+}
+
+fn read(
+    map: &'static std::thread::LocalKey<RefCell<HashMap<usize, Instant>>>,
+    page: *mut AnyObject,
+) -> Option<Instant> {
+    map.with(|m| m.borrow().get(&(page as usize)).copied())
+}
+
+/// An agent is about to act on the page `web`.
+pub fn agent_acted(web: *mut AnyObject) {
+    note(&ACTED, web);
+}
+
+/// The person gave the page the keyboard: a press on it, or picking it (`view.rs`).
+pub(super) fn give(page: *mut AnyObject) {
+    note(&GIVEN, page);
+    stamp(page);
+}
+
+/// The page does not have the keyboard (now, or as of this moment).
+pub(super) fn taken(page: *mut AnyObject) {
+    note(&TAKEN, page);
+}
+
+/// Whether a page may hold the keyboard: any page no agent acted on; one an agent did, only when the person gave it the
+/// keyboard since it last went without.
+fn may_hold_at(acted: Option<Instant>, given: Option<Instant>, taken: Option<Instant>) -> bool {
+    acted.is_none() || given.is_some_and(|given| taken.is_none_or(|taken| given > taken))
+}
+
+/// Whether an event of `kind` over a page gives it the keyboard: a press does; a scroll is only use.
+fn gives_keyboard(kind: usize) -> bool {
+    kind == LEFT_MOUSE_DOWN
+}
+
+/// Whether the page `web` may hold the keyboard ([`may_hold_at`]).
+pub fn may_hold(web: *mut AnyObject) -> bool {
+    may_hold_at(read(&ACTED, web), read(&GIVEN, web), read(&TAKEN, web))
+}
+
+/// The person used the page: a key in it, a press or a scroll on it.
+fn stamp(page: *mut AnyObject) {
+    note(&INPUT, page);
+}
+
+/// When the person last pressed a key in, clicked or scrolled the page `web` (its `WKWebView`).
+pub fn input_at(web: *mut AnyObject) -> Option<Instant> {
+    INPUT.with(|input| input.borrow().get(&(web as usize)).copied())
+}
+
+/// The page `web` closed.
+pub fn forget(web: *mut AnyObject) {
+    for map in [&INPUT, &ACTED, &GIVEN, &TAKEN] {
+        map.with(|m| m.borrow_mut().remove(&(web as usize)));
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -58,6 +143,7 @@ unsafe impl Encode for Rect {
 
 const KEY_DOWN: usize = 10;
 const LEFT_MOUSE_DOWN: usize = 1;
+const SCROLL_WHEEL: usize = 22;
 const MOUSE_MOVED: usize = 5;
 const LEFT_MOUSE_DRAGGED: usize = 6;
 /// The mouse events the picker takes over a page: every button's down, up and drag (1-4, 6, 7, 25-27), moves (5),
@@ -245,18 +331,33 @@ pub unsafe fn install(
                     return std::ptr::null_mut();
                 }
             }
-            if kind == LEFT_MOUSE_DOWN {
+            if kind == LEFT_MOUSE_DOWN || kind == SCROLL_WHEEL {
                 let content: *mut AnyObject = msg_send![window, contentView];
                 let frame: *mut AnyObject = msg_send![content, superview];
                 let at: Point = msg_send![event, locationInWindow];
                 let local: Point =
                     msg_send![frame, convertPoint: at, fromView: std::ptr::null_mut::<AnyObject>()];
                 let hit: *mut AnyObject = msg_send![frame, hitTest: local];
-                match page_of(hit) {
+                let on_page = page_of(hit);
+                // A scroll is use, not a choice of where keys go: only a press gives a page the keyboard.
+                if !gives_keyboard(kind) {
+                    if let Some(page) = on_page {
+                        stamp(page);
+                    }
+                    return event;
+                }
+                if let Some(page) = on_page {
+                    give(page);
+                }
+                match on_page {
                     Some(page) if in_page != Some(page) => {
+                        if let Some(old) = in_page {
+                            taken(old);
+                        }
                         let _: Bool = msg_send![window, makeFirstResponder: page];
                     }
                     None if in_page.is_some() => {
+                        taken(in_page.unwrap());
                         let _: Bool = msg_send![window, makeFirstResponder: parent];
                     }
                     _ => {}
@@ -266,6 +367,13 @@ pub unsafe fn install(
             let Some(page) = in_page.filter(|_| kind == KEY_DOWN) else {
                 return event;
             };
+            if !may_hold(page) {
+                // AppKit sends the key to the first responder after the monitor returns: now the window's own view.
+                taken(page);
+                let _: Bool = msg_send![window, makeFirstResponder: parent];
+                return event;
+            }
+            stamp(page);
             let has_marked: Bool =
                 msg_send![responder, respondsToSelector: objc2::sel!(hasMarkedText)];
             if has_marked.as_bool() {
@@ -336,6 +444,33 @@ mod tests {
         let k = keystroke("a", "A", 0, SHIFT);
         assert_eq!((k.key.as_str(), k.key_char.as_deref()), ("a", Some("A")));
         assert_eq!(keystroke("\u{1b}", "\u{1b}", 53, 0).key, "escape");
+    }
+
+    #[test]
+    fn a_page_an_agent_acted_on_holds_the_keyboard_only_when_the_person_gave_it_since_it_went_without(
+    ) {
+        let now = Instant::now();
+        let at = |ms| now - std::time::Duration::from_millis(ms);
+        assert!(
+            may_hold_at(None, None, Some(at(1))),
+            "no agent acted: as before"
+        );
+        assert!(!may_hold_at(Some(at(100)), None, None), "never given");
+        assert!(
+            may_hold_at(Some(at(100)), Some(at(500)), None),
+            "given before the action and never left"
+        );
+        assert!(
+            !may_hold_at(Some(at(100)), Some(at(500)), Some(at(50))),
+            "the person went back to the terminal: a later focus by the page holds nothing"
+        );
+        assert!(
+            may_hold_at(Some(at(600_000)), Some(at(10)), Some(at(50))),
+            "given again since"
+        );
+        // A scroll stamps the person's use (an action waits) and gives nothing: only a press does. (The WebKit probe
+        // cannot place a scroll: AppKit gives one made in-process the real cursor's position.)
+        assert!(gives_keyboard(LEFT_MOUSE_DOWN) && !gives_keyboard(SCROLL_WHEEL));
     }
 
     #[test]

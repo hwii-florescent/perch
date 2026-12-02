@@ -56,6 +56,9 @@ const RESPONSE_LIMIT: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// For `steer` and `interrupt`, whose answer waits for the receiver's confirmation.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
+/// For `browser`: a `goto` may ask the person twice (the page's site and the destination's), each card waiting up to
+/// 2 minutes, and `wait --shown` as long; then the action.
+const BROWSER_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Where a running core listens. Written by the core once it is bound.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,14 +152,14 @@ fn post(
     // `mod/do` waits up to 10 s for a screen (a picture takes a moment): the same as `TIMEOUT`, so the
     // core must be allowed to give its own answer.
     // `exec` waits for the program it runs (its own `--timeout`, at most `EXEC_MAX_SECS`).
-    // `browser` waits up to 10 s for the window that shows the page, then labels what it sent.
-    let _ = stream.set_read_timeout(Some(
-        if acting || route == "exec" || route == "mod/do" || route == "browser" {
-            ACTION_TIMEOUT
-        } else {
-            TIMEOUT
-        },
-    ));
+    // `browser` waits for the person's consent card (`BROWSER_TIMEOUT`) and the window that shows the page.
+    let _ = stream.set_read_timeout(Some(if route == "browser" {
+        BROWSER_TIMEOUT
+    } else if acting || route == "exec" || route == "mod/do" {
+        ACTION_TIMEOUT
+    } else {
+        TIMEOUT
+    }));
     let _ = stream.set_write_timeout(Some(TIMEOUT));
     stream
         .write_all(request.as_bytes())
@@ -237,13 +240,28 @@ fn job_route(route: &str, names_a_project: bool) -> String {
 
 /// Ask the core as this agent. The core's own refusal text is what the agent should read.
 fn ask(route: &str, extra: Value) -> Result<Value, String> {
+    let (status, answer) = ask_status(route, extra)?;
+    read_answer(route, status, answer)
+}
+
+/// The core's status and answer to this agent's request.
+fn ask_status(route: &str, extra: Value) -> Result<(u16, Value), String> {
     let env = environment()?;
     let core = read_core_file(&crate::server::default_dir())?;
     let mut body = json!({ "session": env.session });
     if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
         body.extend(extra.clone());
     }
-    let (status, answer) = post(&core, route, &env.token, &body)?;
+    post(&core, route, &env.token, &body)
+}
+
+/// A refusal of `perch browser --json` as the core sent it, its `code` and `mayHaveStarted` with it.
+fn browser_refusal_json(status: u16, answer: &Value) -> Option<String> {
+    (status != 200 && answer["code"].is_string()).then(|| answer.to_string())
+}
+
+/// The answer, or the refusal it is.
+fn read_answer(route: &str, status: u16, answer: Value) -> Result<Value, String> {
     if route.starts_with("browser") && older_than_browser(status, &answer) {
         let verb = if route == "browser" {
             "perch browser"
@@ -2033,44 +2051,121 @@ fn memory(args: &[String]) -> Result<(), String> {
 
 /// A `perch browser` command line as the core's request body, and the file a picture should be copied to.
 fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
-    const USAGE: &str =
-        "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes [--page <id>] [--json] (perch guide browser)";
+    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes|wait|open|goto|back|forward|reload|click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload [--page <id>] [--json] (perch guide browser)";
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words.is_empty() {
         return Err(USAGE.into());
     }
     let verb = words.remove(0);
-    if !matches!(
-        verb,
-        "tabs" | "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "notes"
-    ) {
+    const VERBS: [&str; 25] = [
+        "tabs", "snapshot", "text", "shot", "console", "network", "pdf", "notes", "wait", "open",
+        "goto", "back", "forward", "reload", "click", "fill", "type", "press", "select", "check",
+        "uncheck", "hover", "scroll", "focus", "upload",
+    ];
+    if !VERBS.contains(&verb) {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
     }
     let mut body = json!({ "verb": verb });
-    let mut file = None;
+    let mut said: Vec<&str> = Vec::new();
     let mut rest = words.into_iter();
     while let Some(word) = rest.next() {
         match word {
             "--json" => body["json"] = json!(true),
-            "--interactive" | "--changes" if verb != "notes" => body[&word[2..]] = json!(true),
-            "--page" | "--within" | "--element" | "--depth" if verb != "notes" => {
+            "--interactive" | "--changes" | "--shown" if verb != "notes" => {
+                body[&word[2..]] = json!(true)
+            }
+            "--page" | "--within" | "--element" | "--depth" | "--expect-url" | "--direction"
+            | "--pixels" | "--timeout"
+                if verb != "notes" =>
+            {
                 let value = rest
                     .next()
                     .filter(|value| !value.starts_with("--"))
                     .ok_or(format!("{word} needs a value"))?;
-                body[&word[2..]] = if word == "--depth" {
+                let key = if word == "--expect-url" {
+                    "expectUrl"
+                } else {
+                    &word[2..]
+                };
+                body[key] = if matches!(word, "--depth" | "--pixels" | "--timeout") {
                     json!(value
-                        .parse::<u32>()
-                        .map_err(|_| "--depth takes a number".to_string())?)
+                        .parse::<u64>()
+                        .map_err(|_| format!("{word} takes a number"))?)
                 } else {
                     json!(value)
                 };
             }
-            path if matches!(verb, "shot" | "pdf") && file.is_none() && !path.starts_with("--") => {
-                file = Some(path.to_string())
+            // What follows `--` is text, even when it starts with dashes.
+            "--" => said.extend(rest.by_ref()),
+            flag if flag.starts_with("--") => {
+                return Err(format!("perch browser {verb} does not take {flag}"))
             }
-            other => return Err(format!("perch browser {verb} does not take {other}")),
+            word => said.push(word),
         }
+    }
+    let wrong = || format!("perch browser {verb} does not take {}", said.join(" "));
+    let is_ref = |word: &str| {
+        word.strip_prefix('e')
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    let mut file = None;
+    match (verb, said.as_slice()) {
+        (_, [])
+            if !matches!(
+                verb,
+                "open"
+                    | "goto"
+                    | "click"
+                    | "hover"
+                    | "focus"
+                    | "check"
+                    | "uncheck"
+                    | "fill"
+                    | "type"
+                    | "press"
+                    | "select"
+                    | "upload"
+            ) => {}
+        ("shot" | "pdf", [path]) => file = Some(path.to_string()),
+        ("open" | "goto", [url]) => body["url"] = json!(url),
+        ("click" | "hover" | "focus" | "check" | "uncheck" | "scroll", [element]) => {
+            body["ref"] = json!(element)
+        }
+        ("fill", [element, text]) => {
+            body["ref"] = json!(element);
+            body["text"] = json!(text);
+        }
+        ("type", [text]) => body["text"] = json!(text),
+        ("press", [key]) => body["key"] = json!(key),
+        ("type" | "press", [element, what]) if is_ref(element) => {
+            body["ref"] = json!(element);
+            body[if verb == "type" { "text" } else { "key" }] = json!(what);
+        }
+        ("select", [element, values @ ..]) if !values.is_empty() => {
+            body["ref"] = json!(element);
+            body["values"] = json!(values);
+        }
+        // The core reads files inside the workspace only; it is told where this one is.
+        ("upload", [path]) => {
+            let path = std::env::current_dir()
+                .map_err(|e| format!("could not tell where {path} is: {e}"))?
+                .join(path);
+            body["file"] = json!(path.display().to_string());
+        }
+        (_, []) => {
+            return Err(format!(
+                "perch browser {verb} needs more: {}",
+                crate::agent_cli::verb_help("browser")
+                    .and_then(|help| help
+                        .lines()
+                        .find(|line| line
+                            .trim_start()
+                            .starts_with(&format!("perch browser {verb}")))
+                        .map(|line| line.trim().to_string()))
+                    .unwrap_or_else(|| USAGE.to_string())
+            ))
+        }
+        _ => return Err(wrong()),
     }
     Ok((body, file))
 }
@@ -2087,7 +2182,13 @@ fn browser(args: &[String]) -> Result<(), String> {
     } else {
         "browser"
     };
-    let answer = ask(route, body).map_err(|error| older_browser_verb(&verb, error))?;
+    let (status, answer) = ask_status(route, body)?;
+    if let Some(refusal) = browser_refusal_json(status, &answer).filter(|_| as_json) {
+        println!("{refusal}");
+        return Err(answer["error"].as_str().unwrap_or("refused").to_string());
+    }
+    let answer =
+        read_answer(route, status, answer).map_err(|error| older_browser_verb(&verb, error))?;
     if let Some(file) = file {
         let staged = answer["path"]
             .as_str()
@@ -2112,12 +2213,12 @@ fn browser(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// A core that knows `perch browser` but not this verb (`console`, `network`, `pdf`) refuses it by listing the verbs it
+/// A core that knows `perch browser` but not this verb (`console`, `click`, ...) refuses it by listing the verbs it
 /// has; that is said as what it is.
 fn older_browser_verb(verb: &str, error: String) -> String {
     match error.strip_prefix("say what to do: perch browser ") {
         Some(verbs) if !verbs.split('|').any(|known| known == verb) => {
-            format!("this Perch is older than `perch browser {verb}`, so nothing was read: update Perch")
+            format!("this Perch is older than `perch browser {verb}`, so nothing was done: update Perch")
         }
         _ => error,
     }
@@ -3318,6 +3419,112 @@ mod tests {
         }
         assert!(VERBS.contains(&"browser"));
         assert!(verb_help("browser").is_some_and(|help| help.contains("perch browser snapshot")));
+    }
+
+    #[test]
+    fn a_browser_refusal_in_json_keeps_its_code_and_whether_it_may_have_started() {
+        let refused = json!({ "error": "the page moved", "code": "expected_url_mismatch", "mayHaveStarted": false });
+        let printed: Value =
+            serde_json::from_str(&browser_refusal_json(409, &refused).unwrap()).unwrap();
+        assert_eq!(printed["code"], "expected_url_mismatch");
+        assert_eq!(printed["mayHaveStarted"], false);
+        assert_eq!(browser_refusal_json(200, &json!({ "code": "x" })), None);
+        // An older core's bare refusal has no code: the text is what is said.
+        assert_eq!(browser_refusal_json(404, &Value::Null), None);
+    }
+
+    #[test]
+    fn browser_actions_parse_their_refs_texts_and_flags() {
+        let args = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let ok = |words: &[&str]| parse_browser(&args(words)).unwrap().0;
+        assert_eq!(
+            ok(&["click", "e3", "--expect-url", "http://localhost:3000/"]),
+            json!({ "verb": "click", "ref": "e3", "expectUrl": "http://localhost:3000/" })
+        );
+        assert_eq!(
+            ok(&["fill", "e3", "hello world", "--page", "p0a1b2c3d"]),
+            json!({ "verb": "fill", "ref": "e3", "text": "hello world", "page": "p0a1b2c3d" })
+        );
+        assert_eq!(
+            ok(&["fill", "e3", ""]),
+            json!({ "verb": "fill", "ref": "e3", "text": "" })
+        );
+        assert_eq!(ok(&["type", "hi"]), json!({ "verb": "type", "text": "hi" }));
+        assert_eq!(
+            ok(&["type", "e2", "hi"]),
+            json!({ "verb": "type", "ref": "e2", "text": "hi" })
+        );
+        assert_eq!(
+            ok(&["type", "--", "--not-a-flag"]),
+            json!({ "verb": "type", "text": "--not-a-flag" })
+        );
+        assert_eq!(
+            ok(&["press", "Enter"]),
+            json!({ "verb": "press", "key": "Enter" })
+        );
+        assert_eq!(
+            ok(&["press", "e2", "Shift+Tab"]),
+            json!({ "verb": "press", "ref": "e2", "key": "Shift+Tab" })
+        );
+        assert_eq!(
+            ok(&["select", "e4", "a", "Bee"]),
+            json!({ "verb": "select", "ref": "e4", "values": ["a", "Bee"] })
+        );
+        assert_eq!(
+            ok(&["scroll", "--direction", "down", "--pixels", "300"]),
+            json!({ "verb": "scroll", "direction": "down", "pixels": 300 })
+        );
+        assert_eq!(
+            ok(&["goto", "https://example.com/"]),
+            json!({ "verb": "goto", "url": "https://example.com/" })
+        );
+        assert_eq!(
+            ok(&["open", "http://localhost:3000/"]),
+            json!({ "verb": "open", "url": "http://localhost:3000/" })
+        );
+        assert_eq!(ok(&["back"]), json!({ "verb": "back" }));
+        assert_eq!(
+            ok(&[
+                "wait",
+                "--shown",
+                "--timeout",
+                "5000",
+                "--page",
+                "p0a1b2c3d"
+            ]),
+            json!({ "verb": "wait", "shown": true, "timeout": 5000, "page": "p0a1b2c3d" })
+        );
+        let upload = ok(&["upload", "--element", "e5", "fixtures/a.txt"]);
+        assert_eq!(upload["element"], "e5");
+        let file = upload["file"].as_str().unwrap();
+        assert!(
+            file.starts_with('/') && file.ends_with("/fixtures/a.txt"),
+            "{file}"
+        );
+        for bad in [
+            &["click"][..],
+            &["click", "e1", "e2"],
+            &["fill", "e1"],
+            &["goto"],
+            &["back", "now"],
+            &["select", "e1"],
+            &["upload", "--element", "e1"],
+            &["click", "e1", "--force"],
+            &["eval", "1"],
+        ] {
+            assert!(parse_browser(&args(bad)).is_err(), "{bad:?}");
+        }
+        assert!(parse_browser(&args(&["goto"]))
+            .unwrap_err()
+            .contains("perch browser goto <url>"));
+        for verb in [
+            "open", "goto", "click", "fill", "type", "press", "select", "upload", "wait",
+        ] {
+            assert!(
+                crate::guide::all_commands().contains(&format!("perch browser {verb}")),
+                "{verb}"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,28 @@
+# Review of browser phase 2, round 4 (lead), pi openai-codex/gpt-6.2-sol, high
+
+1. **Blocker — A local agent can approve its own card.** `crates/perch-core/src/server/agent_consent.rs:39` treats any authenticated non-phone connection that subscribes to consent as a person. The core used by the native app publishes its UI credential in same-user-readable `core.json` (`crates/perch-core/src/server/mod.rs:1146`). An unsandboxed agent can authenticate as a viewer, receive its own pending card, and approve it without a click. Keeping the card out of the mod SDK does not protect this path.
+
+2. **Blocker — Stop does not cancel an action already handed to the window.** `crates/perch-core/src/server/browser_agent.rs:1044` checks the grant and token before enqueueing, but `crates/perch-native/src/workspace/browsing.rs:241` executes the queued command without checking either. A click or upload can still run if Stop or token revocation lands after enqueueing but before WebKit evaluates the script. A fresh site grant can also revive a quiet-retry upload approved before Stop: the retry checks current grant membership, not whether that upload’s approval was revoked. The tests at `crates/perch-core/src/server/browser_agent.rs:2136` and `:2166` only stop commands that have already answered `person_is_using_page`.
+
+3. **Blocker — A new `open` can execute after the run ends.** `crates/perch-core/src/server/browser_agent.rs:1205` waits for consent, then sends `BrowserAgentOpen` and adds the tab without rechecking the token or grant. If the run ends while the card is pending and the person clicks Allow before the sweep, the waiting request can still open the page. The per-send liveness test covers `click`, not this dispatch path.
+
+4. **Blocker — Back and Forward bypass destination consent.** `crates/perch-core/src/browser_agent_page.js:596` invokes history traversal without checking the destination. If the person goes from a signed-in site to a local page in the same tab, a run granted only local access can send that tab back to the signed-in site. Hiding the destination’s contents in the result does not prevent the navigation or the resumed page’s scripts from running.
+
+5. **Blocker — A page can still take the terminal’s keyboard.** `crates/perch-native/src/browser/mod.rs:712` only arms the guard if the page lacks focus when the agent command arrives. If the page has focus then, the person returns to the terminal, and a delayed handler focuses an input, the next terminal key can reach WebKit. Separately, scrolling stamps the page and clears an armed guard without giving the page keyboard focus (`crates/perch-native/src/browser/keys.rs:218`). The WebKit probe starts with the guard armed and explicitly expects WebKit to become first responder; it does not catch either case (`crates/perch-native/tests/browser_webkit.rs:1013`).
+
+6. **Blocker — Pictures can disclose protected fields and ungranted frames.** `crates/perch-core/src/browser_agent_page.js:340` and `:361` only descend into open shadow roots. A visible one-time-code input or cross-origin iframe inside a closed shadow root is still rendered in a screenshot or PDF, but neither guard counts it. The core accepts the resulting zero counts.
+
+7. **Important — Upload approval does not identify the file the person is approving.** `crates/perch-core/src/server/browser_agent.rs:949` reads an agent-supplied path before either approval, and `:971` passes only its basename to the card. If `examples/report.csv` and `private/report.csv` both exist, the person sees the same card for either and can approve the private copy believing it was the example. Workspace confinement does not distinguish the two.
+
+8. **Important — `type` can write after the page moves or the field becomes protected.** `crates/perch-core/src/browser_agent_page.js:502` checks the field once, and `:508` checks for navigation only at the start of a later character. A `keydown` or `beforeinput` handler can change the route or mark the input as a one-time-code field before the value is written. A one-character command can then report success despite `--expect-url`. Independently, `select` changes a protected card-expiry select on a nonlocal page without checking `secretOk` (`:556`).
+
+9. **Important — A downgrade can reopen an agent tab in the person’s data store.** `crates/perch-native/src/browser/mod.rs:329` persists agent-tab URLs in the same browser-state file that `main` restores. After an agent opens a site, restarting with the older native client can reload that saved tab in its default, signed-in WebKit store. Gating `browser.agent.open` does not gate restoration; the cookie probe only compares two views created by the new client.
+
+10. **Important — Action effects can return newly read page content after Stop.** `crates/perch-core/src/server/browser_agent.rs:1143` captures the grants before requesting a follow-up snapshot, then filters the answer against that old set at `:1173`. If Stop lands while that snapshot is in flight, changed lines still reach the agent. The fresh grant check at `:1096` only suppresses the top-level URL and title, not those lines.
+
+11. **Nit — Consent sends are not gated on the current core connection.** `crates/perch-native/src/client.rs:2036` sends queued frames without checking the current peer’s consent capability. After reconnecting to a `main`-era core, grants or cards retained in the window can still enable Stop and send a frame the older core does not support. The frame test checks serialization, not reconnect behavior.
+
+VERDICT: REQUEST_CHANGES
+[stderr]
+
+Shell cwd was reset to /Users/hwiii/Github/perch

@@ -147,6 +147,9 @@ impl Workspace {
     /// history once per change, a new address counting as a visit (the web's `recordPage`).
     pub fn page_event(&mut self, key: &str, event: PageEvent, cx: &mut Context<Self>) {
         if let PageEvent::Answer { request, result } = event {
+            if let Some(pages) = &self.browsing.pages {
+                pages.borrow_mut().keep_keyboard_out();
+            }
             if request.starts_with(crate::browser::design::REQUEST) {
                 self.design_answered(key, &request, result, cx);
                 return;
@@ -195,6 +198,10 @@ impl Workspace {
         let Some(pages) = self.pages_in(window, cx) else {
             return;
         };
+        for (key, (_, url)) in &self.consent.opened {
+            pages.borrow_mut().ensure(key, url);
+        }
+        pages.borrow_mut().keep_keyboard_out();
         pages.borrow_mut().begin_frame();
         pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
         pages.borrow_mut().window_active(window.is_window_active());
@@ -242,22 +249,55 @@ impl Workspace {
             request_id,
             key,
             verb,
-            script,
+            args,
+            session_id,
             ..
         } = message
         else {
-            return;
+            return self.on_agent_consent(message, cx);
         };
-        let refused = match &self.browsing.pages {
-            Some(pages) => pages
-                .borrow_mut()
-                .command(key, request_id, verb, script.as_deref())
-                .err(),
-            None => Some("no_page"),
+        // Stopped here (this window's Stop, or the session's grants gone) after the core sent it: nothing runs.
+        let stopped = session_id
+            .as_ref()
+            .is_some_and(|session| self.consent.stopped.contains(session));
+        // This window's own say, whatever the core says: what the person allowed in it, for the page as it shows it.
+        let permitted = self.browsing.pages.as_ref().map(|pages| {
+            let pages = pages.borrow();
+            let url = pages.url(key);
+            let (back, forward) = pages.history(key);
+            let destination = match verb.as_str() {
+                "goto" => args["call"]["url"].as_str().map(str::to_string),
+                "back" => back,
+                "forward" => forward,
+                _ => None,
+            };
+            self.consent
+                .permits(session_id.as_deref(), verb, &url, destination.as_deref())
+                .map(|()| url)
+        });
+        let now = match (&self.browsing.pages, permitted) {
+            _ if stopped => Err("stopped".to_string()),
+            (Some(pages), Some(Ok(url))) => {
+                let ran = pages
+                    .borrow_mut()
+                    .agent_command(key, request_id, verb, args)
+                    .map_err(String::from);
+                if ran.is_ok() && verb == "upload" {
+                    if let Some(session) = session_id {
+                        self.consent.uploaded(session, &url);
+                    }
+                }
+                ran
+            }
+            (Some(_), Some(Err(code))) => Err(code.to_string()),
+            _ => Err("no_page".into()),
         };
-        if let Some(code) = refused {
-            let frame = crate::client::browser_result_frame(request_id, Err(code.into()));
-            self.send_to_core(frame, cx);
+        // A refusal is answered at once; the rest when the page answers.
+        if let Err(code) = now {
+            self.send_to_core(
+                crate::client::browser_result_frame(request_id, Err(code)),
+                cx,
+            );
         }
     }
 
@@ -550,7 +590,24 @@ impl Workspace {
                 .unwrap_or_else(|| b.drawer_open(&workspace));
             drawer_key(&id)
         };
-        Some(self.page_with_toolbar(&pages, &key, cx))
+        // The agent bar sits above the page in the flow, as on a tab's page.
+        let url = pages.borrow().meta(&key).url;
+        let tokens = self.tokens(cx);
+        let bar = self.agent_bar_view(&key, &workspace, &url, &tokens, cx);
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.page_with_toolbar(&pages, &key, cx)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn look(&self, cx: &App) -> Look {
@@ -669,6 +726,11 @@ impl Workspace {
         }
         let pages = self.browsing.pages.clone()?;
         let target = id.to_string();
+        let url = pages.borrow().meta(id).url;
+        let tokens = self.tokens(cx);
+        // The agent bar sits above the page in the flow: the page's native view never covers it.
+        let workspace = id.split_once('\n').map_or("", |(w, _)| w);
+        let bar = self.agent_bar_view(id, workspace, &url, &tokens, cx);
         Some(
             div()
                 .id(format!("pane-{id}"))
@@ -676,12 +738,20 @@ impl Workspace {
                 .overflow_hidden()
                 .rounded_md()
                 .border_1()
-                .border_color(self.tokens(cx).pane_frame(focused))
+                .border_color(tokens.pane_frame(focused))
+                .flex()
+                .flex_col()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.focus_pane(&target, cx)),
                 )
-                .child(self.page_with_toolbar(&pages, id, cx))
+                .children(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.page_with_toolbar(&pages, id, cx)),
+                )
                 .into_any_element(),
         )
     }

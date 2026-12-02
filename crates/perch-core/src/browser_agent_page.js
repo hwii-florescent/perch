@@ -1,16 +1,17 @@
 // The one Perch script a browser page runs (DECISIONS 2026-11-30), in the isolated WebKit content world
 // `perch-agent`: the page can neither see its globals nor call it, and it has no message handler to reach Perch.
 // The core (`browser_agent.rs`) sends it with every command and checks, bounds and labels what it returns; this
-// script only reads. It never reads `document.cookie`, storage, or the value of a password, hidden, card or
-// one-time-code field.
+// script reads, and acts only for `act` (the core asked the person first). It never reads `document.cookie`, storage,
+// or the value of a password, hidden, card or one-time-code field, and types into one only on a local page.
 //
 // Refs: a `WeakMap` from node to `e<n>` in this world, so a node keeps its ref across snapshots for as long as it
 // exists. A new document starts a new world global, so refs start fresh with it; `doc` names the document, and a
 // ref from an earlier one answers `navigated`.
 //
 // The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network", doc?, within?,
-// depth?, interactive?, element?, whole? }, or for the person's own Design mode picker (`browser_notes::picker_script`,
-// never an agent's verb) { verb: "point", x, y } | { verb: "focusable", element?, back? } | { verb: "details", element }.
+// depth?, interactive?, element?, whole? }, { verb: "where" }, { verb: "act", action, ref?, ... } (`action_script`), or
+// for the person's own Design mode picker (`browser_notes::picker_script`, never an agent's verb)
+// { verb: "point", x, y } | { verb: "focusable", element?, back? } | { verb: "details", element }.
 // The answer is a JSON string: { ok, doc, url, title, ... } or { ok: false, error }.
 (function (request) {
   "use strict";
@@ -333,8 +334,9 @@
 
   // Frames whose document this page cannot read (another origin, or none at all) that show inside `area`: a
   // picture of them would show another site. Readable frames are searched in turn, whatever their position.
-  // ponytail: a frame or secret field inside a closed shadow root is out of any script's reach and not counted, here
-  // or in `secretFields`; only WebKit's own trees (private API) would see them.
+  // A frame or secret field inside a closed shadow root is out of any script's reach and not counted, here or in
+  // `secretFields`, and no script can tell reliably that a page has one: so every picture or PDF of a page that is not
+  // local waits for the person's Allow for that site (`Class::Pictures`).
   function foreignFrames(doc, area) {
     let count = 0;
     const visit = (root) => {
@@ -378,6 +380,258 @@
     visit(doc);
     return count;
   }
+
+  // Console errors the capture script kept (it keeps the latest, so this can fall when old ones go).
+  // ponytail: counted from the ring; a running total in `capture.js` would never fall.
+  function consoleErrors() {
+    const kept = Object.getOwnPropertyDescriptor(globalThis, "__perchCapture");
+    if (!kept || !kept.value) return undefined;
+    return kept.value.console.entries.filter((e) => ["error", "exception", "rejection"].includes(e.level)).length;
+  }
+  const where = () => ({ doc: state.doc, url: location.href, title: document.title, ready: document.readyState,
+    errors: consoleErrors() });
+  if (request.verb === "where") return reply(Object.assign({ ok: true }, where()));
+
+  // One action by ref, with the DOM's own events (`synthetic`: a page that checks `isTrusted` may ignore them).
+  // Nothing here calls `focus()`: WebKit hands the page the window's keyboard when a script focuses an element
+  // (measured), and the person's keyboard stays where it is. `focus` and Tab move an agent's own focus, kept in this
+  // world for the document, with the focus events a real move fires; `type` and `press` without a ref go to it.
+  // A navigation checks where the page is and goes in the same step.
+  function act() {
+    const before = where();
+    const refuse = (error) => reply({ ok: false, error, mayHaveStarted: false });
+    const bare = (url) => String(url).split("#")[0];
+    if (request.origin && location.origin !== request.origin) return refuse("origin_changed");
+    if (request.expectHref && bare(location.href) !== bare(request.expectHref)) return refuse("expected_url_mismatch");
+    let el = null;
+    if (request.ref) {
+      const found = lookup(String(request.ref));
+      if (found.error) return refuse(found.error);
+      el = found.node;
+    }
+    const done = (emulated) => reply({ ok: true, synthetic: true, before, emulated });
+    const view = document.defaultView;
+    const center = (node) => {
+      const b = node.getBoundingClientRect();
+      return { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 };
+    };
+    const mouse = (node, type) => {
+      const Kind = type.startsWith("pointer") ? view.PointerEvent || view.MouseEvent : view.MouseEvent;
+      node.dispatchEvent(new Kind(type, Object.assign({ bubbles: !type.endsWith("enter"), cancelable: true,
+        composed: true, view, button: 0, buttons: type.endsWith("down") ? 1 : 0 }, center(node))));
+    };
+    const fire = (node, type, init) => node.dispatchEvent(type === "input" || type === "beforeinput"
+      ? new view.InputEvent(type, Object.assign({ bubbles: true, cancelable: type === "beforeinput", composed: true }, init))
+      : new view.Event(type, { bubbles: true }));
+    const disabled = (node) => node.disabled === true || node.getAttribute("aria-disabled") === "true";
+    const fileInput = (node) => node && node.localName === "input" && (node.type || "").toLowerCase() === "file";
+    const editable = (node) => {
+      if (!node || node.nodeType !== 1) return false;
+      if (node.isContentEditable) return true;
+      if (node.localName === "textarea") return !node.readOnly && !node.disabled;
+      return node.localName === "input" && !node.readOnly && !node.disabled &&
+        !["checkbox", "radio", "file", "button", "submit", "reset", "image", "range", "color", "hidden"]
+          .includes((node.type || "").toLowerCase());
+    };
+    const setValue = (node, value) => {
+      const proto = node.localName === "textarea" ? view.HTMLTextAreaElement.prototype : view.HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(node, value);
+    };
+    // Text into a field at its caret, as typing would put it.
+    const insert = (node, text) => {
+      if (node.isContentEditable) {
+        // No caret without focus: the text goes at the end, as an input event says.
+        node.append(text);
+        fire(node, "input", { inputType: "insertText", data: text });
+        return;
+      }
+      fire(node, "beforeinput", { inputType: "insertText", data: text });
+      let start = node.value.length, end = start;
+      try { start = node.selectionStart ?? start; end = node.selectionEnd ?? end; } catch (e) { /* no caret (email) */ }
+      setValue(node, node.value.slice(0, start) + text + node.value.slice(end));
+      try { node.setSelectionRange(start + text.length, start + text.length); } catch (e) { /* no caret */ }
+      fire(node, "input", { inputType: "insertText", data: text });
+    };
+    const key = (node, type, name, mods) => node.dispatchEvent(new view.KeyboardEvent(type, Object.assign({ key: name,
+      bubbles: true, cancelable: true, composed: true }, mods)));
+    const focusable = () => Array.from(document.querySelectorAll(
+      "a[href],button,input,select,textarea,[tabindex],[contenteditable='true']"))
+      .filter((n) => !disabled(n) && n.tabIndex >= 0 && n.getClientRects().length);
+    const kept = state.agentFocus && state.agentFocus.deref();
+    const focused = kept && kept.isConnected ? kept : document.activeElement;
+    const target = el || focused;
+    const moveFocus = (next) => {
+      if (focused && focused !== next && focused !== document.body) {
+        focused.dispatchEvent(new view.FocusEvent("blur", { relatedTarget: next }));
+        focused.dispatchEvent(new view.FocusEvent("focusout", { bubbles: true, relatedTarget: next }));
+      }
+      state.agentFocus = new WeakRef(next);
+      next.dispatchEvent(new view.FocusEvent("focus", { relatedTarget: focused }));
+      next.dispatchEvent(new view.FocusEvent("focusin", { bubbles: true, relatedTarget: focused }));
+    };
+    const went = () => reply({ ok: true, synthetic: false, before });
+
+    switch (request.action) {
+      case "click": {
+        if (disabled(el)) return refuse("disabled");
+        // A file field, or a label for one (a click inside it activates the field).
+        const label = el.closest("label");
+        if (fileInput(el) || (label && fileInput(label.control))) return refuse("file_chooser");
+        for (const type of ["pointerover", "pointerenter", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup"]) {
+          mouse(el, type);
+        }
+        el.click();
+        return done();
+      }
+      case "hover":
+        for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove"]) mouse(el, type);
+        return done();
+      case "focus":
+        if (disabled(el) || !(el.tabIndex >= 0 || editable(el))) return refuse("not_focusable");
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
+        moveFocus(el);
+        return done("focus");
+      case "fill": {
+        if (!editable(el)) return refuse("not_editable");
+        if (secret(el) && !request.secretOk) return refuse("secret_field");
+        if (el.isContentEditable) {
+          el.textContent = String(request.text);
+          fire(el, "input", { inputType: "insertReplacementText", data: String(request.text) });
+        } else {
+          setValue(el, String(request.text));
+          fire(el, "input", { inputType: "insertReplacementText", data: String(request.text) });
+          fire(el, "change");
+        }
+        return done();
+      }
+      case "type": {
+        if (!target || target === document.body || target === document.documentElement) return refuse("nothing_focused");
+        if (!editable(target)) return refuse("not_editable");
+        if (secret(target) && !request.secretOk) return refuse("secret_field");
+        let emulated;
+        const at = location.href;
+        let typed = 0;
+        // The page's own handlers run on every key: one may send it elsewhere (a single-page route), remove the field
+        // or make it a secret one. Before each key and each write, nothing is typed into what it became.
+        const stop = (error) => reply({ ok: false, error, mayHaveStarted: true, typed });
+        const changed = () => location.href !== at || !target.isConnected ? "navigated"
+          : !editable(target) ? "not_editable" : secret(target) && !request.secretOk ? "secret_field" : null;
+        for (const ch of String(request.text)) {
+          if (typed > 0 && changed()) return stop(changed());
+          typed++;
+          const name = ch === "\n" ? "Enter" : ch;
+          if (!key(target, "keydown", name, {})) continue;
+          if (changed()) return stop(changed());
+          if (ch === "\n" && target.localName === "input") {
+            if (target.form) { target.form.requestSubmit(); emulated = "submit"; }
+          } else {
+            insert(target, ch);
+          }
+          key(target, "keyup", name, {});
+        }
+        if (!target.isContentEditable) fire(target, "change");
+        return done(emulated);
+      }
+      case "press": {
+        // Modifiers, then the key; "+" itself is the key of "+" and "Shift++".
+        const spec = String(request.key);
+        const plus = spec === "+" || spec.endsWith("++");
+        const parts = (plus ? spec.slice(0, -1) : spec).split("+").filter(Boolean);
+        let name = plus ? "+" : parts.pop();
+        if (name === "Space") name = " ";
+        const mods = { shiftKey: parts.includes("Shift"), ctrlKey: parts.includes("Control"), altKey: parts.includes("Alt"),
+          metaKey: parts.includes("Meta") };
+        const node = target || document.body;
+        const plain = !mods.ctrlKey && !mods.metaKey && !mods.altKey;
+        // On a page that is not local, a secret field hears no key but Tab, which only moves on.
+        if (secret(node) && !request.secretOk && !(plain && name === "Tab")) return refuse("secret_field");
+        let emulated;
+        if (key(node, "keydown", name, mods)) {
+          if (plain && name === "Enter" && node.localName === "input" && node.form) {
+            node.form.requestSubmit(); emulated = "submit";
+          } else if (plain && (name === "Enter" || name === " ") && ["button", "a", "summary"].includes(node.localName)) {
+            node.click(); emulated = "click";
+          } else if (plain && name === "Tab") {
+            const all = focusable();
+            const at = all.indexOf(node);
+            const next = at < 0 ? all[mods.shiftKey ? all.length - 1 : 0]
+              : all[(at + (mods.shiftKey ? all.length - 1 : 1)) % all.length];
+            if (next) { moveFocus(next); emulated = "focus"; }
+          } else if (plain && name === "Backspace" && editable(node) && !node.isContentEditable && node.value) {
+            setValue(node, node.value.slice(0, -1)); fire(node, "input", { inputType: "deleteContentBackward" });
+            emulated = "delete";
+          } else if (plain && [...name].length === 1 && editable(node)) {
+            insert(node, mods.shiftKey ? name.toUpperCase() : name); emulated = "insert";
+          }
+        }
+        key(node, "keyup", name, mods);
+        return done(emulated);
+      }
+      case "select": {
+        if (el.localName !== "select") return refuse("not_a_select");
+        if (disabled(el)) return refuse("disabled");
+        if (secret(el) && !request.secretOk) return refuse("secret_field");
+        const values = (request.values || []).map(String);
+        if (!el.multiple && values.length !== 1) return refuse("no_option");
+        const options = Array.from(el.options);
+        const chosen = values.map((v) => options.find((o) => o.value === v) || options.find((o) => o.label.trim() === v.trim()));
+        if (chosen.some((o) => !o || o.disabled)) return refuse("no_option");
+        for (const option of options) option.selected = chosen.includes(option);
+        fire(el, "input"); fire(el, "change");
+        return done();
+      }
+      case "check": case "uncheck": {
+        const want = request.action === "check";
+        const native = el.localName === "input" && ["checkbox", "radio"].includes((el.type || "").toLowerCase());
+        const role = (el.getAttribute("role") || "").toLowerCase();
+        if (!native && !["checkbox", "switch", "radio", "menuitemcheckbox"].includes(role)) return refuse("not_checkable");
+        if (!want && ((native && el.type.toLowerCase() === "radio") || role === "radio")) return refuse("not_checkable");
+        if (disabled(el)) return refuse("disabled");
+        const checked = native ? el.checked : el.getAttribute("aria-checked") === "true";
+        if (checked !== want) el.click();
+        return done();
+      }
+      case "scroll": {
+        if (!request.direction) { el.scrollIntoView({ block: "center", inline: "nearest" }); return done(); }
+        const scroller = el || document.scrollingElement || document.documentElement;
+        const across = request.direction === "left" || request.direction === "right";
+        const step = request.pixels || Math.round((across ? innerWidth : innerHeight) * 0.8);
+        const sign = request.direction === "up" || request.direction === "left" ? -1 : 1;
+        scroller.scrollBy(across ? { left: sign * step } : { top: sign * step });
+        return done();
+      }
+      case "goto": {
+        let url;
+        try { url = new URL(String(request.url)); } catch (e) { return refuse("bad_request"); }
+        if (url.protocol !== "http:" && url.protocol !== "https:") return refuse("bad_request");
+        if (url.origin !== request.destination) return refuse("bad_request");
+        location.assign(url.href);
+        return went();
+      }
+      case "back": history.back(); return went();
+      case "forward": history.forward(); return went();
+      case "reload": location.reload(); return went();
+      case "upload": {
+        if (!fileInput(el)) return refuse("not_a_file_input");
+        if (disabled(el)) return refuse("disabled");
+        const file = request.file || {};
+        const raw = atob(String(file.data || ""));
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        const transfer = new view.DataTransfer();
+        transfer.items.add(new view.File([bytes], String(file.name || "file"), { type: String(file.type || "") }));
+        el.files = transfer.files;
+        fire(el, "input"); fire(el, "change");
+        return done();
+      }
+    }
+    return refuse("bad_request");
+  }
+  if (request.verb === "act") return act();
+
+  // A read the window pinned to the site it showed (`at`; "null" for none): a page that went elsewhere since, a
+  // redirect the window has not seen yet, is not read.
+  if (typeof request.at === "string" && location.origin !== request.at) return fail("origin_changed");
 
   // What the capture script (`browser_agent/capture.js`) kept in this same world since the document started; a window
   // that runs none (an older Perch) has nothing.
