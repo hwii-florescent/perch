@@ -13,6 +13,37 @@ use perch_core::source_control::{DiffFile, DiffHunk, DiffLine, DiffLineKind, Dif
 use std::collections::HashMap;
 use std::ops::Range;
 
+/// Why a file shows no lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// Listed without its patch (the comparison was too large to read whole); it is read as it comes into view.
+    Loading,
+    /// Its own patch is past the core's bound.
+    TooLarge,
+    /// Its own read failed.
+    Unreadable,
+}
+
+impl Note {
+    pub fn text(self) -> &'static str {
+        match self {
+            Note::Loading => "Loading…",
+            Note::TooLarge => "Too large to show",
+            Note::Unreadable => "Could not be read",
+        }
+    }
+}
+
+/// Whether `path` is a picture the review shows before and after (PNG, JPEG, GIF, WebP, SVG).
+pub fn is_image(path: &str) -> bool {
+    perch_core::source_control::image_type(path).is_some()
+}
+
+/// A binary file that is not a picture: one line (its header) at the end of the diff.
+pub fn binary_row(file: &DiffFile) -> bool {
+    file.is_binary && !is_image(file_path(file))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     /// File `file`'s header (path, status, Ask agent).
@@ -44,8 +75,10 @@ pub enum Row {
         number: u32,
         comments: Vec<usize>,
     },
-    /// File `file` is binary: a note in place of its hunks.
-    Binary { file: usize },
+    /// File `file` has no lines to show: one quiet line says why.
+    Note { file: usize, note: Note },
+    /// File `file` is a picture: its before and after, side by side.
+    Images { file: usize },
     /// "N unmodified lines": the lines of file `file` the diff leaves out before the hunk that follows.
     Gap { file: usize, lines: u32 },
 }
@@ -59,7 +92,8 @@ impl Row {
             | Row::Line { file, .. }
             | Row::Pair { file, .. }
             | Row::Thread { file, .. }
-            | Row::Binary { file }
+            | Row::Note { file, .. }
+            | Row::Images { file }
             | Row::Gap { file, .. } => *file,
         }
     }
@@ -326,14 +360,34 @@ pub fn build(
         counts: vec![(0, 0); diff.files.len()],
         ..Rows::default()
     };
-    for (fi, file) in diff.files.iter().enumerate() {
+    // Binaries that are not pictures go last, as one line each.
+    let order = (0..diff.files.len())
+        .filter(|&fi| !binary_row(&diff.files[fi]))
+        .chain((0..diff.files.len()).filter(|&fi| binary_row(&diff.files[fi])));
+    for fi in order {
+        let file = &diff.files[fi];
         if shown.is_some_and(|p| file_path(file) != p) {
             continue;
         }
         out.rows.push(Row::File { file: fi });
-        if file.is_binary {
-            out.rows.push(Row::Binary { file: fi });
+        if binary_row(file) {
             continue;
+        }
+        let note = if diff.unreadable.iter().any(|p| p == file_path(file)) {
+            Some(Note::Unreadable)
+        } else if file.deferred {
+            Some(Note::Loading)
+        } else if file.too_large {
+            Some(Note::TooLarge)
+        } else {
+            None
+        };
+        if let Some(note) = note {
+            out.rows.push(Row::Note { file: fi, note });
+            continue;
+        }
+        if is_image(file_path(file)) {
+            out.rows.push(Row::Images { file: fi });
         }
         // The comments on `line`, which `side` of the file it is on.
         let on = |line: &DiffLine| -> Vec<usize> {
@@ -471,6 +525,10 @@ mod tests {
             new_path: Some(path.into()),
             status: DiffFileStatus::Modified,
             is_binary: binary,
+            deferred: false,
+            too_large: false,
+            old_size: None,
+            new_size: None,
             hunks: if binary {
                 vec![]
             } else {
@@ -504,6 +562,7 @@ mod tests {
             truncated: false,
             source_revision: Some("rev".into()),
             source_revisions: None,
+            unreadable: vec![],
         }
     }
 
@@ -574,9 +633,71 @@ mod tests {
     }
 
     #[test]
-    fn binary_file_is_one_note_row() {
-        let rows = build(&diff(vec![file("img.png", true)]), &[], None, false).rows;
-        assert_eq!(rows, vec![Row::File { file: 0 }, Row::Binary { file: 0 }]);
+    fn pictures_show_both_sides_and_other_binaries_are_one_line_at_the_end() {
+        let rows = build(
+            &diff(vec![
+                file("font.woff", true),
+                file("a.rs", false),
+                file("img.png", true),
+            ]),
+            &[],
+            None,
+            false,
+        )
+        .rows;
+        let files: Vec<&Row> = rows
+            .iter()
+            .filter(|r| matches!(r, Row::File { .. } | Row::Images { .. }))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                &Row::File { file: 1 },
+                &Row::File { file: 2 },
+                &Row::Images { file: 2 },
+                &Row::File { file: 0 },
+            ]
+        );
+        assert_eq!(
+            rows.last(),
+            Some(&Row::File { file: 0 }),
+            "the binary is its header alone, last"
+        );
+    }
+
+    #[test]
+    fn a_file_without_its_lines_says_why_in_one_row() {
+        let mut later = file("later.rs", false);
+        later.hunks.clear();
+        later.deferred = true;
+        let mut huge = file("huge.rs", false);
+        huge.hunks.clear();
+        huge.too_large = true;
+        let mut lost = file("lost.rs", false);
+        lost.hunks.clear();
+        let mut d = diff(vec![later, huge, lost]);
+        d.unreadable = vec!["lost.rs".into()];
+        let rows = build(&d, &[], None, false).rows;
+        assert_eq!(
+            rows,
+            vec![
+                Row::File { file: 0 },
+                Row::Note {
+                    file: 0,
+                    note: Note::Loading
+                },
+                Row::File { file: 1 },
+                Row::Note {
+                    file: 1,
+                    note: Note::TooLarge
+                },
+                Row::File { file: 2 },
+                Row::Note {
+                    file: 2,
+                    note: Note::Unreadable
+                },
+            ]
+        );
     }
 
     #[test]

@@ -299,6 +299,28 @@ impl Core {
         )
     }
 
+    /// `GET {base}git-blob?workspaceId=&target=&path=&side=`: one side of a changed picture in a comparison (`target`,
+    /// the `DiffTarget` as JSON). Blocking: call it off the UI thread.
+    pub fn fetch_git_blob(
+        &self,
+        workspace_id: &str,
+        target: &str,
+        path: &str,
+        side: &str,
+        max: u64,
+    ) -> Result<Vec<u8>> {
+        self.get(
+            &format!(
+                "git-blob?workspaceId={}&target={}&path={}&side={}",
+                percent_encode(workspace_id),
+                percent_encode(target),
+                percent_encode(path),
+                percent_encode(side)
+            ),
+            max,
+        )
+    }
+
     /// `GET {base}upload?path=`: the picture the core staged at `path` (an attachment's copy or a pasted one,
     /// the only places it reads), for a message's thumbnail. Blocking: call it off the UI thread.
     pub fn fetch_picture(&self, path: &str, max: u64) -> Result<Vec<u8>> {

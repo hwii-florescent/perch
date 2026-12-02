@@ -18,7 +18,7 @@ import { getRelayDiagnostics, reportConnection } from "./diagnostics";
 const LINK_KEY = "perch.relay.link";
 const tokenKey = (room: string) => `perch.relay.token.${room}`;
 /** The routes `host.rs` will carry; the same set, by name under the base path. */
-const ROUTES = new Set(["pair", "ws", "workspace-file", "clipboard-image", "upload", "visual", "diagram", "mods/package", "mods/data"]);
+const ROUTES = new Set(["pair", "ws", "workspace-file", "clipboard-image", "upload", "visual", "diagram", "git-blob", "mods/package", "mods/data"]);
 const ROOM = /^[A-Za-z0-9_-]{43}$/;
 
 interface Link {

@@ -528,7 +528,7 @@ a non-loopback Host are remote even from a loopback socket. Real Tailscale Serve
 has not been verified. See `server/phone_access.rs`.
 
 **Nobody is tokenless, loopback included** (`local_ui.rs`, `server::authorize_request`; slice 3a).
-Every data route (`/ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`) needs a paired device's
+Every data route (`/ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`, `git-blob`) needs a paired device's
 token or the core's own **local UI token**, accepted only from this machine (loopback peer,
 loopback Host, no proxy header, no foreign `Origin`); `/agent/*` needs an agent token and nothing
 else. `/pair` stays open by design, and the static app shell stays public so a phone can load the
@@ -560,7 +560,7 @@ is a third way in. The core dials out to a user-deployed Worker and serves each
 phone as an end-to-end sealed session (key in the link fragment, AES-256-GCM,
 nonces and counters bound into every frame). Tunnelled requests reach the same
 router and `/ws` marked `x-perch-relay`, so they are remote and need a paired
-token; only `pair`, `ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`,
+token; only `pair`, `ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`, `diagram`, `git-blob`,
 `mods/package` and `mods/data` are carried (exact match, `ROUTES` in
 `relay/host.rs` and `relay/transport.ts`). The relay's address is the `relayUrl` setting, changed only from
 the computer itself. `relay.json` beside `devices.json` holds its identity.
@@ -1238,7 +1238,10 @@ use the card's title; the banner is still what the agent was shown.
 
 Adding or opening a project runs nothing it carries. Git reads go through
 `source_control::GitService`, which passes `-c core.fsmonitor=false` and, for diffs,
-`--no-ext-diff --no-textconv`; a repository's configured clean filter still runs when Git
+`--no-ext-diff --no-textconv`. A diff past the output bound is never refused whole: its files are listed (`--name-status`,
+`--numstat`, `deferred`) and each is read alone as the review shows it, one still past the bound listed as
+`tooLarge`; a changed picture's two sides are served by `GET git-blob` (local workspaces, image types only, the
+workspace-file sandbox headers). A repository's configured clean filter still runs when Git
 compares worktree content (git-lfs depends on it), which is an open decision. A link a program
 printed (terminal, agent chat, Markdown) opens a local file inside Perch (its file tab, never the browser
 tab) or shows it in Finder, never with its default app, so no kind of file is refused or launched

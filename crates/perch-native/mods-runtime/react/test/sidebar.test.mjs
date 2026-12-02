@@ -189,7 +189,10 @@ test("the organize menu opens in the overlay layer and switches the view", NEEDS
     assert.equal(menu.style.position, "absolute");
     assert.ok(handle.description.document_events.includes("mouse_down"), "an outside press closes it: the host reports presses");
     const item = (testId) => menu.children.find((child) => child.meta?.attrs["data-testid"] === testId);
-    assert.equal(item("workspace-organize-project").children[0].text, "✓ By project");
+    // The chosen view's row: its label, then its check at the right end (`MenuCheckItem`).
+    const texts = (node) => (node.text !== undefined ? [node.text] : (node.children ?? []).flatMap(texts));
+    assert.deepEqual(texts(item("workspace-organize-project")), ["By project", "✓"]);
+    assert.deepEqual(texts(item("workspace-organize-status")).includes("✓"), false);
     handle.click(item("workspace-organize-status").id);
     assert.equal(handle.description.overlays.length, 0, "choosing closes the menu");
     assert.equal(find(handle, "overview-title").text(), "Sessions");

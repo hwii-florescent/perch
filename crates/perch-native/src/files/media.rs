@@ -62,6 +62,18 @@ pub trait Fetch: Send + Sync {
     fn fetch_diagram(&self, _lang: &str, _light: bool, _source: &str) -> anyhow::Result<Vec<u8>> {
         anyhow::bail!("this source draws no diagrams")
     }
+    /// One side (`old` or `new`) of a changed picture in a comparison (`target`, the `DiffTarget` as JSON),
+    /// `GET git-blob`.
+    fn fetch_git_blob(
+        &self,
+        _workspace_id: &str,
+        _target: &str,
+        _path: &str,
+        _side: &str,
+        _max: u64,
+    ) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("this source reads no comparisons")
+    }
 }
 
 impl Fetch for Core {
@@ -73,6 +85,16 @@ impl Fetch for Core {
     }
     fn fetch_diagram(&self, lang: &str, light: bool, source: &str) -> anyhow::Result<Vec<u8>> {
         self.fetch_diagram(lang, light, source)
+    }
+    fn fetch_git_blob(
+        &self,
+        workspace_id: &str,
+        target: &str,
+        path: &str,
+        side: &str,
+        max: u64,
+    ) -> anyhow::Result<Vec<u8>> {
+        self.fetch_git_blob(workspace_id, target, path, side, max)
     }
 }
 

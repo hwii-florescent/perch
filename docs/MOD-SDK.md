@@ -197,14 +197,14 @@ The command fails when any copy of the current revision failed.
 - The core keeps the last 256 reports and 16 open questions. Past that it drops
   the oldest. A screen's reports go when it disconnects.
 
-## API reference (1.18)
+## API reference (1.19)
 
 The full signatures and field docs are in `perch-sdk.d.ts`; this lists what each
 export is for.
 
 ### `version: string`
 
-This page's SDK version, as semver (`"1.18.0"`). 1.1 added `assetUrl`,
+This page's SDK version, as semver (`"1.19.0"`). 1.1 added `assetUrl`,
 `useInstance` and `useInstanceState`; 1.2 the status bar, tab strip and pane
 header surface; 1.3 navigation (the sidebar); 1.4 resources (the Git review,
 `useResourceState`, and the terminal, layout and focus queries); 1.5 files, the
@@ -227,7 +227,10 @@ the review's diff (`DiffView`). 1.13 adds `tip(label, command)`. 1.14 adds `form
 `useAttachmentPreview(path)` and `NativeUiMessage.attachments`, the pictures a person sent with a message. 1.17 adds
 `ChatVisual` and `NativeUiTranscript.visuals`, the pictures an agent showed with `perch show`. 1.18 adds Design mode:
 the browser toolbar's `design` toggle, the notes tray `stock:browser-notes` (`BrowserNotesProps`), the browser source
-of `ContextSource` and Ask agent's `pictures`.
+of `ContextSource` and Ask agent's `pictures`. 1.19 adds `MenuCheckItem`, a menu row that is on or off with its
+check at the right end, `SelectOption.description` (a short line under an option's label), and the diff's
+`GitDiffFile.deferred`, `tooLarge`, `oldSize` and `newSize` with `loadDiffFile(path)` for a comparison too large
+to read whole.
 
 ### `useKeybindings(): KeybindEntry[]`
 

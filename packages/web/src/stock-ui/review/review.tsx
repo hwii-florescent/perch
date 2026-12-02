@@ -14,7 +14,7 @@ import {
   EllipsisIcon,
   FileIcon,
   GitMarker,
-  menuItemClass,
+  MenuCheckItem,
   menuPanel,
   newId,
   runCommand,
@@ -144,10 +144,7 @@ function MoreMenu({ viewed, total, toggles }: { viewed: number; total: number; t
         <div ref={popover} role="menu" aria-label="View options" data-testid="git-tools" className={cn(menuPanel, "fixed z-[3100] p-1 text-fg")} style={style}>
           {total > 0 && <div className="px-2 pt-1 pb-1.5 text-[0.68rem] text-subtext-0" data-testid="git-viewed-count">{viewed}/{total} viewed</div>}
           {toggles.map((toggle) => (
-            <button key={toggle.label} type="button" role="menuitemcheckbox" aria-checked={toggle.on} className={menuItemClass()} onClick={() => toggle.set(!toggle.on)}>
-              <span className="w-4 shrink-0 text-accent" aria-hidden="true">{toggle.on ? "✓" : ""}</span>
-              {toggle.label}
-            </button>
+            <MenuCheckItem key={toggle.label} checked={toggle.on} onSelect={() => toggle.set(!toggle.on)}>{toggle.label}</MenuCheckItem>
           ))}
         </div>,
         document.body,
@@ -388,15 +385,20 @@ export function isAgentSession(session: ReviewTargetSession): boolean {
   return !!session.agent && session.agent !== "terminal";
 }
 
-/** A session's name in a picker: its title, and its agent unless the title already says it. */
 /** The header's tooltip: the workspace's name and the session review comments go to, never a raw id. */
 export function headerTitle(workspaceName: string | undefined, session?: ReviewTargetSession): string {
   return [workspaceName || "Workspace", session && sessionLabel(session)].filter(Boolean).join(" · ");
 }
 
+const AGENT_NAME: Record<string, string> = { claude: "Claude", codex: "Codex", pi: "Pi", omp: "OMP", opencode: "OpenCode" };
+
+/** A session's name in a picker: its agent first (Claude, Codex, …), then its title unless that is only the agent. */
 export function sessionLabel(session: ReviewTargetSession): string {
-  const agent = session.agent ?? "";
-  return !agent || session.title.toLowerCase().includes(agent.toLowerCase()) ? session.title : `${session.title} · ${agent}`;
+  const id = session.agent && session.agent !== "terminal" ? session.agent : "";
+  const agent = AGENT_NAME[id] ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : "");
+  const title = session.title.trim();
+  if (!agent) return title;
+  return !title || title.toLowerCase() === agent.toLowerCase() || title.toLowerCase() === id ? agent : `${agent} · ${title}`;
 }
 
 /** The file filter's "all" entry. The rail lists every changed path, but the working tree's diff leaves out a path
@@ -674,6 +676,8 @@ function placementLabel(comment: ReviewComment, diff: GitDiffSnapshot | null): s
   if (!diff) return "Not shown in this diff";
   if (targetKey(comment.base) !== targetKey(diff.target)) return `Different target · ${targetLabel(comment.base)}`;
   if (!anchorMatchesComment(comment)) return "Anchor metadata needs review";
+  // A file listed without its patch has no revision of its own until it is read.
+  if (diff.files.some((file) => file.deferred && filePathForSide(file, comment.side) === comment.path)) return "Shown when its file is read";
   const revision = sourceRevisionFor(diff, comment.path, comment.side);
   if (!revision) return "Source revision unavailable";
   if (comment.baseRevision !== revision) return "Source changed since comment";
@@ -1240,13 +1244,13 @@ export function WorkspaceGitReview({
     <label className={cn(TB_FIELD, "shrink-0")} title="Compare">
       <Select className={titled ? TITLE_PICKER : TB_INPUT} testId="git-diff-target" ariaLabel="Compare" value={compareOpen ? "compare" : target.kind === "compare" ? (preset ?? "compare") : target.kind} onChange={chooseTarget}
         options={[
-          { value: "workingTree", label: "Working tree" },
-          { value: "staged", label: "Staged" },
-          { value: "head", label: "HEAD" },
-          { value: "branch", label: branchBase ? `Branch (${branchBase.name} → ${status?.branch || "HEAD"})` : "Branch (no base branch)", disabled: !branchBase },
-          { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot },
-          { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase },
-          { value: "compare", label: "Another ref…" },
+          { value: "workingTree", label: "Working tree", description: "Every change not yet committed" },
+          { value: "staged", label: "Staged", description: "What the next commit will contain" },
+          { value: "head", label: "HEAD", description: "What the last commit changed" },
+          { value: "branch", label: branchBase ? `Branch (${branchBase.name} → ${status?.branch || "HEAD"})` : "Branch (no base branch)", disabled: !branchBase, description: branchBase ? `Everything this branch adds over ${branchBase.name}` : "Everything this branch adds over its base" },
+          { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot, description: "Everything changed since this workspace was opened" },
+          { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase, description: "What the agent changed in its latest turn" },
+          { value: "compare", label: "Another ref…", description: "Compare with a branch, tag or commit you choose" },
         ]} />
     </label>
   );
@@ -1334,11 +1338,11 @@ export function WorkspaceGitReview({
     </aside>
   );
 
-  // Where this review's comments go: in the notes bar, beside Preview packet.
+  // Where this review's notes go: in the notes bar, "Send N notes to [session]", beside Preview.
   const sessionPicker = sessions.length > 0 && (
-    /* The packet is sent to this agent session, only on an explicit Send. */
-    <label className="flex min-w-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0" data-testid="git-session-picker" title="Send review comments to this agent session">
-      <span className="shrink-0">To</span>
+    /* The packet is sent to this agent session, only on an explicit Send after its preview. */
+    <label className="flex min-w-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0" data-testid="git-session-picker" title="The agent session these notes are sent to">
+      <span className="shrink-0">{`Send ${unresolvedCount} note${unresolvedCount === 1 ? "" : "s"} to`}</span>
       <Select ariaLabel="Send to agent session" testId="git-review-session" className="min-w-0 max-w-[12rem] rounded-ui bg-surface-1 px-[0.4rem] py-[0.3rem] text-fg" title={targetSession ? sessionLabel(targetSession) : "Choose a session"} value={selectedSessionId ?? ""} onChange={(value) => setSelectedSessionId(value || undefined)} options={[{ value: "", label: "Choose a session" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))]} />
     </label>
   );
@@ -1514,9 +1518,10 @@ export function WorkspaceGitReview({
             )}
           </div>
 
-          {/* One line until there are notes; with notes it can fold away, so the diff stays the column's one scroller. */}
-          <section className={cn("shrink-0 [border-top:1px_solid_var(--git-border)]", notesShown && "max-h-[40%] overflow-y-auto")} data-testid="git-review-panel">
-            <div className="flex flex-wrap items-center justify-between gap-x-[0.6rem] gap-y-[0.3rem] px-[0.7rem] py-[0.35rem]"><button type="button" className="flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none] disabled:cursor-default" aria-expanded={hasNotes ? notesShown : undefined} disabled={!hasNotes} onClick={() => setNotesOpen(!notesOpen)}>{hasNotes && <span className="text-[0.6rem] text-subtext-0" aria-hidden="true">{notesShown ? "▾" : "▸"}</span>}<strong title="Comments stay attached to their path and core-derived anchor. Stale or orphaned anchors require an explicit correction before sending.">{unresolvedCount ? `${unresolvedCount} unresolved note${unresolvedCount === 1 ? "" : "s"}` : "No unresolved notes"}</strong></button><div className="ml-auto flex min-w-0 items-center gap-[0.6rem]">{sessionPicker}<button type="button" className={BTN_DEFAULT} disabled={!unresolvedCount || batchBusy} onClick={requestBatchPreview} data-testid="git-review-preview">{batchBusy ? "Preparing…" : "Preview packet"}</button></div></div>
+          {/* Nothing until there are notes; with notes one line says what Send does, and the notes can fold away, so
+              the diff stays the column's one scroller. */}
+          {hasNotes && <section className={cn("shrink-0 [border-top:1px_solid_var(--git-border)]", notesShown && "max-h-[40%] overflow-y-auto")} data-testid="git-review-panel">
+            <div className="flex flex-wrap items-center justify-between gap-x-[0.6rem] gap-y-[0.3rem] px-[0.7rem] py-[0.35rem]"><button type="button" className="flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none]" aria-expanded={notesShown} data-testid="git-notes-fold" onClick={() => setNotesOpen(!notesOpen)}><span className="text-[0.6rem] text-subtext-0" aria-hidden="true">{notesShown ? "▾" : "▸"}</span><strong title="Notes stay attached to their path and core-derived anchor. Stale or orphaned anchors require an explicit correction before sending.">Notes</strong></button>{unresolvedCount > 0 && <div className="ml-auto flex min-w-0 items-center gap-[0.6rem]">{sessionPicker}<button type="button" className={BTN_DEFAULT} disabled={batchBusy} title="See exactly what will be sent before sending it" onClick={requestBatchPreview} data-testid="git-review-preview">{batchBusy ? "Preparing…" : sessions.length > 0 ? "Preview" : `Preview ${unresolvedCount} note${unresolvedCount === 1 ? "" : "s"}`}</button></div>}</div>
             {notesShown && <>
             {unplacedComments.length > 0 && (
               <div className="mx-[0.7rem] mb-[0.55rem] rounded-ui bg-[color-mix(in_srgb,var(--surface-1)_42%,transparent)] p-2" data-testid="git-review-list">
@@ -1531,7 +1536,7 @@ export function WorkspaceGitReview({
               </div>
             )}
             {batchPreview && (
-              <div className="mx-[0.7rem] mb-[0.7rem] rounded-ui bg-surface-0 p-[0.55rem]" data-testid="git-review-packet"><div className="flex flex-wrap items-center gap-[0.55rem]"><strong>Packet ready</strong><span className="text-[0.7rem] text-subtext-0">{batchPreview.comments.length} anchored note{batchPreview.comments.length === 1 ? "" : "s"}</span><code className="ml-auto text-[0.62rem] text-subtext-0">{batchPreview.packetId}</code></div><pre className="my-[0.45rem] max-h-[8rem] overflow-auto border p-[0.45rem] text-[0.68rem] text-fg whitespace-pre-wrap [font-family:var(--font-mono)]">{batchPreview.markdown}</pre><div className={COMMENT_ACTIONS}><button type="button" className={CA_BTN} onClick={sendBatch} disabled={batchSending} data-testid="git-review-send">{batchSending ? "Sending…" : targetSession ? `Send to ${targetSession.title}` : "Send one packet"}</button><button type="button" className={CA_BTN} onClick={() => setBatchPreview(null)} disabled={batchSending}>Close preview</button></div></div>
+              <div className="mx-[0.7rem] mb-[0.7rem] rounded-ui bg-surface-0 p-[0.55rem]" data-testid="git-review-packet"><div className="flex flex-wrap items-center gap-[0.55rem]"><strong>Packet ready</strong><span className="text-[0.7rem] text-subtext-0">{batchPreview.comments.length} anchored note{batchPreview.comments.length === 1 ? "" : "s"}</span><code className="ml-auto text-[0.62rem] text-subtext-0">{batchPreview.packetId}</code></div><pre className="my-[0.45rem] max-h-[8rem] overflow-auto border p-[0.45rem] text-[0.68rem] text-fg whitespace-pre-wrap [font-family:var(--font-mono)]">{batchPreview.markdown}</pre><div className={COMMENT_ACTIONS}><button type="button" className={CA_BTN} onClick={sendBatch} disabled={batchSending} data-testid="git-review-send">{batchSending ? "Sending…" : `Send ${batchPreview.comments.length} note${batchPreview.comments.length === 1 ? "" : "s"}${targetSession ? ` to ${sessionLabel(targetSession)}` : ""}`}</button><button type="button" className={CA_BTN} onClick={() => setBatchPreview(null)} disabled={batchSending}>Close preview</button></div></div>
             )}
             {batchDelivery && batchDelivery.packetId === batchPreview?.packetId && <div className={BANNER_INFO} role="status" data-testid="git-review-delivery">
               {batchDelivery.delivery === "delivered" ? "Agent received the review packet."
@@ -1540,7 +1545,7 @@ export function WorkspaceGitReview({
             </div>}
             {batchSending && (!batchDelivery || batchDelivery.packetId !== batchPreview?.packetId) && <div className={BANNER_INFO} role="status">Sending review packet… waiting for server confirmation.</div>}
             </>}
-          </section>
+          </section>}
         </div>}
       </div>
 

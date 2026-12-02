@@ -1116,6 +1116,14 @@ export interface GitDiffFile {
   status: GitDiffFileStatus;
   hunks: GitDiffHunk[];
   isBinary: boolean;
+  /** Listed without its patch (the whole comparison was past the core's bound): ask `git.diff` with its `path`
+   * (and `oldPath`) when it is shown. */
+  deferred?: boolean;
+  /** This one file's patch is past the bound: listed, never shown. */
+  tooLarge?: boolean;
+  /** Bytes of each side of a binary or image file. */
+  oldSize?: number;
+  newSize?: number;
 }
 
 export interface GitActionReceipt {
@@ -2820,6 +2828,8 @@ export interface GitDiffMessage {
   ignoreWhitespace?: boolean;
   contextLines?: number;
   path?: string;
+  /** With `path`: a renamed file's old path, so it reads as one rename. */
+  oldPath?: string;
 }
 
 export interface GitStageMessage {
