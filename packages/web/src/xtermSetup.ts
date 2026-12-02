@@ -93,16 +93,25 @@ export const isLeftMouseButton = (data: string) => {
   return report !== null && (Number(report[1]) & 0b1100011) === 0;
 };
 
-/** Drops the left click that lands on a terminal link (press and its release) from what reaches the app. */
+/** A click on a link that goes to the program, not to the link: the program reports the mouse (vim, tmux, htop) and the
+ * click is plain. Cmd/Ctrl-click opens the link whatever the program does. */
+export const linkClickIsProgram = (mouseTrackingMode: string, event: Pick<MouseEvent, "metaKey" | "ctrlKey">) =>
+  mouseTrackingMode !== "none" && !event.metaKey && !event.ctrlKey;
+
+/** Drops the left click that opens a terminal link (its press and release) from what reaches the app: a Cmd/Ctrl-click
+ * on a link. A plain click on a link stays the program's own (`linkClickIsProgram`), so it is not dropped. */
 export function linkClickFilter() {
   let over = false;
+  let command = false;
   let swallowing = false;
   return {
     enter: () => { over = true; },
     leave: () => { over = false; },
+    /** Whether Cmd/Ctrl is held for the press that is coming. */
+    held: (meta: boolean) => { command = meta; },
     swallows(data: string): boolean {
       if (!isLeftMouseButton(data)) return false;
-      if (data.endsWith("M")) return (swallowing = over);
+      if (data.endsWith("M")) return (swallowing = over && command);
       const was = swallowing;
       swallowing = false;
       return was;
@@ -458,7 +467,7 @@ export function createPerchTerminal(
   }
 
   // Clickable links (plain URLs and OSC 8 hyperlinks): a click opens where Settings > General > Browser
-  // says, Shift+click the other place, Cmd/Ctrl+click the OS browser (links.ts). Opening directly (no confirmation dialog) is deliberate:
+  // says (Perch by default), Shift+click the other place, Cmd/Ctrl+click the OS browser (links.ts). Opening directly (no confirmation dialog) is deliberate:
   // a click is itself the explicit user action, exactly like clicking a link
   // in iTerm2 or any other terminal — the CLIs' own output already contains
   // URLs a user is expected to open (docs, PR links, etc.), and interposing a
@@ -466,13 +475,18 @@ export function createPerchTerminal(
   // same URL is right there in the scrollback either way).
   // xterm drops an OSC 8 link whose scheme is not http(s) unless this is set; agents link local files
   // (file:// URLs, or a bare /path) and openTerminalLink decides what is safe to open.
-  // A TUI that reports the mouse (pi's fullscreen mode, htop, …) would get the same click and open the
-  // link itself, in the OS default app. While a link is under the pointer its left click stays ours.
+  // A TUI that reports the mouse (pi's fullscreen mode, htop, …) has a plain click, as in vim or tmux; Cmd/Ctrl-click
+  // opens the link and is not reported, so the TUI never opens it itself in the OS default app.
   const link = linkClickFilter();
   const hover = { hover: link.enter, leave: link.leave };
   // The host of the session this terminal belongs to, read at click time; unknown is not local.
-  const openLink = (event: MouseEvent, uri: string) =>
+  const openLink = (event: MouseEvent, uri: string) => {
+    // A program that reports the mouse has this click; Cmd/Ctrl-click opens the link anyway.
+    if (linkClickIsProgram(term.modes.mouseTrackingMode, event)) return;
     openTerminalLink(event, uri, usePerchStore.getState().sessions.find((s) => s.id === contextSessionId)?.hostId);
+  };
+  // Cmd/Ctrl as the press went down, before xterm reports it: only then does the click leave the program.
+  container.addEventListener("mousedown", (event) => link.held(event.metaKey || event.ctrlKey), true);
   term.options.linkHandler = { allowNonHttpProtocols: true, activate: openLink, ...hover };
   term.loadAddon(new WebLinksAddon(openLink, hover));
   const onData = term.onData.bind(term);

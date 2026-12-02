@@ -10,7 +10,10 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
 ## 2026-12-01 — Links, the Agent profile and computer use for agents (owner)
 
 - **Links open in Perch.** A click on a web link opens it in Perch's browser; Cmd-click opens it in the system's
-  browser, in terminals, chat and every screen alike. This is the default of Settings > General > Browser.
+  browser, in terminals, chat and every screen alike. This is the default of Settings > General > Browser. In a
+  terminal a click that does not drag opens the link on release, and a drag still selects text. When the program in the
+  terminal has turned on mouse reporting (vim, tmux, htop), a plain click goes to the program as before and Cmd-click
+  still opens the link in the system's browser.
 - **Every agent's page shares one Agent profile** (macOS 14 and later), which keeps its logins between launches. The
   person's Default profile is never an agent's, and each action still needs the person's Allow for its site.
 - **Computer use takes what agent tools do well** (`plans/261130-2136-computer-use/research-ai-use.md`): a small

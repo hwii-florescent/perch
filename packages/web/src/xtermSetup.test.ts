@@ -486,7 +486,18 @@ describe("createPerchTerminal", () => {
 });
 
 describe("link clicks under mouse reporting", () => {
-  it("keeps a left click on a link from reaching the app, but nothing else", async () => {
+  it("gives a plain click to a program that reports the mouse, and Cmd/Ctrl-click to the link", async () => {
+    const { linkClickIsProgram } = await import("./xtermSetup");
+    const plain = { metaKey: false, ctrlKey: false };
+    expect(linkClickIsProgram("none", plain), "no reporting: a plain click opens the link").toBe(false);
+    for (const mode of ["x10", "vt200", "drag", "any"]) {
+      expect(linkClickIsProgram(mode, plain), mode).toBe(true);
+      expect(linkClickIsProgram(mode, { ...plain, metaKey: true }), `${mode} Cmd`).toBe(false);
+      expect(linkClickIsProgram(mode, { ...plain, ctrlKey: true }), `${mode} Ctrl`).toBe(false);
+    }
+  });
+
+  it("keeps a Cmd/Ctrl-click on a link from reaching the app, but nothing else", async () => {
     const { linkClickFilter, isLeftMouseButton } = await import("./xtermSetup");
     const press = "\x1b[<0;5;7M", release = "\x1b[<0;5;7m";
     expect([press, release, "\x1b[<2;5;7M", "\x1b[<35;5;7M", "\x1b[<64;5;7M", "a"].map(isLeftMouseButton))
@@ -495,6 +506,9 @@ describe("link clicks under mouse reporting", () => {
     expect(link.swallows(press), "off a link the app gets its click").toBe(false);
     expect(link.swallows(release)).toBe(false);
     link.enter();
+    expect(link.swallows(press), "a plain click on a link is the app's").toBe(false);
+    expect(link.swallows(release)).toBe(false);
+    link.held(true);
     expect(link.swallows(press)).toBe(true);
     expect(link.swallows("\x1b[<35;6;7M"), "motion passes").toBe(false);
     link.leave();
