@@ -220,6 +220,8 @@ it("By status gives a bot's line to its reason, not to its home's name", () => {
   usePerchStore.setState({ workspaces: [...usePerchStore.getState().workspaces, ...homes], sessions: [lead("ann", { blocked: true, currentProviderId: "terminal" }), lead("zed")] });
   const t = mount();
   expect([...document.querySelectorAll('[data-testid="status-row-detail"]')].map((el) => el.textContent)).toEqual(["Waiting for you"]);
+  // What the line cuts off is in the tooltip.
+  expect(t.q("workspace-session-ann")!.title).toBe("Waiting for you · /bots/ann");
   // Counted even while its agent cannot be told from a plain terminal.
   expect(t.q("workspace-needs-you")!.textContent).toBe("1 needs you");
   t.done();
