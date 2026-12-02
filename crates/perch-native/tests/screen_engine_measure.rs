@@ -1,5 +1,5 @@
 //! The stock sidebar's budget at the owner's shape (10 projects, 44 sessions, 10 of them
-//! sub-sessions of one lead) on the React runtime, offscreen, no core. Prints first draw, a status
+//! sub-sessions of one lead, and 15 of them five bots' leads with two jobs each) on the React runtime, offscreen, no core. Prints first draw, a status
 //! update that re-sorts a row, a refresh frame, and RSS with the sidebar and Settings.
 //!
 //! A release measurement (`cargo test --release -p perch-native --test screen_engine_measure`); a
@@ -24,7 +24,7 @@ use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
 use perch_native::client::Update;
 use perch_native::mods::{self, WindowMods, POLL};
-use perch_native::sidebar::State;
+use perch_native::sidebar::{Request, State};
 use perch_native::ui::Workspace;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -36,6 +36,9 @@ const HEIGHT: f32 = 1400.;
 const SESSIONS: usize = 44;
 const PROJECTS: usize = 10;
 const KIDS: usize = 10;
+/// The last sessions are the bots': each bot's lead, then its jobs.
+const BOTS: usize = 5;
+const BOT_JOBS: usize = 2;
 
 fn message(value: Value) -> ServerMessage {
     serde_json::from_value(value).unwrap()
@@ -52,7 +55,7 @@ fn state(sessions: usize, tick: usize) -> State {
     state.connect();
     state.apply(&message(json!({
         "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
-        "capabilities": ["workspace.snapshot"]})));
+        "capabilities": ["workspace.snapshot", "bots.v1"]})));
     let projects: Vec<Value> = (0..PROJECTS).map(project).collect();
     state.apply(&message(json!({
         "type": "project.list", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
@@ -71,6 +74,7 @@ fn state(sessions: usize, tick: usize) -> State {
     state.apply(&message(json!({
         "type": "workspace.snapshot", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
         "snapshotRevision": 1, "projects": projects, "workspaces": checkouts})));
+    let first_lead = sessions - BOTS * (1 + BOT_JOBS);
     let list: Vec<Value> = (0..sessions)
         .map(|n| {
             let p = if n <= KIDS { 0 } else { n % PROJECTS };
@@ -87,10 +91,33 @@ fn state(sessions: usize, tick: usize) -> State {
             if (1..=KIDS).contains(&n) {
                 session["parentSessionId"] = json!("s0");
             }
+            if let Some(at) = n.checked_sub(first_lead) {
+                let lead = n - at % (1 + BOT_JOBS);
+                if n == lead {
+                    session["botName"] = json!(format!("Bot {n}"));
+                    session["cwd"] = json!(format!("/bots/{n}"));
+                    session["projectId"] = json!("bots");
+                } else {
+                    session["parentSessionId"] = json!(format!("s{lead}"));
+                }
+            }
             session
         })
         .collect();
     state.apply(&message(json!({"type": "session.list", "sessions": list})));
+    let bots: Vec<Value> = (first_lead..sessions)
+        .step_by(1 + BOT_JOBS)
+        .map(|n| {
+            json!({"id": format!("b{n}"), "name": format!("Bot {n}"), "agent": "claude",
+                "approval": "ask", "posting": "now", "allowlist": [], "secrets": [],
+                "sources": [{"kind": "slack", "enabled": true}], "leadSessionId": format!("s{n}"),
+                "state": "running", "subSessions": BOT_JOBS})
+        })
+        .collect();
+    state.asked(&Request::Bots, "b");
+    state.apply(&message(
+        json!({"type": "bots.state", "requestId": "b", "bots": bots}),
+    ));
     state
 }
 
@@ -121,8 +148,9 @@ impl Rig {
     fn draw_frame(&mut self, refresh: bool) {
         self.cx
             .update_window(self.window.into(), |_, window: &mut Window, cx| {
-                probe::clear();
+                // A window the timers left dirty has drawn itself by now: without `refresh` its records stay.
                 if refresh {
+                    probe::clear();
                     window.refresh();
                 }
                 let _ = window.draw(cx);
