@@ -1,13 +1,16 @@
 ---
 phase: 1
 title: "A bot keeps its session"
-status: in-progress
+status: done
 priority: P2
 effort: "1-1.5d"
 dependencies: []
 ---
 
 # Phase 1: A bot keeps its session
+
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3; its five findings are fixed and were not reviewed
+again). Rounds 1 and 2 were Claude's `code-review` at high effort, as pi was out of usage. 2026-12-02
 
 ## Goal
 
