@@ -68,13 +68,22 @@ pub fn store(profile: Option<&str>) -> Option<[u8; 16]> {
     store.and(None)
 }
 
-/// Page `label` is in `store` from now on; whether it was in another one (its view must be made again).
-pub fn note_store(label: &str, store: Option<[u8; 16]>) -> bool {
+/// Changes of a page's store and a profile's removal, one at a time, so a page is never made again under its label
+/// while a removal waits for that label's old view to go.
+pub static STORE_CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Whether page `label`'s view is in another store than `store` (it must be made again).
+pub fn store_moved(label: &str, store: Option<[u8; 16]>) -> bool {
+    let stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    (stores.as_ref().and_then(|s| s.get(label))).is_some_and(|was| *was != store)
+}
+
+/// Page `label` is in `store` from now on.
+pub fn note_store(label: &str, store: Option<[u8; 16]>) {
     let mut stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
-    let was = stores
+    stores
         .get_or_insert_default()
         .insert(label.to_string(), store);
-    was.is_some_and(|was| was != store)
 }
 
 /// Close page `label` and wait (up to 2 s) until Tauri no longer knows it, so a view of the same label can be made.
@@ -125,6 +134,7 @@ pub async fn browser_clear_data(app: AppHandle, id: String) -> Result<(), String
 /// its store and data go.
 #[tauri::command]
 pub async fn browser_remove_profile(app: AppHandle, profile: String) -> Result<(), String> {
+    let _changing = STORE_CHANGES.lock().await;
     let Some(store) = perch_core::settings::browser_store(&profile)
         .filter(|_| profile != perch_core::settings::AGENT_PROFILE)
     else {
@@ -496,6 +506,9 @@ pub fn watch<R: tauri::Runtime>(view: &tauri::Webview<R>, popup: Option<&str>) {
 
 /// A tab's page or a popup closed: its watches and failure go, and so do the popups it opened.
 pub fn forget(app: &AppHandle, label: &str) {
+    if let Some(stores) = STORES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        stores.remove(label);
+    }
     let opened: Vec<String> = openers(|openers| {
         openers.remove(label);
         openers

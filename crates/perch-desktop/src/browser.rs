@@ -370,9 +370,13 @@ pub async fn browser_show(
     let label = label(&id)?;
     crate::everyday::note_workspace(&label, workspace);
     let store = crate::everyday::store(profile.as_deref());
-    if crate::everyday::note_store(&label, store) {
+    // One store change at a time (a profile's removal closes its pages too), held while the view is made; the new
+    // store is noted once the old view has gone.
+    let _changing = crate::everyday::STORE_CHANGES.lock().await;
+    if crate::everyday::store_moved(&label, store) {
         crate::everyday::close_and_wait(&app, &label).await?;
     }
+    crate::everyday::note_store(&label, store);
     let (position, size) = (LogicalPosition::new(x, y), LogicalSize::new(width, height));
     if let Some(view) = app.get_webview(&label) {
         view.set_position(position).map_err(|e| e.to_string())?;

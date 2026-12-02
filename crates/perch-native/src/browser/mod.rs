@@ -881,11 +881,11 @@ impl Browsers {
         {
             return Err("bad_request");
         }
-        // The window sets a viewport itself; the page's script only says where it is.
+        // The window sets a viewport itself once the page's script answers that the call passed its checks.
         if verb == "viewport" {
             let viewport =
                 everyday::Viewport::from_value(&call["viewport"]).ok_or("bad_request")?;
-            self.set_viewport(key, viewport);
+            self.ask_viewport(key, request, viewport);
         }
         if !reads {
             if let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) {
@@ -1441,6 +1441,18 @@ mod tests {
         let tablet =
             viewport(serde_json::json!({ "width": 820, "height": 1180, "appearance": "dark" }));
         assert_eq!(b.agent_command(key, "r9", "viewport", &tablet), Ok(()));
+        assert_eq!(b.everyday_props(key)["viewport"], serde_json::Value::Null);
+        // A refusal (another address than expected) leaves the page as it was; the call's own answer sets it.
+        b.agent_answered(
+            key,
+            "r9",
+            &Ok(serde_json::json!({ "ok": false, "error": "expected_url_mismatch" })),
+        );
+        assert_eq!(b.everyday_props(key)["viewport"], serde_json::Value::Null);
+        assert_eq!(b.agent_command(key, "r9", "viewport", &tablet), Ok(()));
+        b.agent_answered(key, "r8", &Ok(serde_json::json!({ "ok": true })));
+        assert_eq!(b.everyday_props(key)["viewport"], serde_json::Value::Null);
+        b.agent_answered(key, "r9", &Ok(serde_json::json!({ "ok": true })));
         assert_eq!(
             b.everyday_props(key)["viewport"]["width"],
             serde_json::json!(820)
@@ -1474,6 +1486,7 @@ mod tests {
                 page("evaluate r3"),
                 page("evaluate r4"),
                 page("evaluate r5"),
+                page("evaluate r9"),
                 page("evaluate r9")
             ]
         );

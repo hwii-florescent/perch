@@ -90,6 +90,8 @@ pub(super) struct Find {
 /// A page's everyday state.
 #[derive(Debug, Default)]
 pub(super) struct PageState {
+    /// An agent's viewport waiting for its call's answer, by request.
+    viewport_asked: Option<(String, Viewport)>,
     failure: Option<Failure>,
     find: Option<Find>,
     /// Its place in [`LEVELS`]; None is 100%.
@@ -274,6 +276,28 @@ impl Browsers {
     }
 
     /// Give page `key` a viewport (the toolbar's or an agent's); the toolbar's row shows it.
+    /// An agent's viewport for page `key`, set when the page's script answers `request` (`agent_answered`).
+    pub fn ask_viewport(&mut self, key: &str, request: &str, viewport: Viewport) {
+        if let Some(page) = self.pages.get_mut(key) {
+            page.everyday.viewport_asked = Some((request.to_string(), viewport));
+        }
+    }
+
+    /// The page's script answered an agent's `request`: a viewport asked with it goes on when the call passed the
+    /// script's checks (its expected address), and never otherwise.
+    pub fn agent_answered(&mut self, key: &str, request: &str, result: &Result<Value, String>) {
+        let asked = (self.pages.get_mut(key)).and_then(|page| {
+            page.everyday
+                .viewport_asked
+                .take_if(|(asked, _)| asked == request)
+        });
+        if let Some((_, viewport)) = asked {
+            if result.as_ref().is_ok_and(|answer| answer["ok"] == true) {
+                self.set_viewport(key, viewport);
+            }
+        }
+    }
+
     pub fn set_viewport(&mut self, key: &str, viewport: Viewport) {
         if let Some(page) = self.pages.get_mut(key) {
             page.everyday.viewport = viewport;
@@ -524,6 +548,8 @@ impl Browsers {
             "options": options,
             "locked": key.contains(&format!("\n\0browser\n{AGENT_TAB}")),
             "named": named,
+            // Before macOS 14 an agent's page has a store of its own, which goes with the page.
+            "canClear": named || state.profile.is_empty(),
         })
     }
 
@@ -914,6 +940,14 @@ mod tests {
             AGENT_PROFILE
         );
         assert_eq!(b.everyday_props(&agent)["profile"]["locked"], json!(true));
+        assert_eq!(b.everyday_props(&agent)["profile"]["canClear"], json!(true));
+        calls.borrow_mut().named = false;
+        assert_eq!(
+            b.everyday_props(&agent)["profile"]["canClear"],
+            json!(false),
+            "before macOS 14 an agent's page has a store of its own, which goes with it"
+        );
+        calls.borrow_mut().named = true;
         assert!(b.set_profile(&agent, "").is_err());
         // A profile removed: its pages go back to Default, and its store goes once they have left it.
         b.set_profiles(Some(Vec::new()));

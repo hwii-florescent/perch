@@ -439,15 +439,18 @@ const NO_ACTIVATION: &str =
 
 /// Whether `perch.run(id, args)` loads an address in one of the person's own browser pages (with their logins): an
 /// open at an address, the address field's keys (Enter goes), a suggestion picked. A screen runs these only while it
-/// handles the person's own click or key, as a browser's user activation: an agent can write a user mod.
+/// handles the person's own click or key, as a browser's user activation: an agent can write a user mod. A web link
+/// (`link.open`) is a click's too: where Settings or Shift say, it opens in a Perch page.
 /// ponytail: the address field's typing (`browser.addressChange`) comes as the text input's change, which carries no
 /// gesture; it only sets the draft that Enter (gated here) loads. A page's profile (whose logins it loads with) and
 /// clearing a profile's data are the person's in the same way.
 fn loads_address(id: &str, args: Option<&Value>) -> bool {
     match id {
-        "browser.addressKey" | "browser.choose" | "browser.profile" | "browser.profileClear" => {
-            true
-        }
+        "browser.addressKey"
+        | "browser.choose"
+        | "browser.profile"
+        | "browser.profileClear"
+        | "link.open" => true,
         "browser.open" => args
             .and_then(|args| args.get("url"))
             .and_then(Value::as_str)
@@ -3929,6 +3932,22 @@ fn draws_worktree_menu(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_web_link_and_an_address_load_only_on_the_persons_click_or_key() {
+        assert!(loads_address("link.open", None));
+        assert!(loads_address("browser.profile", None));
+        let open = |url: &str| serde_json::json!({ "url": url });
+        assert!(loads_address(
+            "browser.open",
+            Some(&open("https://a.test/"))
+        ));
+        assert!(
+            !loads_address("browser.open", Some(&open(" "))),
+            "a blank page loads nothing"
+        );
+        assert!(!loads_address("file.open", None));
+    }
 
     #[test]
     fn a_chat_uploads_only_files_given_to_that_screen_for_its_session() {

@@ -134,7 +134,7 @@ pub struct Settings {
     pub browser_links: String,
     /// The browser profiles the person made, each with its own cookies, logins and site data (a named WebKit store,
     /// macOS 14 and later; [`browser_store`]). Default (the person's) and Agent (agents' pages) are not listed.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_profiles")]
     pub browser_profiles: Vec<BrowserProfile>,
     /// Notify when a plan usage window reaches this percent (`usage/alerts.rs`);
     /// 0 = off.
@@ -424,17 +424,20 @@ impl SettingsStore {
                 if !valid_browser_links(&s.browser_links) {
                     s.browser_links = default_browser_links();
                 }
-                // A hand-edited list keeps its good profiles (their stores hold the person's data) and drops the rest.
+                // A hand-edited list keeps its good profiles, as checked (their stores hold the person's data), and
+                // drops the rest.
                 let mut kept: Vec<BrowserProfile> = Vec::new();
-                s.browser_profiles.retain(|p| {
-                    let mut with = kept.clone();
-                    with.push(p.clone());
-                    let good = !p.id.is_empty() && check_profiles(with).is_ok();
-                    if good {
-                        kept.push(p.clone());
+                for profile in std::mem::take(&mut s.browser_profiles) {
+                    if profile.id.is_empty() {
+                        continue;
                     }
-                    good
-                });
+                    let mut with = kept.clone();
+                    with.push(profile);
+                    if let Ok(checked) = check_profiles(with) {
+                        kept = checked;
+                    }
+                }
+                s.browser_profiles = kept;
                 s.chat_mode = normalize_chat_mode(&s.chat_mode);
                 // A hand-edited file never leaves a run with a limit outside its range.
                 if s.run_limits.validate().is_err() {
@@ -736,6 +739,16 @@ pub fn browser_store(profile: &str) -> Option<[u8; 16]> {
         .map(|id| *id.as_bytes())
 }
 
+/// `browserProfiles` as a file has it: an entry that is not a profile goes alone, never the whole file's settings.
+fn deserialize_profiles<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<BrowserProfile>, D::Error> {
+    let listed = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+    Ok((listed.as_array().into_iter().flatten())
+        .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+        .collect())
+}
+
 /// `profiles` as kept: names trimmed, 1 to 40 characters, each once and neither Default nor Agent; ids valid, each once
 /// and not Agent's store; at most 16. One with no id is new and gets one. Err says the first problem.
 fn check_profiles(profiles: Vec<BrowserProfile>) -> Result<Vec<BrowserProfile>, String> {
@@ -889,17 +902,23 @@ mod keybinding_tests {
             renamed,
             "a refused list changes nothing"
         );
-        // A hand-edited file keeps its good profiles and drops the rest.
+        // A hand-edited file keeps its good profiles, as checked, and drops the rest; its other settings stay.
+        let other = "fedcba9876543210fedcba9876543210";
         std::fs::write(
             &path,
-            serde_json::json!({ "browserProfiles": [
-                { "id": work, "name": "Job" }, { "id": "nothex", "name": "Odd" }, { "id": work, "name": "Again" },
-                { "name": "No id" },
+            serde_json::json!({ "theme": "light", "browserProfiles": [
+                { "id": work, "name": "  Job " }, { "id": "nothex", "name": "Odd" }, { "id": work, "name": "Again" },
+                { "name": "No id" }, { "id": other }, { "id": other, "name": 7 },
             ] })
             .to_string(),
         )
         .unwrap();
-        assert_eq!(SettingsStore::load(&path).get().browser_profiles, renamed);
+        let loaded = SettingsStore::load(&path).get();
+        assert_eq!(loaded.browser_profiles, renamed);
+        assert_eq!(
+            loaded.theme, "light",
+            "one bad profile never costs the file"
+        );
         assert_eq!(browser_store(""), None, "Default is the person's own store");
         assert_eq!(browser_store(AGENT_PROFILE), Some(AGENT_STORE));
         assert_eq!(browser_store("nothex"), None);

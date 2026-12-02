@@ -157,7 +157,9 @@ impl Workspace {
     pub fn page_event(&mut self, key: &str, event: PageEvent, cx: &mut Context<Self>) {
         if let PageEvent::Answer { request, result } = event {
             if let Some(pages) = &self.browsing.pages {
-                pages.borrow_mut().keep_keyboard_out();
+                let mut pages = pages.borrow_mut();
+                pages.keep_keyboard_out();
+                pages.agent_answered(key, &request, &result);
             }
             if request.starts_with(crate::browser::design::REQUEST) {
                 self.design_answered(key, &request, result, cx);
@@ -1107,8 +1109,8 @@ impl Workspace {
         let kept = (store.local_capabilities.iter())
             .any(|c| c == perch_core::settings::BROWSER_PROFILES_CAPABILITY);
         let settings = store.settings.as_ref().filter(|_| kept)?;
-        let listed = settings.get("browserProfiles").cloned().unwrap_or_default();
-        Some(serde_json::from_value(listed).unwrap_or_default())
+        // A list it cannot read is unknown, never "none": an empty list removes every profile's store.
+        serde_json::from_value(settings.get("browserProfiles")?.clone()).ok()
     }
 
     /// Settings > General > Browser: Safari's Web Inspector may attach to pages (off unless the person turned it on).

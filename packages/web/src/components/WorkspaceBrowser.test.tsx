@@ -377,12 +377,18 @@ it("the desktop page's profile is kept with the page and goes with each show; cl
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const lastShow = () => vi.mocked(browserCall).mock.calls.filter(([command]) => command === "show").at(-1)?.[1] as { profile?: string } | undefined;
+  // Drawn dark, then moved: the view made again in the other store is told dark again, after it is shown.
+  await act(async () => q("browser-viewport")!.click());
+  await act(async () => q("browser-viewport-appearance-dark")!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(20));
   await act(async () => q("browser-profile")!.click());
   expect(q("browser-profile-clear")).toBeNull();
   expect(q("browser-profile-agent")).toBeNull();
   await act(async () => q(`browser-profile-${work.id}`)!.click());
   await act(async () => vi.advanceTimersByTimeAsync(20));
   expect(lastShow()?.profile).toBe(work.id);
+  const calls = vi.mocked(browserCall).mock.calls.map(([command, args]) => [command, (args as { appearance?: string }).appearance]);
+  expect(calls.slice(calls.findLastIndex(([command]) => command === "show"))).toContainEqual(["appearance", "dark"]);
   expect(useBrowserPages.getState().pages.test?.profile).toBe(work.id);
   expect(q("browser-profile")!.textContent).toBe("Work");
   await act(async () => q("browser-profile-clear")!.click());

@@ -320,9 +320,11 @@ impl Viewport {
         }
         let (width, height) = word.split_once('x')?;
         let side = |text: &str| {
-            text.parse::<u32>()
-                .ok()
-                .filter(|side| VIEWPORT_SIDE.contains(side) && !text.starts_with('0'))
+            text.parse::<u32>().ok().filter(|side| {
+                VIEWPORT_SIDE.contains(side)
+                    && !text.starts_with('0')
+                    && text.bytes().all(|b| b.is_ascii_digit())
+            })
         };
         Some(Some((side(width)?, side(height)?)))
     }
@@ -2414,6 +2416,8 @@ mod tests {
             "100x600",
             "800x5000",
             "0800x600",
+            "+800x600",
+            "800x+600",
             "800x",
             "x600",
             "800 x 600",

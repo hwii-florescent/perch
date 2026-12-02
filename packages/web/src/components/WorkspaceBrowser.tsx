@@ -176,8 +176,9 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
     const el = host.current;
     if (!nativeBrowser || !el || !started) return;
     let last = "";
-    // A new page follows the system's appearance.
+    // A new page follows the system's appearance, as does a view made again in another profile's store.
     let look = "system";
+    let shownProfile: string | null = null;
     let frame = 0;
     let live = true;
     const sync = () => {
@@ -193,6 +194,8 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
       const returning = last === "hidden" && browserHasFocus(id);
       if (next !== last) {
         last = next;
+        if (!hidden && shownProfile !== null && profile !== shownProfile) look = "system";
+        if (!hidden) shownProfile = profile;
         void (hidden
           ? browserCall("hide", { id })
           : browserCall("show", { id, url: latest.current, x: at.x, y: at.y, width: at.width, height: at.height, zoom: at.zoom, workspace: shelfWorkspace.current, profile: profile || undefined }));
