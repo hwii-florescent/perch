@@ -80,10 +80,15 @@ status](./pictures/after-by-status.png), [folded](./pictures/after-folded.png).
 Outcomes on 2026-12-02:
 
 - `cargo test -p perch-core`: 1,473 passed.
-- The whole native suite: 83 targets passed and two failed. `bot_session_window` led to the fix for late output above.
-  `editor_engine` is timing sensitive and passes alone.
+- The whole native suite on the final commit: all 85 targets passed. An earlier run had two failures: `bot_session_window`
+  led to the fix for late output above, and `editor_engine` is timing sensitive and passes alone.
 - `npm test`: 1,715 passed. `npm run build` passed. The `mods-runtime` tests: 160 passed, and its bundle is current.
 - `cargo fmt --check` passed. `cargo clippy --workspace --all-targets` shows no new warnings.
+- The round 2 fixes changed no pixel (a tooltip, the retry of a tab, and the order of two signals), so the parity
+  captures and the render numbers of the walk stand.
+
+Review: rounds 1 and 2 by `pi` (REQUEST_CHANGES each, files in `plans/reports/`). Both rounds' only open finding is the
+keyboard folding of the native sidebar, which is not met and which the lead and the owner decide.
 
 ## Risk and rollback
 
