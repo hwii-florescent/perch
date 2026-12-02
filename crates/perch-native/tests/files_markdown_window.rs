@@ -281,9 +281,42 @@ impl Rig {
     }
 
     fn click(&mut self, suffix: &str, what: &str) {
-        let records = self.settle(what);
+        let mut records = self.settle(what);
+        if suffix.starts_with("files-entry:") {
+            records = self.row_in_view(records, suffix, what);
+        }
         let at = self.find(&records, suffix, what).bounds.center();
         self.press(at);
+    }
+
+    /// Wheels the drawer's tree until the row named `suffix` is drawn wholly inside it: the tree lists this checkout's
+    /// own top-level entries, untracked ones too, and a few more of them put a document's row below the drawer, where a
+    /// press reaches nothing. Fails, with a screenshot, when the row is still not on screen.
+    fn row_in_view(
+        &mut self,
+        mut records: Vec<ProbeRecord>,
+        suffix: &str,
+        what: &str,
+    ) -> Vec<ProbeRecord> {
+        for _ in 0..40 {
+            let tree = self.find(&records, "files-tree", what).bounds;
+            // A row past the tree's bottom is not drawn at all until the tree scrolls near it.
+            let row = records
+                .iter()
+                .find(|r| r.name.ends_with(suffix))
+                .map(|r| r.bounds);
+            let lines = match row {
+                Some(row) if row.top() >= tree.top() && row.bottom() <= tree.bottom() => {
+                    return records
+                }
+                Some(row) if row.bottom() <= tree.top() => -5.,
+                _ => 5.,
+            };
+            self.wheel(tree.center(), lines);
+            records = self.settle(what);
+        }
+        self.shot(what);
+        panic!("{what}: {suffix} is not on screen in the drawer's tree after 40 turns of the wheel")
     }
 
     /// Clicks Source (`false`) or Preview (`true`): the halves of the toggle.
