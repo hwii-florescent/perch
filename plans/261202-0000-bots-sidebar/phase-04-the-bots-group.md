@@ -1,13 +1,16 @@
 ---
 phase: 4
 title: "The Bots group"
-status: in-progress
+status: done
 priority: P2
 effort: "2-2.5d"
 dependencies: [1, 2, 3]
 ---
 
 # Phase 4: The Bots group
+
+Status: done, reviewed by the code-review skill (REQUEST_CHANGES, round 3; pi had reached its usage limit in every round), every
+finding fixed or rejected with its reason, the last round's fixes not reviewed again, 2026-12-02
 
 ## Goal
 

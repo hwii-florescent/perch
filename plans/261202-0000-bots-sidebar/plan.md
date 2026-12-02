@@ -88,7 +88,7 @@ Not decisions, because they keep what is approved: the row shows the bot's name,
 | 1 | [A bot keeps its session](./phase-01-a-bot-keeps-its-session.md) | none | 2 | 1-1.5d | done |
 | 2 | [What waits for the person](./phase-02-what-waits-for-the-person.md) | none | 1 | 2-2.5d | done |
 | 3 | [Bots in the sidebar's data](./phase-03-bots-in-the-sidebar-data.md) | none | 3, 4, 6 | 2d | done |
-| 4 | [The Bots group](./phase-04-the-bots-group.md) | 1, 2, 3 | 3 to 7 | 2-2.5d | in progress |
+| 4 | [The Bots group](./phase-04-the-bots-group.md) | 1, 2, 3 | 3 to 7 | 2-2.5d | done |
 | 5 | [Docs and whole-flow check](./phase-05-docs-and-whole-flow-check.md) | 4 | all | 0.5-1d | pending |
 
 Phases 1 and 2 are useful alone and can ship first. Run 1 and 3 one after the other: both edit
