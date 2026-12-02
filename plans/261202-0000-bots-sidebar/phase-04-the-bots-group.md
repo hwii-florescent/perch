@@ -3,7 +3,7 @@ phase: 4
 title: "The Bots group"
 status: pending
 priority: P2
-effort: "1.5-2d"
+effort: "2-2.5d"
 dependencies: [1, 2, 3]
 ---
 
@@ -11,7 +11,8 @@ dependencies: [1, 2, 3]
 
 ## Goal
 
-The group in the mockup of [plan.md](./plan.md), in the stock sidebar both clients run. Needs owner decisions 3 to 6.
+The group in the mockup of [plan.md](./plan.md), in the stock sidebar both clients run, and every top-level section folds.
+Owner decisions 3 to 7.
 
 ## Files to modify
 
@@ -40,7 +41,9 @@ One 28 px line: the harness mark, the bot's name, one muted reason, and the stat
 
 1. Draw one entry per `savedBots` in name order: its lead and jobs from `bots`, or a row without a session. Without `savedBots`,
    draw `bots` as today. Keep `SessionRow` memoised: pass `reason` and `word` as strings, not objects.
-2. Clicks: a row with a session opens it. A row without one runs `app.settings {page: "bots", bot: id}`.
+2. Clicks: a running bot's row opens its session. A bot that is not running opens Settings > Bots at that bot
+   (`app.settings {page: "bots", bot: id}`), with or without a session, as the owner decided. One exception, reported to the
+   lead: a stopped bot that Needs you opens its session, because that is where the waiting item is answered.
    Today the pane of a stopped bot shows the core's refusal. Change `BOT_LEAD_STARTS_IN_SETTINGS` (`server/terminal.rs`) to
    name the row's menu too, and the two tests that match its text.
 3. Menu ("…", right-click, hold): **Start**, or **Stop…**, then **Bot settings…**. Start is disabled while unknown and says why.
@@ -50,14 +53,21 @@ One 28 px line: the harness mark, the bot's name, one muted reason, and the stat
 4. No drag for leads or jobs in this group, and a lead cannot be part of a multiple selection, whose only action is Close.
 5. Header: "Bots", the fold with `FoldedCount`, and "+" ("New bot") with `PROJECT_ICON` and an accessible name, running
    `app.settings {page: "bots", bot: "new"}`. No header menu. With no bots there is no group; the first bot is made in Settings.
-6. Place the group above Projects in By project. By status and In one list do not change, except that a bot's row there uses
+6. Fold Projects from its header, as Bots and Quickchat do: the same chevron button, `aria-expanded` and `FoldedCount`, under
+   `projects:<host>` in the same saved list (`COLLAPSED_KEY`), so nothing new is stored. Its buttons and its "N need you" stay
+   on the header while it is folded. Nest hints open it for as long as they show, as they open a folded project, and Cmd-1 to 9
+   still jump. Adding a project opens it. By status and In one list have no Projects section: their header does not fold.
+   Check that the list survives a restart on native (`.sidebar.json`), and that all three headers fold on the phone.
+7. Place the group above Projects in By project. The Projects header is then a row of the scrolling list, after Bots, so a
+   long list of bots scrolls; with no bots the sidebar looks as today. By status and In one list do not change, except that a bot's row there uses
    the bot's name too. Nest hints and Cmd-1 to 9 count Projects only and must not move.
-7. Compact (the phone): the same rows, 44 px targets, no drag.
+8. Compact (the phone): the same rows, 44 px targets, no drag.
 
 ## Verification
 
 - `npm test -w @perch/web -- sidebar`: each row of the table above; a lead-less row opens Settings; the menu in each state;
-  no drag; no group without bots; a job once and under its bot.
+  no drag; no group without bots; a job once and under its bot; each of the three sections folds, stays folded on a new
+  mount, shows its most urgent state, and opens for nest hints.
 - `npm run build`, then `node e2e/native-parity/compare.mjs` for the sidebar with the new state, dark and light.
 - `cargo test -p perch-native --test mods_sidebar --test mods_sidebar_actions --test mods_sidebar_window`.
 - `cargo test -p perch-native --test screen_engine_measure` (see `crates/perch-native/AGENTS.md`): no row of the sidebar's
