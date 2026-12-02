@@ -305,14 +305,18 @@ impl<'a> Tree<'a> {
         Some(format!("({word}: {})", quote(&text)))
     }
 
-    /// `picks` in their order until `max` characters are used, and what that leaves out of `wanted`.
+    /// `picks` in their order until `max` characters are used, and what that leaves out of `wanted` (`controls`: the
+    /// controls alone are read, here and in the part named next).
     fn fill(
         &self,
         picks: impl IntoIterator<Item = usize>,
         wanted: &[usize],
         hints: bool,
+        controls: bool,
         max: usize,
     ) -> Shown {
+        // Most a hint adds to its line.
+        const HINT: usize = 95;
         let alike = if hints { self.alike() } else { HashSet::new() };
         let mut shown = Shown::default();
         let mut taken = HashSet::new();
@@ -339,6 +343,21 @@ impl<'a> Tree<'a> {
         for i in &left {
             *shown.left.entry(self.items[*i].kind.plural()).or_default() += 1;
         }
+        let size = |at: usize| -> usize {
+            (at..self.end[at])
+                .map(|j| match self.items[j].kind {
+                    Kind::Control if controls && alike.contains(&j) => self.items[j].size + HINT,
+                    Kind::Control => self.items[j].size + 1,
+                    _ if controls => 0,
+                    _ => self.items[j].size + 1,
+                })
+                .sum()
+        };
+        // A part that holds all of this read would be cut the same way.
+        let all = |at: usize| {
+            wanted.first().is_some_and(|first| *first >= at)
+                && wanted.last().is_some_and(|last| *last < self.end[at])
+        };
         let first = left
             .iter()
             .find(|i| self.items[**i].kind == Kind::Control)
@@ -346,12 +365,7 @@ impl<'a> Tree<'a> {
         shown.within = first.and_then(|first| {
             std::iter::once(*first)
                 .chain(self.ancestors(*first))
-                .take_while(|at| {
-                    (*at..self.end[*at])
-                        .map(|j| self.items[j].size + 1)
-                        .sum::<usize>()
-                        <= max
-                })
+                .take_while(|at| size(*at) <= max && !all(*at))
                 .last()
                 .filter(|at| self.end[*at] - at > 1)
         });
@@ -368,7 +382,7 @@ pub fn first_read(items: &[Item], controls: bool, max: usize) -> Shown {
         .collect();
     let size = |of: &[usize]| of.iter().map(|i| items[*i].size + 1).sum::<usize>();
     if size(&wanted) <= max {
-        let whole = tree.fill(wanted.iter().copied(), &wanted, controls, max);
+        let whole = tree.fill(wanted.iter().copied(), &wanted, controls, controls, max);
         if whole.left.is_empty() {
             return whole;
         }
@@ -392,7 +406,7 @@ pub fn first_read(items: &[Item], controls: bool, max: usize) -> Shown {
         .chain(wanted.iter().copied().filter(usable))
         .chain(wanted.iter().copied())
         .collect::<Vec<_>>();
-    tree.fill(picks, &wanted, true, max)
+    tree.fill(picks, &wanted, true, controls, max)
 }
 
 /// The elements whose name or value holds `text`, in any case, each with what it is in and the rest of its row (else its
@@ -423,7 +437,7 @@ pub fn find(items: &[Item], text: &str, controls: bool, max: usize) -> (Shown, u
         .into_iter()
         .filter(|i| !controls || items[*i].kind == Kind::Control)
         .collect();
-    let mut shown = tree.fill(wanted.iter().copied(), &wanted, controls, max);
+    let mut shown = tree.fill(wanted.iter().copied(), &wanted, controls, controls, max);
     shown.within = None;
     (shown, holds.len())
 }
@@ -606,6 +620,36 @@ mod tests {
         let (shown, held) = find(&items, "mug", false, 40);
         assert_eq!(held, 2);
         assert!(!shown.left.is_empty());
+    }
+
+    #[test]
+    fn the_part_named_after_a_cut_list_of_controls_can_be_read_whole() {
+        let mut items = vec![item(Kind::Other, "list", "", 0)];
+        let texts: Vec<String> = (0..150)
+            .map(|i| format!("{i} {}", "x".repeat(60)))
+            .collect();
+        for text in &texts {
+            items.push(Item {
+                row: true,
+                ..item(Kind::Other, "listitem", "", 1)
+            });
+            items.push(item(Kind::Text, "text", text, 2));
+            items.push(item(Kind::Control, "button", "Edit", 2));
+            items.push(item(Kind::Control, "button", "Delete", 2));
+        }
+        for item in &mut items {
+            item.size = item.name.len() + 12;
+        }
+        let shown = first_read(&items, true, FIRST_READ);
+        assert!(!shown.left.is_empty(), "the hints do not fit");
+        let at = shown.within.expect("a part to read next");
+        assert_ne!(at, 0, "not what was just read");
+        let end = (at + 1..items.len())
+            .find(|i| items[*i].depth <= items[at].depth)
+            .unwrap_or(items.len());
+        assert!(first_read(&items[at..end], true, FIRST_READ)
+            .left
+            .is_empty());
     }
 
     #[test]

@@ -1334,8 +1334,7 @@ pub fn script_for(request: &Request, doc: Option<&str>) -> Option<String> {
             "verb": "snapshot",
             "within": request.within,
             "depth": request.depth,
-            // `--find` looks in everything, so there a page past the bound is one read in part.
-            "interactive": request.interactive && request.find.is_none(),
+            "interactive": request.interactive,
         }),
         Verb::Text => json!({ "verb": "text", "within": request.within }),
         // The box pictured (an element's, else the viewport) and how many frames of another origin it shows.
@@ -1835,8 +1834,9 @@ pub fn render(nodes: &[Node], controls: bool) -> Vec<(usize, String)> {
 }
 
 /// Whether the page had more elements than its script reads at once.
-pub fn unread(answer: &Answer) -> bool {
-    answer.value["cut"] == json!(true)
+/// `--find` looks in everything, so for it a page whose controls alone were read from some point on is one too.
+pub fn unread(answer: &Answer, find: bool) -> bool {
+    answer.value["cut"] == json!(true) || (find && answer.value["skipped"] == json!(true))
 }
 
 /// The lines of `now` that `before` did not have, and the lines `before` had that `now` has not, each in its order.
@@ -2198,20 +2198,16 @@ impl Reply<'_> {
             .as_ref()
             .map(|within| format!(" --within {within}"))
             .unwrap_or_default();
+        // Levels of the whole tree: those of `--interactive` are of controls in controls.
         let depth = match request.depth {
-            None => 8,
-            Some(depth) => depth / 2,
+            Some(depth) if !request.interactive => depth / 2,
+            _ => 8,
         };
         if depth == 0 {
             return format!("perch browser text --page {}{within}", self.page);
         }
-        let interactive = if request.interactive {
-            " --interactive"
-        } else {
-            ""
-        };
         format!(
-            "perch browser snapshot --page {}{interactive}{within} --depth {depth}",
+            "perch browser snapshot --page {}{within} --depth {depth}",
             self.page
         )
     }
@@ -2521,10 +2517,12 @@ impl Reply<'_> {
         element: Option<&str>,
         acted: Option<&Acted>,
         effects: &Effects,
-        expected: Option<Expected>,
+        expected: Option<(Expected, &str)>,
         as_json: bool,
     ) -> Value {
-        let next = next_for("wait_timeout", Some(self.page), Sent::Yes);
+        // Why it was not seen decides what is safe to run next: a site without a grant is not read again.
+        let expected =
+            expected.map(|(expected, why)| (expected, next_for(why, Some(self.page), Sent::Yes)));
         let synthetic = acted.is_none_or(|acted| acted.synthetic);
         let emulated = acted.and_then(|acted| acted.emulated.as_deref());
         if as_json {
@@ -2542,8 +2540,8 @@ impl Reply<'_> {
                 out["ref"] = json!(element);
             }
             out["synthetic"] = json!(synthetic && !verb.navigates());
-            if let Some(expected) = expected {
-                expected.add_to(&mut out, &next);
+            if let Some((expected, next)) = &expected {
+                expected.add_to(&mut out, next);
             }
             return out;
         }
@@ -2563,12 +2561,13 @@ impl Reply<'_> {
         let mut out = self.text_with(
             Some(&intro),
             &expected
-                .map(|expected| expected.lines(&next))
+                .as_ref()
+                .map(|(expected, next)| expected.lines(next))
                 .unwrap_or_default(),
             &self.content(&effects.lines_text().join("\n")),
         );
-        if let Some(expected) = expected {
-            expected.add_to(&mut out, &next);
+        if let Some((expected, next)) = &expected {
+            expected.add_to(&mut out, next);
         }
         out
     }

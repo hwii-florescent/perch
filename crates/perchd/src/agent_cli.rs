@@ -166,7 +166,7 @@ fn post(
         .write_all(request.as_bytes())
         .map_err(|_| "the request to the Perch core failed".to_string())?;
     let mut response = Vec::new();
-    // A snapshot may be 256 KiB of lines, more as JSON (`browser_agent::SNAPSHOT_MAX`); notes, up to 200.
+    // `console` and `network` may be 256 KiB of lines, more as JSON; notes, up to 200.
     let limit = if route.starts_with("browser") {
         8 * RESPONSE_LIMIT
     } else {

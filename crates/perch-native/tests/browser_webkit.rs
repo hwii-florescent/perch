@@ -941,6 +941,12 @@ mod probe {
                             "with none like it left, none is named",
                             went["error"] == json!("stale_ref") && rules::Renamed::of(&went).is_none(),
                         );
+                        run!("document.getElementById('probe').innerHTML = '<ul><li><p><button>Deep</button></p></li></ul><fieldset disabled><button>Pay</button></fieldset>'");
+                        let few = rules::check_answer(&ask!("snapshot", script(json!({ "verb": "snapshot", "interactive": true, "depth": 1 }), Some(&doc)).unwrap())).unwrap();
+                        let few = rules::check_snapshot(&few).unwrap();
+                        let has = |name: &str, state: &str| few.iter().any(|n| n.role == "button" && n.name == name && (state.is_empty() || n.states.iter().any(|s| s == state)));
+                        check("--interactive counts its levels in controls", has("Deep", ""));
+                        check("a button in a disabled fieldset is listed as disabled", has("Pay", "disabled") && !has("Deep", "disabled"));
                         // A page past what is read at once: read in part, and it says so.
                         run!("document.getElementById('probe').innerHTML = Array.from({ length: 30000 }, (_, i) => '<p>Line ' + i + ' of a long page</p>').join('')");
                         let started = Instant::now();
@@ -950,13 +956,13 @@ mod probe {
                         println!("browser_webkit: a large page gave {} nodes and {} characters in {:?}", large_nodes.len(), text.len(), started.elapsed());
                         check(
                             "a very large page is read in part and says there is more",
-                            rules::unread(&large) && large_nodes.len() > 1000 && more && text.len() > 100_000,
+                            rules::unread(&large, false) && large_nodes.len() > 1000 && more && text.len() > 100_000,
                         );
                         run!("document.getElementById('probe').insertAdjacentHTML('beforeend', '<button>Submit it all</button>')");
                         let controls = rules::check_answer(&ask!("snapshot", script(json!({ "verb": "snapshot", "interactive": true }), Some(&doc)).unwrap())).unwrap();
                         check(
                             "the controls of a very large page are all read",
-                            !rules::unread(&controls)
+                            !rules::unread(&controls, false)
                                 && rules::check_snapshot(&controls).unwrap().iter().any(|node| node.name == "Submit it all"),
                         );
                         run!("document.getElementById('probe').remove()");

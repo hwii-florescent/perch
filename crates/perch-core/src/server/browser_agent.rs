@@ -1386,9 +1386,8 @@ async fn act(
     );
     let args = json!({ "ref": element, "url": request.url });
     let still = || allowed() && ctx.host.run_live(&identity.incarnation);
-    // What holds before the action proves nothing after it. A page that goes somewhere is not asked: there only what it
-    // shows once it moved counts.
-    let mut already = false;
+    // What holds before the action proves nothing after it, unless the page went to another document.
+    let mut held = false;
     // Sent to the very address it is at, with a fragment, a page goes nowhere.
     let stays = verb == Verb::Goto
         && before.url.contains('#')
@@ -1396,7 +1395,10 @@ async fn act(
     let moves =
         |condition: &Condition| !stays && (verb.navigates() || *condition == Condition::Load);
     if let Some((condition, about)) = &expected {
-        if !moves(condition) && !blank {
+        let mut tries = 0;
+        let asks = **condition != Condition::Load && !blank;
+        while asks && tries < 2 {
+            tries += 1;
             match look(
                 ctx,
                 target,
@@ -1407,10 +1409,27 @@ async fn act(
             )
             .await
             {
-                Ok(look) => already = look.holds,
-                Err(refusal) if refusal.code == "stopped" => return Err(nothing(refusal)),
-                Err(_) => {}
+                Ok(look) => {
+                    let grants = ctx.consent.table.grants(&identity.incarnation);
+                    held = look.holds && consent::covers(&grants, &look.url);
+                }
+                Err(refusal) if refusal.code == "engine_error" && tries == 1 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    continue;
+                }
+                // A page that cannot say is no reason not to leave it; staying in its document then proves nothing.
+                Err(refusal) if refusal.code != "stopped" && moves(condition) => held = true,
+                Err(refusal) => {
+                    return Err(nothing(window_lacks(
+                        ctx,
+                        identity,
+                        &target.url,
+                        None,
+                        refusal,
+                    )))
+                }
             }
+            break;
         }
     }
     // The window refuses an action within `QUIET` of the person's input to the page; it is asked again until they
@@ -1499,8 +1518,8 @@ async fn act(
     };
     let mut outcome = None;
     if let Some((condition, about)) = &expected {
-        outcome = Some(if already {
-            Expected::AlreadyTrue
+        outcome = Some(if held && !moves(condition) {
+            (Expected::AlreadyTrue, "")
         } else {
             let wait = Wait {
                 condition,
@@ -1511,15 +1530,20 @@ async fn act(
             };
             // Whatever ended the wait, the action was done.
             match watch(ctx, identity, target, &wait).await {
-                Ok(None) => Expected::Met,
-                Ok(Some(_)) => Expected::NotMet,
+                Ok(None) => (Expected::Met, ""),
+                Ok(Some(why)) => (Expected::NotMet, why.code),
                 Err(refusal) => return Err(lost(refusal)),
             }
         });
     }
-    let waited = matches!(outcome, Some(Expected::Met | Expected::NotMet));
+    let waited = matches!(outcome, Some((Expected::Met | Expected::NotMet, _)));
     let (after, effects) = settle(ctx, identity, target, &before, waited).await;
     let after = after.unwrap_or_else(|| before.clone());
+    if held && after.doc == before.doc {
+        if let Some((outcome @ Expected::Met, _)) = &mut outcome {
+            *outcome = Expected::AlreadyTrue;
+        }
+    }
     let window = window_name(&target.window);
     let shown = consent::covers(&ctx.consent.table.grants(&identity.incarnation), &after.url);
     let reply = rules::Reply {
@@ -1728,7 +1752,8 @@ async fn settle(
 ) -> (Option<rules::Place>, rules::Effects) {
     let mut after = None;
     let started = tokio::time::Instant::now();
-    let steps: &[u64] = if waited { &[50] } else { &[250, 250, 500] };
+    // The last quarter of `SETTLE` is for the snapshot that tells what changed.
+    let steps: &[u64] = if waited { &[50] } else { &[250, 250, 250] };
     for step in steps {
         tokio::time::sleep(std::time::Duration::from_millis(*step)).await;
         let left = rules::SETTLE.saturating_sub(started.elapsed());
@@ -1785,6 +1810,8 @@ async fn settle(
                 .await
                 .ok()
                 .and_then(|raw| rules::check_answer(&raw).ok())
+                // Read only in part, it does not tell what changed.
+                .filter(|answer| !rules::unread(answer, false))
                 // As granted when it answers: lines read after a Stop are not the agent's.
                 .filter(|answer| {
                     answer.doc == doc
@@ -1946,11 +1973,12 @@ async fn open(
         return Err(refusal);
     }
     let mut outcome = None;
+    let mut next = String::new();
     if let Some(condition) = &request.until {
         // The page is open whatever comes of the wait, and its id is what the next command needs.
         let opened = |refusal: Refusal| Refusal {
             message: format!("page {page} is open: {}", refusal.message),
-            next: Some(rules::next_for("wait_timeout", Some(&page), Sent::Yes)),
+            next: Some(rules::next_for(refusal.code, Some(&page), Sent::Yes)),
             ..refusal.sent(Sent::Yes)
         };
         let mut target = ctx
@@ -1973,11 +2001,13 @@ async fn open(
         };
         outcome = Some(match watch(ctx, identity, &target, &wait).await {
             Ok(None) => Expected::Met,
-            Ok(Some(_)) => Expected::NotMet,
+            Ok(Some(why)) => {
+                next = rules::next_for(why.code, Some(&page), Sent::Yes);
+                Expected::NotMet
+            }
             Err(refusal) => return Err(opened(lost(refusal))),
         });
     }
-    let next = rules::next_for("wait_timeout", Some(&page), Sent::Yes);
     let mut out = if request.json {
         json!({ "page": page, "origin": origin, "onScreen": true })
     } else {
@@ -2136,7 +2166,7 @@ fn finish(
     match verb {
         Verb::Snapshot => {
             let nodes = rules::check_snapshot(&answer)?;
-            let unread = rules::unread(&answer);
+            let unread = rules::unread(&answer, request.find.is_some());
             let rendered = rules::render(&nodes, request.interactive);
             let options = format!(
                 "{}|{}|{}",
@@ -2179,7 +2209,10 @@ fn finish(
         _ => {
             let (text, more) = rules::check_text(&answer);
             if request.full {
-                let more = more.then(|| format!("perch browser snapshot --page {}", target.page));
+                let within = request.within.as_ref();
+                let within = within.map_or(String::new(), |within| format!(" --within {within}"));
+                let more =
+                    more.then(|| format!("perch browser snapshot --page {}{within}", target.page));
                 return to_file(&reply, &text, more.as_deref(), request.json);
             }
             Ok(reply.page_text(request, &text, more))
@@ -4040,6 +4073,137 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(out["expect"], want, "{to}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_held_before_a_route_change_in_the_same_document_proves_nothing() {
+        for (doc, want) in [("d1", "already_true"), ("d2", "met")] {
+            let (fx, _heard, sent) = fixture(true);
+            let went = std::sync::atomic::AtomicBool::new(false);
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            window(fx.registry.clone(), sent, move |verb, frame| {
+                let now = went.load(std::sync::atomic::Ordering::SeqCst);
+                let (doc, url) = if now {
+                    (doc, "http://localhost:3000/#/orders")
+                } else {
+                    ("d1", "http://localhost:3000/#/cart")
+                };
+                match verb {
+                    "where" => Ok(place(doc, url, "Shop")),
+                    // The navigation bar says it on every route.
+                    "text" => looks(doc, url, |_, _| true, &count, frame),
+                    "goto" => {
+                        went.store(true, std::sync::atomic::Ordering::SeqCst);
+                        Ok(json!({ "ok": true, "before": place("d1", url, "Shop") }))
+                    }
+                    _ => Err("bad_request".into()),
+                }
+            });
+            let out = fx
+                .run(json!({ "verb": "goto", "url": "http://localhost:3000/#/orders", "expect": { "text": "Orders" } }))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(out["expect"], want, "{doc}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_action_is_not_sent_when_what_held_before_it_cannot_be_told() {
+        for (fails, clicks) in [(1, 1), (9, 0)] {
+            let (fx, _heard, sent) = fixture(true);
+            fx.saw("d1");
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            let frames = window(fx.registry.clone(), sent, move |verb, frame| match verb {
+                "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+                "text" if count.load(std::sync::atomic::Ordering::SeqCst) < fails => {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Err("engine_error".into())
+                }
+                "text" => looks("d1", "http://localhost:3000/", |_, _| true, &count, frame),
+                "click" => Ok(
+                    json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Form") }),
+                ),
+                _ => Err("bad_request".into()),
+            });
+            let out = fx
+                .run(json!({ "verb": "click", "ref": "e3", "expect": { "text": "Saved" } }))
+                .await
+                .unwrap();
+            assert_eq!(sent_verbs(&frames, "click").len(), clicks);
+            match out {
+                Ok(out) => assert_eq!(out["expect"], "already_true"),
+                Err(refused) => {
+                    assert_eq!((refused.code, refused.sent.word()), ("engine_error", "no"))
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_result_lost_on_another_site_or_to_a_stop_next_asks_the_person_nothing() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        window(fx.registry.clone(), sent, move |verb, frame| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+            "text" if count.load(std::sync::atomic::Ordering::SeqCst) == 0 => {
+                looks("d1", "http://localhost:3000/", |_, _| false, &count, frame)
+            }
+            "text" => looks("d2", "https://login.example/", |_, _| true, &count, frame),
+            "click" => {
+                Ok(json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Form") }))
+            }
+            _ => Err("bad_request".into()),
+        });
+        let out = fx
+            .run(json!({ "verb": "click", "ref": "e3", "expect": { "text": "Welcome" }, "timeout": 1000 }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (&out["expect"], &out["next"]),
+            (&json!("not_met"), &json!("perch browser tabs"))
+        );
+        let opening = fx.run(json!({ "verb": "open", "url": "http://localhost:3000/shop", "expect": { "text": "Shop" }, "timeout": 60_000 }));
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        assert!(!opening.is_finished());
+        fx.consent.table.stop(None);
+        let refused = opening.await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "stopped");
+        assert_eq!(refused.json(None)["next"], "perch browser tabs");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_read_only_in_part_does_not_tell_what_an_action_changed() {
+        for (cut, told) in [(false, true), (true, false)] {
+            let (fx, _heard, sent) = fixture(true);
+            fx.saw("d1");
+            window(fx.registry.clone(), sent, move |verb, _| match verb {
+                "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+                "snapshot" => Ok(
+                    json!({ "ok": true, "doc": "d1", "url": "http://localhost:3000/", "title": "Form", "cut": cut, "nodes": [
+                    { "ref": "e1", "role": "form", "name": "", "depth": 0 },
+                    { "ref": "e3", "role": "button", "name": "Go", "depth": 1 },
+                ] }),
+                ),
+                "click" => Ok(
+                    json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Form") }),
+                ),
+                _ => Err("bad_request".into()),
+            });
+            let out = fx
+                .run(json!({ "verb": "click", "ref": "e3" }))
+                .await
+                .unwrap()
+                .unwrap();
+            let text = out["text"].as_str().unwrap();
+            assert_eq!(
+                text.contains("No line of your last snapshot changed."),
+                told,
+                "{text}"
+            );
         }
     }
 

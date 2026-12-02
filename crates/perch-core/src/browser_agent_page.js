@@ -233,7 +233,7 @@
   function statesOf(el, role) {
     const states = [];
     const aria = (name) => el.getAttribute("aria-" + name);
-    if (el.disabled || aria("disabled") === "true") states.push("disabled");
+    if (disabled(el)) states.push("disabled");
     if (el.checked === true || aria("checked") === "true") states.push("checked");
     else if (el.indeterminate === true || aria("checked") === "mixed") states.push("mixed");
     if ((role === "option" && el.selected === true) || aria("selected") === "true") states.push("selected");
@@ -280,17 +280,21 @@
     const flat = request.interactive === true;
     const most = flat ? 2 * MAX_NODES : MAX_NODES;
     const room = (role) => nodes.length < MAX_NODES || (flat && INTERACTIVE.has(role));
-    // `visible`: the parent's computed visibility, which a text node shows by.
-    function visit(node, depth, quiet, visible) {
+    let skipped = false;
+    const fits = (role) => room(role) || !(skipped = true);
+    // `level`: what `depth` is counted in, for `--interactive` the controls around a node alone. `visible`: the parent's
+    // computed visibility, which a text node shows by.
+    function visit(node, depth, level, quiet, visible) {
       if (++seen > MAX_VISITED || nodes.length >= most) return false;
       if (node.nodeType === 3) {
-        if (quiet || depth >= limit || !visible || !room("text")) return true;
+        if (quiet || level >= limit || !visible || !fits("text")) return true;
         const text = clip(node.data);
         if (text) nodes.push({ ref: refOf(node), role: "text", name: text, depth });
         return true;
       }
       if (node.nodeType !== 1 && node.nodeType !== 11) return true;
       let next = depth;
+      let deeper = level;
       let hush = quiet;
       let inside = visible;
       if (node.nodeType === 1) {
@@ -301,7 +305,7 @@
         const shown = style.visibility === "visible";
         inside = shown;
         if (role && role !== "none" && role !== "generic" && shown) {
-          if (depth < limit && room(role)) {
+          if (level < limit && fits(role)) {
             const entry = { ref: refOf(node), role, name: nameOf(node, role), states: statesOf(node, role),
               box: box(node), depth };
             const value = valueOf(node, role);
@@ -315,20 +319,24 @@
             nodes.push(entry);
           }
           next = depth + 1;
+          if (!flat || INTERACTIVE.has(role)) deeper = level + 1;
           hush = quiet || FROM_CONTENT.has(role);
         }
         // A frame is another document; a textarea's text is its value, read above (or not, for a secret one).
         // nor is anything inside a secret field (a card select's chosen option).
         if (node.localName === "iframe" || node.localName === "textarea" || secret(node)) return true;
       }
-      if (next > limit) return true;
-      for (const child of node.childNodes) if (!visit(child, next, hush, inside)) return false;
-      if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) if (!visit(child, next, hush, inside)) return false;
+      if (deeper > limit) return true;
+      for (const child of node.childNodes) if (!visit(child, next, deeper, hush, inside)) return false;
+      if (node.shadowRoot) {
+        for (const child of node.shadowRoot.childNodes) if (!visit(child, next, deeper, hush, inside)) return false;
+      }
       return true;
     }
-    // Past the bounds above, what was read so far, marked: the core says there is more.
-    const cut = !visit(start, 0, false, true);
-    return reply({ ok: true, nodes, cut });
+    // Past the bounds above, what was read so far, marked: the core says there is more. `skipped`: controls alone were
+    // read from some point on.
+    const cut = !visit(start, 0, 0, false, true);
+    return reply({ ok: true, nodes, cut, skipped });
   }
 
   // What a snapshot calls a node: its role and name, as `nodes` carry them.

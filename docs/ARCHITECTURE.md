@@ -1104,8 +1104,8 @@ through the window's `text` read, every 250 ms and after 5 s every second, for 1
 read's grant for the site, the run and its Stops checked at every look; a page on a site without a grant is looked at
 again and nothing of it is told. Text is searched in what `text` shows; the page answers with the words around each
 match and the core looks again in the redacted words, so a wait cannot guess a secret one letter at a time. An action's
-condition is checked just before it too (`already_true`); one that navigates counts only once the page moved. The action
-is sent once whatever comes of the wait, and a Stop or a lost window during it answers `sent: yes`.
+condition is checked just before it too (`already_true`), and the action is not sent when that cannot be told; one that
+navigates counts only once the page moved, and what held before counts only in another document. The action is sent once whatever comes of the wait, and a Stop or a lost window during it answers `sent: yes`.
 
 **A page's console, requests and PDF** (`browser_agent/capture.rs` rules with `capture.js` and `console_hook.js`,
 native `browser/capture.rs`, `perch browser console|network|pdf`; capability `browser.capture.v1`, riding
