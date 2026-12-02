@@ -40,6 +40,26 @@ pub struct BotEventRow {
     pub created_at: i64,
 }
 
+/// What of one bot waits for the person (`HistoryDb::bots_waiting`), under the session that shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotWaiting {
+    pub bot_id: String,
+    pub session_id: String,
+    pub agent_id: String,
+    pub workspace_id: Option<String>,
+    pub project_id: Option<String>,
+    /// Suggested tasks to approve.
+    pub jobs: u32,
+    /// Replies to post.
+    pub held: u32,
+    /// Replies that were not sent, and those that may have been.
+    pub failed: u32,
+    pub unconfirmed: u32,
+    /// Messages Perch cannot show reached the bot.
+    pub unresolved: u32,
+    pub since: i64,
+}
+
 /// One post a bot made or holds, and its receipt: a reply, a job's report or a refusal note.
 /// `state`: `held` (in the outbox), `queued`, `posting` (claimed for one attempt), `posted`,
 /// `failed` (certainly not posted), `unconfirmed` (may have been), `discarded` or `empty` (the turn
@@ -381,6 +401,8 @@ impl HistoryDb {
                 parts_sent INTEGER NOT NULL DEFAULT 0
              );
              CREATE INDEX IF NOT EXISTS bot_posts_bot ON bot_posts(bot_id, created_at);
+             CREATE INDEX IF NOT EXISTS bot_posts_waiting ON bot_posts(bot_id)
+                WHERE state IN ('held', 'failed', 'unconfirmed', 'unresolved');
              -- The message a job (a sub-session, or the card that may start one) was started for
              -- (`event_row` empty: none), and the lead it was started under.
              CREATE TABLE IF NOT EXISTS bot_jobs (
@@ -1146,6 +1168,44 @@ impl HistoryDb {
              ORDER BY p.created_at, p.rowid",
             &[&bot_id, &(limit as i64)],
         )
+    }
+
+    /// What waits for the person at each bot that has a lead, with when the oldest of it came. Every run's
+    /// suggested tasks count, as they do in the lead's Pending decisions. The note to a refused sender does
+    /// not: a stranger could then ask for the person.
+    pub fn bots_waiting(&self) -> anyhow::Result<Vec<BotWaiting>> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn.prepare(
+            "SELECT b.id, s.id, COALESCE(NULLIF(s.cli_provider_id, ''), b.agent), s.workspace_id, s.project_id,
+                SUM(w.what = 'job'), SUM(w.what = 'held'), SUM(w.what = 'failed'),
+                SUM(w.what = 'unconfirmed'), SUM(w.what = 'unresolved'), MIN(w.at)
+             FROM bots b JOIN sessions s ON s.id = b.lead_session_id
+             JOIN (
+                SELECT j.id AS bot_id, 'job' AS what, g.created_at AS at
+                FROM bots j JOIN suggestions g ON g.lead_session_id = j.lead_session_id
+                WHERE g.state NOT IN ('starting', 'started', 'handed', 'dismissed')
+                UNION ALL
+                SELECT bot_id, state, created_at FROM bot_posts
+                WHERE state IN ('held', 'failed', 'unconfirmed', 'unresolved') AND kind <> 'refusal'
+             ) w ON w.bot_id = b.id
+             GROUP BY b.id ORDER BY MIN(w.at)",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(BotWaiting {
+                bot_id: row.get(0)?,
+                session_id: row.get(1)?,
+                agent_id: row.get(2)?,
+                workspace_id: row.get(3)?,
+                project_id: row.get(4)?,
+                jobs: row.get(5)?,
+                held: row.get(6)?,
+                failed: row.get(7)?,
+                unconfirmed: row.get(8)?,
+                unresolved: row.get(9)?,
+                since: row.get(10)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Posts queued to go that no attempt claimed (the core stopped first), oldest first: safe to

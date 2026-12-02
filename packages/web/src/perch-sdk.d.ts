@@ -655,7 +655,8 @@ declare module "@perch/sdk" {
     onSendHere?(task: string): Promise<{ ok: boolean; reason?: string }>;
   }
   /** The Pending decisions dialog (`stock:terminal-decisions`): each waiting task with Approve and Cancel, its details,
-   * Approve all and Cancel all, and with `inbound` a "Messages waiting for you" section (Deliver, Discard, Deliver all).
+   * Approve all and Cancel all, and with `inbound` a "Messages waiting for you" section (Deliver, Discard, Deliver all) and
+   * a bot's posts that wait for the person (Post, Edit, Discard; Retry, Deliver again, Dismiss).
    * The core decides what each click does; it closes itself when nothing waits (1.15). */
   export function DecisionsDialog(props: DecisionsDialogProps): ReactElement;
   /** A confirmation before something that cannot be undone. `busy`: it is running and can no longer be cancelled. */
@@ -1708,15 +1709,16 @@ declare module "@perch/sdk" {
   export type InboundModeName = "accept" | "hold" | "refuse";
   /** One post of a bot (a reply, a job's report or the note a stranger was sent) with its receipt, for the bot's chat
    * (`bots.v1`). `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
-   * `unconfirmed` (may have been posted; Retry), `discarded` or `empty`. `kind` `delivery`: a message Perch cannot
+   * `unconfirmed` (may have been posted; Retry or Dismiss, as for `failed`), `dismissed`, `discarded` or `empty`. `kind` `delivery`: a message Perch cannot
    * show reached the bot, `unresolved` until the person answers it (Deliver again, Dismiss). `mailId`: the message it answers. */
   export interface BotPost { id: string; source: string; threadId: string; senderName: string; senderId?: string; kind: string; text: string; file?: string; state: string; reason?: string; mailId?: string; at: number }
-  /** What a session holds for its person; a bot's lead also has its bot's latest posts. */
-  export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[] }
+  /** What a session holds for its person; a bot's lead also has its bot's latest posts. `stopped`: that bot is stopped, so
+   * its posts are answered and its tasks dismissed without the input lease, which no view can hold then. */
+  export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[]; stopped?: boolean }
   export interface InboundOutcome { outcome: string; reason?: string; count?: number }
   export type InboundClick = { action: "set_mode"; mode: InboundModeName } | { action: "deliver" | "discard"; messageId: string } | { action: "deliver_all" | "discard_all" }
     | { action: "post"; postId: string; text?: string } | { action: "discard_post" | "retry_post" | "deliver_again" | "dismiss_post"; postId: string };
-  export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation: number; agent?: string; model?: string; effort?: string; worktree?: boolean }
+  export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation?: number; agent?: string; model?: string; effort?: string; worktree?: boolean }
   export interface SuggestionOutcome { outcome: string; reason?: string; results?: SuggestionResult[] }
 
   /** One chat as Perch runs it. Actions that type into the CLI need this view to hold its input (`controlling`). */

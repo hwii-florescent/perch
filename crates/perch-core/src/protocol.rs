@@ -1010,7 +1010,8 @@ pub struct BrowserNoteHint {
 
 /// One durable attention event (`server/attention.rs`). `kind`: `question`
 /// (Needs You until answered), `failed` (Needs You until the next turn),
-/// `finished` / `exited` (Recent updates). `certainty`: `verified` (native
+/// `finished` / `exited` (Recent updates), `bot` (Needs You while anything waits for the person at a
+/// bot; `summary` says what, and it is never stored). `certainty`: `verified` (native
 /// bridge or lifecycle evidence), `heuristic` (title/output guess) or
 /// `unconfirmed` (evidence predates a restart). Read is not resolved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2176,7 +2177,9 @@ pub enum ClientMessage {
         card_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         suggestion_id: Option<String>,
-        generation: u64,
+        /// None from a view that holds no lease: `dismiss` for a stopped bot's session needs none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3759,6 +3762,10 @@ pub enum ServerMessage {
         /// bot's latest posts and every one still waiting for the person, oldest first.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         posts: Vec<BotPost>,
+        /// The session leads a bot that is stopped: its posts are answered and its suggested tasks
+        /// dismissed without the input lease, which no view can hold then.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stopped: bool,
     },
 
     /// Reply to `inbound.act`. `outcome`: `done` or `refused` (nothing changed; `reason` says why).

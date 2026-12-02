@@ -32,6 +32,7 @@ export function postLine(post: BotPost): string {
     case "discarded": return `${what} to ${place} discarded`;
     case "empty": return `No reply to ${place}: the turn ended without one`;
     case "held": return `${what} to ${place} waits for you`;
+    case "dismissed": return `${what} to ${place} dismissed`;
     default: return `${what} to ${place}: ${post.state}`;
   }
 }
@@ -46,8 +47,13 @@ export function isUnresolved(post: BotPost): boolean {
   return post.kind === "delivery" && post.state === "unresolved";
 }
 
-/** One of a bot's posts as a quiet row in its chat: what became of it, and Retry when it failed or is unconfirmed. A
- * click opens the text that was (or was to be) posted. */
+/** The posts that wait for the person, as the core counts them: not the note to a refused sender. */
+export function waitingPosts(posts: readonly BotPost[]): BotPost[] {
+  return posts.filter((post) => post.kind !== "refusal" && ["held", "failed", "unconfirmed", "unresolved"].includes(post.state));
+}
+
+/** One of a bot's posts as a quiet row in its chat: what became of it, and Retry or Dismiss when it failed or is
+ * unconfirmed. A click opens the text that was (or was to be) posted. */
 export function BotPostRow({ post, canAct, act }: { post: BotPost; canAct: boolean; act: (click: InboundClick) => Promise<InboundOutcome> }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,6 +75,7 @@ export function BotPostRow({ post, canAct, act }: { post: BotPost; canAct: boole
         <span className={cn("min-w-0 truncate", alert && "text-yellow")} data-testid="native-cli-bot-post-line">{postLine(post)}</span>
         {post.reason && <span className="min-w-0 truncate text-subtext-0 opacity-75" data-testid="native-cli-bot-post-reason">{post.reason}</span>}
       </button>
+      {canRetry(post) && post.kind !== "refusal" && <button type="button" disabled={!canAct || busy} data-testid="native-cli-bot-post-dismiss" onClick={() => void answer("dismiss_post")} className={button({ size: "sm" })}>Dismiss</button>}
       {canRetry(post) && <button type="button" disabled={!canAct || busy} data-testid="native-cli-bot-post-retry" onClick={() => void answer("retry_post")} className={button({ size: "sm" })}>Retry</button>}
       {isUnresolved(post) && <>
         <button type="button" disabled={!canAct || busy} data-testid="native-cli-bot-post-dismiss" onClick={() => void answer("dismiss_post")} className={button({ size: "sm" })}>Dismiss</button>

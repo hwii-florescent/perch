@@ -174,3 +174,37 @@ it("a bot's held reply is a Pending decision: Post as written, Post an edit, or 
   expect(act_).toHaveBeenLastCalledWith({ action: "discard_post", postId: "p1" });
   t.done();
 });
+
+it("a bot's posts that were not sent or not confirmed wait too, each sent again or dismissed; a refused sender's note does not", async () => {
+  const post = { id: "p1", source: "telegram", threadId: "t", senderName: "Ana", kind: "reply", text: "draft", state: "failed", reason: "no such chat", at: 0 };
+  const act_ = vi.fn().mockResolvedValue({ outcome: "refused", reason: "that post was already answered" });
+  const posts = [post, { ...post, id: "p2", state: "unconfirmed" }, { ...post, id: "p3", kind: "delivery", state: "unresolved" }, { ...post, id: "p4", kind: "refusal" }, { ...post, id: "p5", state: "dismissed" }];
+  const t = mount({ cards: [], inbound: { state: { mode: "accept", held: [], posts }, act: act_, onOpen: vi.fn() } });
+  expect(document.body.textContent).toContain("Pending decisions (3)");
+  expect(t.all("native-cli-unsent-line").map((line) => line.textContent)).toEqual([
+    "Reply to Telegram · Ana not sent", "Reply to Telegram · Ana may not have been sent", "Message from Telegram · Ana may not have reached the bot",
+  ]);
+  expect(t.q("native-cli-unsent-reason").textContent).toBe("no such chat");
+  await act(async () => t.all("native-cli-unsent-again")[0]!.click());
+  expect(act_).toHaveBeenLastCalledWith({ action: "retry_post", postId: "p1" });
+  expect(t.q("native-cli-unsent-note").textContent).toBe("that post was already answered");
+  await act(async () => t.all("native-cli-unsent-again")[2]!.click());
+  expect(act_).toHaveBeenLastCalledWith({ action: "deliver_again", postId: "p3" });
+  await act(async () => t.all("native-cli-unsent-dismiss")[1]!.click());
+  expect(act_).toHaveBeenLastCalledWith({ action: "dismiss_post", postId: "p2" });
+  t.done();
+});
+
+it("while the bot is stopped its posts are answered and its tasks cancelled without the input; nothing is approved", () => {
+  const post = { id: "p1", source: "telegram", threadId: "t", senderName: "Ana", kind: "reply", text: "draft", state: "held", at: 0 };
+  const posts = [post, { ...post, id: "p2", state: "failed" }];
+  const off = (stopped: boolean) => {
+    const t = mount({ canAct: false, inbound: { state: { mode: "accept", held: [], posts, stopped }, act: vi.fn(), onOpen: vi.fn() } });
+    const ids = ["native-cli-suggestion-approve", "native-cli-suggestion-approve-all", "native-cli-suggestion-cancel", "native-cli-suggestion-cancel-all", "native-cli-outbox-post-button", "native-cli-unsent-again", "native-cli-unsent-dismiss"];
+    const seen = { why: t.q("native-cli-suggestion-lease").textContent, off: ids.map((id) => t.q(id).hasAttribute("disabled")) };
+    t.done();
+    return seen;
+  };
+  expect(off(true)).toEqual({ why: "This bot is stopped. Start it to approve a task or deliver a message.", off: [true, true, false, false, false, false, false] });
+  expect(off(false).off).toEqual(Array(7).fill(true));
+});

@@ -27,7 +27,7 @@ import { ModelPicker, OptionLabels, type OptionChange } from "./OptionLabels";
 import { SubagentRoster } from "./SubagentRoster";
 import { blocksOf, slid, windowAround, windowOf, type DrawnWindow } from "./transcript";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard";
-import { BotPostRow, placePosts } from "./BotPosts";
+import { BotPostRow, placePosts, waitingPosts } from "./BotPosts";
 import { ContextRing } from "./ContextRing";
 import { FolderIcon } from "./icons";
 
@@ -197,11 +197,12 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
   // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
   const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
-  // A bot's lead: its replies held in the outbox are Pending decisions too; its other posts are rows in the transcript.
+  // A bot's lead: its posts that wait for the person are Pending decisions too. All but the held replies are also rows in
+  // the transcript. While the bot is stopped no view can hold its input, and they are answered without it.
   const posts = chat.inbound.state.posts ?? [];
-  const decisionCount = waitingTasks + chat.inbound.state.held.length + posts.filter((post) => post.state === "held").length;
+  const decisionCount = waitingTasks + chat.inbound.state.held.length + waitingPosts(posts).length;
   const placed = placePosts(posts, blocks);
-  const postRow = (post: (typeof posts)[number]) => <BotPostRow key={`post:${post.id}`} post={post} canAct={controlling && connected} act={chat.inbound.act} />;
+  const postRow = (post: (typeof posts)[number]) => <BotPostRow key={`post:${post.id}`} post={post} canAct={(controlling && connected) || chat.inbound.state.stopped === true} act={chat.inbound.act} />;
   return <div className="native-cli-chat outline-none flex min-h-0 min-w-0 flex-1 flex-col [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]" data-testid="native-cli-chat" data-state={state} data-provider={providerId} data-native-pid={snapshot?.pid} data-native-session={snapshot?.providerSessionId} tabIndex={-1}
     onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") { event.preventDefault(); setFind((value) => value ?? ""); } }}
     // Files dropped anywhere on the chat, transcript or composer, are attached to the draft.

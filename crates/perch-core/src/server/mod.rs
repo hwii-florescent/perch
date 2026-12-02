@@ -1816,10 +1816,20 @@ fn spawn_agent_turn_state_task(state: AppState, mut open_turns: attention::OpenT
                 tokio::spawn(async move {
                     // ponytail: about seven minutes of looking, then the children stay the lead's; a person's
                     // Close settles them then, under the same proof.
+                    let told = Arc::new(std::sync::atomic::AtomicBool::new(false));
                     for step in 1..=60u64 {
-                        let (app, key) = (app.clone(), key.clone());
+                        let (app, key, told) = (app.clone(), key.clone(), told.clone());
                         let after = tokio::task::spawn_blocking(move || {
-                            sub_sessions::promote_after_exit(&app, &key, sequence)
+                            let after = sub_sessions::promote_after_exit(&app, &key, sequence);
+                            // A bot that stopped by itself is told as one a person stopped, whatever its agent left
+                            // running.
+                            if !told.load(std::sync::atomic::Ordering::Relaxed)
+                                && bots::leads_a_stopped(&app, &key.session_id)
+                            {
+                                told.store(true, std::sync::atomic::Ordering::Relaxed);
+                                bots::announce(&app);
+                            }
+                            after
                         })
                         .await;
                         if !matches!(after, Ok(sub_sessions::AfterExit::Wait)) {

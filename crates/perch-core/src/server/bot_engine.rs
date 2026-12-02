@@ -698,7 +698,13 @@ pub(super) fn act(
             "deliver_again" if db.redeliver_bot_event(post_id).map_err(failed)? => Ok(None),
             "dismiss_post"
                 if db
-                    .move_bot_post(post_id, &["unresolved"], "dismissed", "", None)
+                    .move_bot_post(
+                        post_id,
+                        &["unresolved", "failed", "unconfirmed"],
+                        "dismissed",
+                        "",
+                        None,
+                    )
                     .map_err(failed)? =>
             {
                 Ok(None)
@@ -1092,15 +1098,11 @@ pub(super) fn source_problems(
         .collect()
 }
 
-/// Tell the bot's chat that its posts changed.
+/// Tell the bot's chat that its posts changed, and its row what waits there now.
 fn announce(app: &AppState, bot: &BotRow) {
+    attention::broadcast(app);
     if let Some(lead) = &bot.lead_session_id {
-        let _ = app
-            .hub
-            .hub_events_tx
-            .send(Arc::new(ServerMessage::InboundChanged {
-                session_id: lead.clone(),
-            }));
+        super::inbound::announce(app, lead);
     }
 }
 
@@ -1181,13 +1183,20 @@ pub(super) fn act_for_lead(
     post_id: &str,
     action: &str,
     text: Option<&str>,
+    leased: bool,
 ) -> Result<u32, String> {
     let bot = app
         .db
         .bot_for_lead(session_id)
         .map_err(failed)?
         .ok_or("that session is not a bot's")?;
-    if let Some(post) = act(&app.db, &bot.id, post_id, action, text)? {
+    let decide = || act(&app.db, &bot.id, post_id, action, text);
+    let decided = if leased {
+        Some(decide())
+    } else {
+        super::bots::while_stopped(app, session_id, decide)
+    };
+    if let Some(post) = decided.ok_or(super::inbound::NO_LEASE)?? {
         send_now(app, &bot, &post);
     }
     announce(app, &bot);

@@ -49,6 +49,11 @@ it("Retry asks the core once for that post and shows a refusal in its words; wit
   await act(async () => q("native-cli-bot-post-retry")!.click());
   expect(act_).toHaveBeenCalledWith({ action: "retry_post", postId: "p1" });
   expect(host.textContent).toContain("that post was already answered");
+  await act(async () => q("native-cli-bot-post-dismiss")!.click());
+  expect(act_).toHaveBeenLastCalledWith({ action: "dismiss_post", postId: "p1" });
+  expect(postLine(post({ state: "dismissed" }))).toBe("Reply to Telegram · Ana dismissed");
+  act(() => root.render(<BotPostRow post={post({ kind: "refusal", state: "failed" })} canAct act={act_} />));
+  expect(q("native-cli-bot-post-dismiss")).toBeNull();
   act(() => root.render(<BotPostRow post={post({ state: "failed" })} canAct={false} act={act_} />));
   expect((q("native-cli-bot-post-retry") as HTMLButtonElement).disabled).toBe(true);
   act(() => root.render(<BotPostRow post={post()} canAct act={act_} />));

@@ -28,7 +28,9 @@ mod bots;
 mod browser_notes;
 mod instructions;
 pub use agent_mail::{Cancelled, Enqueued, MailRow, NewMail};
-pub use bots::{BotEventRow, BotPostRow, BotRow, EventQueued, NewBotPost, OpenBotEvent};
+pub use bots::{
+    BotEventRow, BotPostRow, BotRow, BotWaiting, EventQueued, NewBotPost, OpenBotEvent,
+};
 mod reporter;
 pub use reporter::{ReporterRun, StoredSummary};
 mod sub_sessions;

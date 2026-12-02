@@ -29,7 +29,7 @@ import { ModelPicker, OptionLabels } from "./OptionLabels.js";
 import { SubagentRoster } from "./SubagentRoster.js";
 import { blocksOf, slid, windowAround, windowOf } from "./transcript.js";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard.js";
-import { BotPostRow, placePosts } from "./BotPosts.js";
+import { BotPostRow, placePosts, waitingPosts } from "./BotPosts.js";
 import { ContextRing } from "./ContextRing.js";
 import { FolderIcon } from "./icons.js";
 const HINT = "text-[12px] text-subtext-0";
@@ -244,13 +244,14 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
     // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
     const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
-    // A bot's lead: its replies held in the outbox are Pending decisions too; its other posts are rows in the transcript.
+    // A bot's lead: its posts that wait for the person are Pending decisions too. All but the held replies are also rows in
+    // the transcript. While the bot is stopped no view can hold its input, and they are answered without it.
     const posts = chat.inbound.state.posts ?? [];
-    const decisionCount = waitingTasks + chat.inbound.state.held.length + posts.filter((post) => post.state === "held").length;
+    const decisionCount = waitingTasks + chat.inbound.state.held.length + waitingPosts(posts).length;
     const placed = placePosts(posts, blocks);
     const postRow = (post) => _jsx(BotPostRow, {
         post: post,
-        canAct: controlling && connected,
+        canAct: (controlling && connected) || chat.inbound.state.stopped === true,
         act: chat.inbound.act
     }, `post:${post.id}`);
     return _jsxs("div", {

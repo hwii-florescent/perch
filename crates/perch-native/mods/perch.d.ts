@@ -594,7 +594,9 @@ declare module "perch" {
   /** Goes to agent `sessionId`'s tab; false when it is gone. */
   /** The terminal-decisions dialog's click on card `cardId` of terminal tab `tab`: `click` is `{action, suggestionId?, agent?, model?, effort?, worktree?}`. Answers `{outcome, reason, results}` from the core, put on the terminal's own connection (a refusal when this window does not hold its input). */
   export function suggestionAct(tab: string, cardId: string, click: Record<string, unknown>): Promise<{ outcome: string; reason?: string; results?: unknown[] }>;
-  /** The terminal-suggestions chip's press: opens the decisions dialog of terminal tab `tab` (the `terminal-decisions` screen) while a task waits. */
+  /** The terminal-decisions dialog's click on what a bot's session `tab` holds: `click` is `{action, messageId?, postId?, text?}`. Answers `{outcome, reason, count}` from the core, as `suggestionAct`; a stopped bot's posts need no input lease. */
+  export function inboundAct(tab: string, click: Record<string, unknown>): Promise<{ outcome: string; reason?: string; count?: number }>;
+  /** The terminal-suggestions chip's press: opens the decisions dialog of terminal tab `tab` (the `terminal-decisions` screen) while anything waits. */
   export function suggestionsOpen(tab: string): void;
   export function contextOpenAgent(sessionId: string): boolean;
   /** Settings' "Empty workspace opens": the pane a new workspace starts with (`""` for none), null until the core

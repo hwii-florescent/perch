@@ -138,12 +138,14 @@ impl Workspace {
             .then(|| json!({ "sessionId": id, "providerId": chat, "terminalProviderId": cli }))
     }
 
-    /// `inbound.changed`: what a session holds, or how it takes messages, moved; its chat asks again.
+    /// `inbound.changed`: what a session holds, or how it takes messages, moved; its chat asks again, and so does a
+    /// bot's Pending decisions chip under its terminal.
     pub fn on_inbound_changed(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.chat_told(
             json!({"type": "inbound.changed", "sessionId": session_id}),
             cx,
         );
+        self.bot_inbound_changed(session_id, cx);
     }
 
     /// `bots.changed`: a bot or its sources' problems moved; Settings > Bots hears it among the broadcasts its

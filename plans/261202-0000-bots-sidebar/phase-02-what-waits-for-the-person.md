@@ -1,13 +1,16 @@
 ---
 phase: 2
 title: "What waits for the person"
-status: pending
+status: done
 priority: P2
 effort: "2-2.5d"
 dependencies: []
 ---
 
 # Phase 2: What waits for the person
+
+Status: done, reviewed by pi (rounds 1 and 2) and the code-review skill (REQUEST_CHANGES, round 3; pi had reached its usage
+limit). Round 3's four important findings are fixed and were not reviewed again, 2026-12-02
 
 ## Goal
 

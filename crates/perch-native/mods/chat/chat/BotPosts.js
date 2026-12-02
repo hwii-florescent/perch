@@ -38,6 +38,7 @@ export function postLine(post) {
         case "discarded": return `${what} to ${place} discarded`;
         case "empty": return `No reply to ${place}: the turn ended without one`;
         case "held": return `${what} to ${place} waits for you`;
+        case "dismissed": return `${what} to ${place} dismissed`;
         default: return `${what} to ${place}: ${post.state}`;
     }
 }
@@ -49,8 +50,12 @@ export function canRetry(post) {
 export function isUnresolved(post) {
     return post.kind === "delivery" && post.state === "unresolved";
 }
-/** One of a bot's posts as a quiet row in its chat: what became of it, and Retry when it failed or is unconfirmed. A
- * click opens the text that was (or was to be) posted. */
+/** The posts that wait for the person, as the core counts them: not the note to a refused sender. */
+export function waitingPosts(posts) {
+    return posts.filter((post) => post.kind !== "refusal" && ["held", "failed", "unconfirmed", "unresolved"].includes(post.state));
+}
+/** One of a bot's posts as a quiet row in its chat: what became of it, and Retry or Dismiss when it failed or is
+ * unconfirmed. A click opens the text that was (or was to be) posted. */
 export function BotPostRow({ post, canAct, act }) {
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -103,6 +108,14 @@ export function BotPostRow({ post, canAct, act }) {
                                 children: post.reason
                             })
                         ]
+                    }),
+                    canRetry(post) && post.kind !== "refusal" && _jsx("button", {
+                        type: "button",
+                        disabled: !canAct || busy,
+                        "data-testid": "native-cli-bot-post-dismiss",
+                        onClick: () => void answer("dismiss_post"),
+                        className: button({ size: "sm" }),
+                        children: "Dismiss"
                     }),
                     canRetry(post) && _jsx("button", {
                         type: "button",
