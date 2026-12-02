@@ -20,8 +20,8 @@ created: 2026-12-02
 ## Today and proposed
 
 ```text
-TODAY (native)                               PROPOSED (native = web in Chrome)
-Tab in the sidebar: nothing happens.         F6 / Shift-F6 move the keyboard between parts.   
+TODAY (native)                               PROPOSED (native = web in WebKit, Option-Tab)
+Tab in the sidebar: nothing happens.         F6 / Shift-F6 move the keyboard between parts.
 Buttons never take the keyboard.             Tab / Shift-Tab walk the controls in the web's order.
 No focus ring: the engine has no outline.    The focused control shows the web's 2px accent ring.
 Return or Space on a button: nothing.        Return or Space presses it; "Bots" folds.
@@ -86,8 +86,8 @@ reruns `npm run build:mods-runtime` after merging.
 
 ## Build rules for every phase
 
-- Follow `/Users/hwiii/Github/perch/plans/261130-2203-phase-build-wave-1/common.md` (skills, checks, review gate,
-  report). It lives in the main checkout, not in this branch, and every worktree on this computer can read it.
+- Follow [common.md](common.md) (skills, checks, review gate, report): a copy, in this branch, of
+  `plans/261130-2203-phase-build-wave-1/common.md` from the main checkout.
 - After any change under `crates/perch-native/mods-runtime/react/`, `crates/perch-native/mods/react-runtime/` or
   `packages/web/src/stock-ui/`, run `npm run build:mods-runtime` before any test. Commit the files it writes under
   `crates/perch-native/mods/`, and never edit them by hand. `node crates/perch-native/mods-runtime/react/build.mjs
@@ -156,8 +156,8 @@ answer differs is named.
 ## VoiceOver
 
 - **What this plan gives.** A person who uses Tab, Return and Space can reach and press every control, and can see
-  where the focus is. macOS's Full Keyboard Access (an accessibility feature with its own focus) reads the
-  accessibility tree, so it gains nothing from this plan.
+  where the focus is. Whether macOS's Full Keyboard Access (an accessibility feature with its own focus, read from
+  the accessibility tree) gains anything is not verified, and this plan does not test it.
 - **What it leaves out.** VoiceOver will still not read the stock screens. The pinned GPUI builds an AccessKit tree
   (`vendor/gpui-pre/src/window/a11y.rs`), and gpui-kit accepts `role` on an element
   (`vendor/gpui-kit/crates/shell/src/materialize.rs:3977`). But `gpui.mjs` sends no role, label or state, and the

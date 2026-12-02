@@ -49,8 +49,16 @@ dialog's Enter) is fixed at its source, for both clients.
 - Modify `crates/perch-native/mods-runtime/react/renderer.mjs`: default key actions in `handle.key`, `focusEdge(edge)`,
   the `mount` option `tabs: "wrap" | "edge"`, and the press rule (step 6).
 - Modify `crates/perch-native/mods/react-runtime/screen.js`: pass `tabs`, take the keyboard when a modal opens (step
-  5), and keep an edge result for phase 3.
-- Modify `packages/web/src/stock-ui/confirm/main.tsx` and `packages/web/src/stock-ui/confirm/confirm.test.tsx`.
+  5), keep an edge result for phase 3, and report focus while probing (step 9).
+- Modify `crates/perch-native/mods/react-runtime/host.js` (where `copy.host` is defined, beside `holdKeyboard` at
+  line 633) and `crates/perch-native/src/mods/perch.rs`: the host functions `isTopModal()` and `reportFocus(report)`,
+  and `pub fn focus_report(&self, key: &str) -> Option<Value>` on `Perch` for tests.
+- Modify `crates/perch-native/mods-runtime/react/css.mjs` only for step 6's user-agent ring (if its defaults live
+  there).
+- Modify `packages/web/src/stock-ui/confirm/main.tsx` and `packages/web/src/stock-ui/confirm/confirm.test.tsx`, and any
+  other stock screen step 7 finds.
+- Extend `crates/perch-native/tests/mods_floating_window.rs` (or the floating test that opens Settings) for the modal
+  entry.
 - Create `crates/perch-native/mods-runtime/react/test/tabbing.test.mjs`.
 - Regenerated, commit them with the change: the files `npm run build:mods-runtime` writes under
   `crates/perch-native/mods/` (`react-runtime/runtime.mjs` and the confirm screen's export). Never edit them by hand.
@@ -72,11 +80,15 @@ dialog's Enter) is fixed at its source, for both clients.
    - An engine slot (`data-perch-engine`) counts only if the source gave it a `tabIndex`.
 2. **Moving the focus.** In `handle.key(init)`, after the `keydown` dispatch was not prevented and before the
    text-field branch, for `Tab` with no Ctrl, Cmd or Alt:
-   - find the next stop after the active element in document order (Shift: the previous one before it). This also
-     works when the active element is not itself a stop (`tabIndex=-1`, an engine slot, the body). With nothing
-     focused, take the first (Shift: the last) stop;
-   - call `next.scrollIntoView({ block: "nearest" })`, then `handle.focus(next.id)`. That is the one render of the
-     press: do not call `render()` again;
+   - when the active element is a stop, take the next entry of the sorted `tabbables` list (Shift: the previous).
+     When it is not a stop (`tabIndex=-1`, an engine slot), take the first stop with `tabIndex` 0 that follows it in
+     document order (Shift: the last one before it). With nothing focused (the body), take the first stop (Shift: the
+     last);
+   - call `next.scrollIntoView({ block: "nearest" })`, then `handle.focus(next.id)`. A press must cause exactly one
+     describe. Today `handle.focus` renders at once, and `HostDocument.focus` also queues a restyle that renders again
+     in a microtask (`dom.mjs:434-451`, `renderer.mjs:471-480`). Make the queued one skip when nothing changed since
+     the last describe (the renderer's `version`/`drawn` counters), and test the count after microtasks and timers
+     have run;
    - past the end, or before the start: with `tabs: "wrap"`, go round. With `tabs: "edge"`, leave the focus, return
      `"edge-next"` or `"edge-prev"` (truthy, so callers keep stopping propagation), and render nothing;
    - return `true` after a move.
@@ -90,14 +102,20 @@ dialog's Enter) is fixed at its source, for both clients.
      key down, so press on key down and ignore repeats. Record this in a `ponytail:` comment;
    - never synthesise a click on a text field, `textarea` or `select`.
 4. **`focusEdge(edge)`.** A handle method for phase 3: focus the first (`"first"`) or last (`"last"`) stop with the
-   same path as step 2, as keyboard focus. Return whether there was one.
+   same path as step 2. It sets `document.lastInput = "key"` first, so the stop shows its ring even when the last
+   input in that screen was a press. `focusEdge("restore")` refocuses the element the screen last lost the focus
+   from (kept by step 5) if it is still a stop, else the first. Return whether a stop was focused.
 5. **screen.js.**
    - Pass `tabs: options.keyboard === true ? "wrap" : "edge"` to `mount`.
    - Take the keys when a modal opens. For `options.keyboard === true`, in `render`, when neither `this.keys` nor an
      engine inside the screen is focused and the screen has not yet taken it, call `this.keys.focus()` on
      `cx.timer.after(0)`, as `copy.onFocus` does. Escape still reaches the window first (`workspace.rs` `key()`),
      and `focus_back` (`screens.rs:553`) still restores the earlier focus on close. A source that focuses its own
-     element (an `autoFocus` field) still wins through the existing `onFocus` path.
+     element (an `autoFocus` field) still wins through the existing `onFocus` path. In the timer, check again before
+     focusing: the copy is not closed, `copy.host.isTopModal()` is true (a reader of `screens.top_modal()`), and
+     still nothing of the screen has the focus. A modal opened above it, or a close, then wins.
+   - When the render-time let-go blurs an element (`screen.js:280-292`), keep its id as `this.lastFocused` for
+     `focusEdge("restore")`.
    - On a result starting with `"edge-"`, stop propagation and keep it as `this.edge`. Phase 1 does nothing more with
      it.
 6. **Keyboard, pointer and script focus.** Keep a `document.lastInput` of `"key"` or `"pointer"`, set in
@@ -106,16 +124,28 @@ dialog's Enter) is fixed at its source, for both clients.
    in browsers, and a field the source focuses keeps today's look. Any press inside the screen while an element is
    focused sets that element's `pointerFocus = true` and touches `focus-visible` without moving the focus. This
    includes a press on the focused element itself: change `pressFocus` so its early return comes after this step. So
-   a click hides the ring, as in Chrome.
-7. **The confirm dialog.** In `confirm/main.tsx` `handleKeyDown`, on Enter, return early (leaving the event to the
-   focused control) when `document.activeElement` is a `button` other than `confirmRef.current`. Add a
-   `confirm.test.tsx` case: focus Cancel, press Enter, `onCancel` runs and `onConfirm` does not. Then check the other
-   document-level `keydown` listeners in `stock-ui` (`grep -rn 'addEventListener("keydown"' packages/web/src/stock-ui`:
-   18 hits). For each that acts on Enter or Space whatever has the focus, apply the same rule and add a test. List
-   the ones checked in the phase report.
+   a click hides the ring, as in a browser.
+   The web's ring rule (`base.css:76`) covers buttons, links, `summary` and `[role=button|menuitem]`. Check boxes,
+   radios and selects get WebKit's own user-agent ring there. Natively, add the user-agent rule
+   `input:is([type=checkbox],[type=radio]):focus-visible, select:focus-visible { outline: 2px solid var(--accent);
+   outline-offset: 1px }` to the runtime's user-agent defaults, so they show a ring too. It is an approximation of
+   WebKit's system ring; note it in a comment. Phase 2 draws it.
+7. **The confirm dialog.** In `confirm/main.tsx` `handleKeyDown`, Enter confirms only when the event was not
+   prevented and `document.activeElement` is the body, the dialog's own container or `confirmRef.current`. On any
+   other control (Cancel, the close guard's "Don't ask again" check box at `close-guard/main.tsx:51`, a sub-session
+   button) it returns and leaves the key to that control. In `confirm.test.tsx`, focus Cancel and dispatch Enter:
+   `onConfirm` does not run. Do the same with the check box. jsdom does not press a focused button on Enter, so also
+   add the runtime test below, which does. Then check the other document-level `keydown` listeners in `stock-ui`
+   (`grep -rn 'addEventListener("keydown"' packages/web/src/stock-ui`: 18 hits). For each that acts on Enter or
+   Space whatever has the focus, apply the same rule and add a test. List the ones checked in the phase report.
 8. **Build.** Run `npm run build:mods-runtime` after every runtime or stock-ui change and before any test.
    `node crates/perch-native/mods-runtime/react/build.mjs --check` must pass before commit. Run `npm run build` once
    for the stock-ui change, so the web export is current.
+9. **Focus report for tests.** While `probing()` is on (`perch-react`'s `probing`), `screen.js` calls
+   `copy.host.reportFocus({ active, order })` after each render: `active` is the key of `document.activeElement` (or
+   null for the body), and `order` is the keys of `tabbables`. The key is `data-testid`, else the parity name, else
+   `<tag>:<aria-label or trimmed text, first 40 chars>`. `Perch::focus_report(key)` returns the latest report for a
+   screen key. With probing off, it does nothing. Phases 3 and 4 assert focus with it, without needing the ring.
 
 ## Tests
 
@@ -130,7 +160,7 @@ small trees with `runtime.mount` from `support.mjs`'s `loadSidebar` and drive `h
 - Two radio groups with the same `name` in two forms give two stops.
 - With `tabs: "wrap"`, Tab on the last stop focuses the first. With `tabs: "edge"`, it returns `"edge-next"`, the
   focus stays, and `perch.render` is not called.
-- One Tab press calls `perch.render` exactly once (count the calls).
+- One Tab press calls `perch.render` exactly once, counted after `await new Promise((r) => setTimeout(r, 0))`.
 - After a Tab, the focused button's description has its `focus-visible:bg-*` style. After a press on it, the style is
   gone and the focus stays. A field focused by `autoFocus` still matches `:focus-visible`.
 - Return on a button fires `onClick` once with `detail === 0`. Space fires it once. A repeated Space
@@ -140,7 +170,16 @@ small trees with `runtime.mount` from `support.mjs`'s `loadSidebar` and drive `h
 - The real sidebar (`loadSidebar`, a fixture with one bot, one project and Quickchat): Tab reaches
   `workspace-bots-collapse`, and Return flips its `aria-expanded`.
 
-In `packages/web/src/stock-ui/confirm/confirm.test.tsx`: Return on a focused Cancel cancels.
+- The close guard's export mounted in the runtime: Shift-Tab to Cancel, Return. `onCancel` runs (its click) and
+  `onStop` does not. Tab to "Don't ask again", Return: nothing confirms. Space ticks it.
+- From `[tabIndex=2]` at the top of the document, with `[tabIndex=1]` and a button below: Tab gives 1, 2, button.
+- `focusEdge("first")` right after a press in the same screen shows the ring.
+
+In `packages/web/src/stock-ui/confirm/confirm.test.tsx`: Enter with Cancel or the check box focused does not confirm.
+
+In the floating window test (headless, probing on): open Settings, which focuses nothing. The first `tab` makes
+`focus_report("settings")` name its first stop. Open a confirm over it from the test, then close it: Settings's timer
+did not take the focus from the confirm while the confirm was up.
 
 ## Acceptance
 

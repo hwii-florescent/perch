@@ -18,7 +18,10 @@
 - A key reaches `screen.js` `on_key_down` (line 300) → `handle.key(domKey(event))` (`renderer.mjs:370`). That
   dispatches `keydown` to the active element, then submits on Enter or types into a text field. Nothing handles Tab,
   Space or Return on a button. `domKey` maps `tab` → `"Tab"` and `space` → `" "` (`screen.js:89-99`).
-- Modal screens (`keyboard: true`) have the keyboard while up (`workspace.rs` `key()` from line 2924; Escape is the window's).
+- Modal screens (`keyboard: true`) are given the keyboard while up: the window focuses their layer
+  (`src/mods/screens.rs:553`), and Escape is the window's (`workspace.rs` `key()` from line 2924). But the screen's
+  script hears keys only while its own handle `this.keys` is focused (`screen.js:300-303`), so a modal whose source
+  focuses nothing (Settings) hears no key until something in it is focused.
   In-flow screens (`keyboard: "in-flow"`: sidebar, tabs, files, review, chat, browser-toolbar, terminal-search) hold
   it only while one of their elements is focused (`screen.js:22-29`, `hold` 185-191, `workspace.rs:1282-1345`).
   `pane-header` and `status` never take it.
@@ -49,7 +52,8 @@
 - `tabIndex` is rare: listbox rows use `-1` (launcher, new-session, files), and the chat diff rows and terminal
   decisions use `0`. 22 stock screens have `onKeyDown`. Seven `onClick`s on non-controls are backdrops or a row
   strip.
-- Web dialogs set `aria-modal` but have no focus trap, so Tab can leave a dialog on the web.
+- Most web dialogs set `aria-modal` but have no focus trap, so Tab can leave them on the web. Context Bridge does
+  trap Tab (`packages/web/src/stock-ui/context-bridge/main.tsx:74-84`).
 
 ## GPUI, AccessKit and VoiceOver
 

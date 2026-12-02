@@ -24,7 +24,8 @@ Prove the whole feature where it runs:
   `screens.json`) in headless WebKit (`playwright.config.ts`: "the Mac app is a WKWebView") and writes the web JSON.
   `compare.mjs` gates them, and `compare.test.mjs` tests the gate.
 - The native JSON writers:
-  - `crates/perch-native/tests/common/parity.rs` `capture` (line 464) for the sidebar (`tests/mods_screen_capture.rs`);
+  - `crates/perch-native/tests/common/parity.rs` `capture` (line 464), called for the sidebar by
+    `tests/mods_sidebar.rs` (lines 120-141);
   - `crates/perch-native/tests/common/parity_screens.rs` (the report at about line 1552) for the chrome and floating
     screens (`tests/mods_chrome_capture.rs`, `tests/mods_floating_gate.rs`).
 - WebKit on macOS moves plain Tab only between text fields. Option-Tab reaches every control, which is the order a
@@ -39,17 +40,15 @@ Prove the whole feature where it runs:
   ⌃ or ⌥.").
 - `crates/perch-native/tests/screen_engine_measure.rs` (release) measures the 44-session sidebar.
   `tests/git_many_files_window.rs` and `tests/files_window.rs` build big Review and Files states.
-- Phase 2 names the ring `focus-ring:<data-testid or id>` while probing.
+- Phase 2 names the ring `focus-ring:<data-testid or id>` while probing. Phase 1's `Perch::focus_report(key)` gives a
+  screen's focused key and tab stops while probing.
+- `compare.mjs` `judge` (line 269) waives a failing state listed in `accepted-failures.json` by its label
+  (`settings/keyboard/light` is listed today).
 
 ## Files
 
 - Modify `e2e/native-parity/web-reference.spec.ts`, `e2e/native-parity/compare.mjs`, `e2e/native-parity/compare.test.mjs`.
 - Modify `crates/perch-native/tests/common/parity.rs` and `crates/perch-native/tests/common/parity_screens.rs`.
-- Modify `crates/perch-native/mods-runtime/react/renderer.mjs`: `handle.tabOrder()` (read-only keys of `tabbables`).
-- Modify `crates/perch-native/mods/react-runtime/screen.js` and `crates/perch-native/src/mods/perch.rs`: while
-  `probing()` is on, the screen reports its tab order after each render through a host function `reportTabOrder(list)`,
-  and `Perch` keeps the latest per screen key for tests (`pub fn tab_order(&self, key) -> Option<Vec<String>>`). It is
-  a no-op when not probing.
 - Create `crates/perch-native/tests/keyboard_nav_window.rs`, and register it in `crates/perch-native/Cargo.toml`
   (`harness = false`, as its neighbours).
 - Modify `crates/perch-native/tests/screen_engine_measure.rs`: a `tab_press` measure.
@@ -57,9 +56,9 @@ Prove the whole feature where it runs:
 
 ## Steps
 
-1. **One key per stop, the same on both sides:** `data-testid`, else the parity name, else `<tag>:<aria-label or
-   trimmed text, first 40 chars>`. Write it once in the web spec and once in `renderer.mjs`, each with a comment
-   naming the other.
+1. **One key per stop, the same on both sides:** phase 1's key (`data-testid`, else the parity name, else
+   `<tag>:<aria-label or trimmed text, first 40 chars>`). Write it in the web spec with a comment naming
+   `screen.js`'s copy.
 2. **Web reference.** For every state of `sidebar`, `settings`, `dialog`, `confirm`, `tabs`, `pane-header` and
    `status`, in the light theme only:
    - capture the resting screenshot and elements first, unchanged;
@@ -67,10 +66,14 @@ Prove the whole feature where it runs:
      stop (cap 200);
    - write the keys as `tabOrder` in that state's JSON. Put the walk after the capture, so the baseline image never
      shows a ring.
-3. **Native capture.** Each writer captures as today. Then, for the same states, it reads `perch.tab_order(key)` and
-   writes `tabOrder`. The walk never changes the resting capture.
+3. **Native capture.** Each writer captures as today. Then, for the same states, it walks with real keys: give the
+   screen the keyboard, dispatch `tab` through `dispatch_keystroke`, draw, and read `focus_report(key).active` after
+   each press, until the first stop comes back or the screen reports an edge (cap 200). It writes that list as
+   `tabOrder`. The `order` field of the report is not used here, so a reversed or broken key path cannot pass. The
+   walk runs after the resting capture and never changes it.
 4. **Gate.** In `compare.mjs`, for those seven screens, `tabOrder` is required on both sides. A missing field fails,
-   and so does an empty list where the web's is not empty. When the orders differ, report the first differing index
+   and so does an empty list where the web's is not empty. Keyboard results are their own result labels
+   (`<screen>/<state>/keyboard`), and `judge` never waives them: `accepted-failures.json` cannot list them. When the orders differ, report the first differing index
    and both lists. Add a passing case, a differing case and a missing-field case to `compare.test.mjs`. Modal screens
    compare only the stops inside the screen, so the web letting Tab escape a dialog (decision 3) does not show up.
 5. **Window test, `keyboard_nav_window.rs`** (headless, `gpui_shell::probing` on, keys through `dispatch_keystroke`):
@@ -84,6 +87,8 @@ Prove the whole feature where it runs:
      - Repeat for `workspace-chats-collapse` and one `project-toggle-<id>`. This is bots-sidebar acceptance 6 by
        keyboard.
      - Exactly one `focus-ring:*` record exists after each Tab.
+     - In the close guard, the "Don't ask again" check box shows a ring when Tab reaches it (phase 1's user-agent
+       rule).
      - A mouse click on the focused header removes the ring, and the click still folds the section.
    - **Settings:** dispatch `cmd-,`. With no autofocus in Settings, the first `tab` lands on its first stop (phase
      1's modal entry). Tab to a switch whose value this window can read without a core (an Appearance or sidebar view
@@ -102,13 +107,15 @@ Prove the whole feature where it runs:
    - A file tab with the editor engine focused (the `editor_typing.rs` set-up). Dispatch `tab`. The editor's focus
      handle is still the focused one, and its text changed as its own Tab changes it. No `focus-ring:*` record
      appears.
-   - A browser tab with its page focused (the `browser_pane.rs` set-up; skip with a printed reason if WebKit is not
-     available headless). Dispatch `tab`. The page's handle stays focused.
+   - A browser tab with its page first responder (the `browser_pane.rs` set-up, a fake page). Dispatch `tab`: the
+     page keeps `has_focus()`, and no screen holds the keyboard. That Tab moves the focus inside a real page is shown
+     by `tests/browser_webkit.rs` if it can run without taking focus; otherwise it is in the owner's check (phase 5).
 7. **Budget.** Add `tab_press` to `screen_engine_measure.rs`:
    - Shapes: the owner's sidebar (44 sessions), and a Review with many files (`git_many_files_window.rs` shape).
    - Give the screen the keyboard. Press Tab 30 times, then Shift-Tab 30 times.
-   - For each press, time from the dispatch to the settled frame: the handler, any timers it starts, and the render
-     and describe it causes.
+   - For each press, take the difference of the existing `script_time()` metric from before the dispatch to the
+     settled frame: the handler, any timers it starts, and the render and describe it causes. Walk within one
+     fixture at a time.
    - Assert that the focused key changed on every press (a no-op cannot pass), that each press ran exactly one
      describe, and that each press takes under 16 ms of script time in release. Print the median and the maximum. A
      debug build only reports.
@@ -116,9 +123,12 @@ Prove the whole feature where it runs:
 ## Acceptance
 
 - The parity run passes with `tabOrder` compared for the seven screens. No core, no agent:
+  first remove the generated outputs (the web reference folder and `parity::native_dir()`, both under the
+  gitignored artifacts folder), so a stale file cannot pass; then
   `cd e2e && npx playwright test -c native-parity/playwright.config.ts`, then
-  `cargo test -p perch-native --test mods_screen_capture --test mods_chrome_capture --test mods_floating_gate`,
-  then `node e2e/native-parity/compare.mjs --web-dir <web> --native-dir <native>`.
+  `cargo test -p perch-native --test mods_sidebar --test mods_chrome_capture --test mods_floating_gate` (check with
+  `grep -ln 'parity::capture\|parity_screens::' crates/perch-native/tests/*.rs` that no other writer is needed), then
+  `node e2e/native-parity/compare.mjs --web-dir <web> --native-dir <native>`.
 - `node --test e2e/native-parity/compare.test.mjs` passes.
 - `cargo test -p perch-native --test keyboard_nav_window` passes.
 - `cargo test --release -p perch-native --test screen_engine_measure` passes, with `tab_press` under 16 ms a press.
