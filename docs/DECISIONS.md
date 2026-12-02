@@ -7,6 +7,19 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-01 — Two apps: native desktop and native mobile (owner)
+
+Perch will end up as two apps: the native desktop app (`crates/perch-native`) and a native mobile app. The Tauri
+desktop app (`crates/perch-desktop`) is to be removed, so new work does not target it. Until the mobile app exists, the
+phone uses the web client as it does now.
+
+- A gap that only WebKit web clients have (Safari, the phone's web client, the Tauri app) may be accepted and
+  documented where native is sealed. The first case is an HTML visual's script-built connection hint (`preconnect`):
+  WebKit there resolves the host a page names and opens a connection to it, sending nothing on it. Native keeps
+  connection hints and DNS prefetching off.
+- HTML visuals ship Mermaid's `tiny` build (no mindmap or architecture diagrams, no math in diagram labels), which
+  brings a page with Mermaid within the +100 MB budget. Diagrams and math in chat are unaffected: perch-core draws them.
+
 ## 2026-12-01 — The Git view: large comparisons, menus, notes bar and binary files (owner)
 
 The owner approved these fixes to the review, the same on the web and native.
