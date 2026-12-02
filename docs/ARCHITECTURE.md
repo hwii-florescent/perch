@@ -399,8 +399,8 @@ cannot start with a dot) makes every `/agent/memory/*` call answer 403 and `perc
 while a person still lists and edits the files; `memory.state` carries `off` and an older core's absence means on.
 
 A bot's home (`server/bots.rs`, `db/bots.rs`; [DECISIONS](DECISIONS.md) 2026-11-26) is the exception: its
-`MEMORY.md` goes into each of its sessions as fenced data. Only Start in Settings > Bots starts a bot's agent: the
-runtime starts a bot lead's agent only while that Start's launch holds its permit (`AppState::bot_launches`), and
+`MEMORY.md` goes into each of its sessions as fenced data. Only a person's Start, in Settings > Bots or the bot's menu in the sidebar,
+starts a bot's agent: the runtime starts a bot lead's agent only while that Start's launch holds its permit (`AppState::bot_launches`), and
 any other attach (a terminal open, a wake) only joins one already running. Start builds the launch text
 (`bots::launch_text`: rules, soul, then the memory fenced as data) on every launch and resume and gives it in the
 launch itself, so no message reaches the agent before it: Claude, Pi and OMP read it from the session's
