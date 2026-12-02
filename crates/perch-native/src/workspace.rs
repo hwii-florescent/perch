@@ -260,6 +260,8 @@ pub struct Workspace {
     /// Sessions the core said ended whose tab went: not opened again while the core's list still
     /// holds them (it drops them a moment later, or keeps one whose shell exited).
     ended: HashSet<String>,
+    /// The sessions of the bots the sidebar last said run ([`Self::attach_started_bots`]).
+    running_bots: HashSet<String>,
     /// Per workspace, the core's shared tabs as last merged into its strip (`tabs::merge`).
     shared_base: HashMap<String, perch_core::shared_tabs::SharedTabs>,
     /// Per workspace, the last shared tabs written, so a repeat waits for the core's answer.
@@ -440,6 +442,7 @@ impl Workspace {
                 this.after_change(cx);
             }
             this.keep_agent_pages(cx);
+            this.attach_started_bots(cx);
             let connected = sidebar.read(cx).model().connected;
             this.files_connected(connected, cx);
             this.refresh_bridge(cx);
@@ -465,6 +468,7 @@ impl Workspace {
             link_wait: None,
             put_away: HashSet::new(),
             ended: HashSet::new(),
+            running_bots: HashSet::new(),
             shared_base: HashMap::new(),
             shared_sent: HashMap::new(),
             shared_heard: 0,
@@ -2737,6 +2741,25 @@ impl Workspace {
         }
         self.notice = None;
         self.after_change(cx);
+    }
+
+    /// A tab opened while its bot was stopped was refused, since only Start starts a bot: once the bot runs, its tab
+    /// attaches, as Retry CLI would.
+    fn attach_started_bots(&mut self, cx: &mut Context<Self>) {
+        let bots = self.sidebar.read(cx).model().store.saved_bots.iter();
+        let running: HashSet<String> = bots
+            .flatten()
+            .filter(|bot| bot.state.as_deref() == Some("running"))
+            .filter_map(|bot| bot.session_id.clone())
+            .collect();
+        for id in running.difference(&self.running_bots) {
+            let view = self.panes.get(id).and_then(|pane| pane.view.clone());
+            let refused = view.filter(|view| matches!(view.read(cx).status(), Status::Failed(_)));
+            if let (Some(view), Some(Ok(core))) = (refused, self.locate.as_ref().map(|at| at())) {
+                view.update(cx, |view, cx| view.restart(core, cx));
+            }
+        }
+        self.running_bots = running;
     }
 
     /// Every strip holds its workspace's sessions as the core lists them (`workspaceTabs`):

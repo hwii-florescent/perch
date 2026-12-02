@@ -478,6 +478,9 @@ fn window(rig: &mut Rig) {
     h.wait("the agent to start a fourth time", |_| {
         launches().len() == 4
     });
+    h.wait("the tab opened while it was stopped to attach", |h| {
+        h.ready(&lead)
+    });
 
     // Stop of a bot with a job asks what becomes of it. This one's job is gone since, so the core refuses the choice,
     // and the window says why.
