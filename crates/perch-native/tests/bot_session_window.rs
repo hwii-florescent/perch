@@ -119,9 +119,13 @@ fn click(h: &mut Harness, wanted: &str) {
 /// Why the window says session `lead` needs the person, when it does.
 fn need(h: &mut Harness, lead: &str) -> Option<String> {
     h.ws(|ws, cx| {
-        let store = &ws.sidebar().read(cx).model().store;
-        let event = store.needs_events.iter().find(|e| e.session_id == lead);
-        event.map(|e| e.summary.clone())
+        let sidebar = ws.sidebar().read(cx);
+        let row = sidebar.find_session(lead)?;
+        assert_eq!(
+            sidebar.model().needs_you,
+            usize::from(row.need_reason.is_some())
+        );
+        row.need_reason.clone()
     })
 }
 

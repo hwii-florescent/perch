@@ -171,7 +171,12 @@ pub(super) fn snapshot(app: &AppState) -> ServerMessage {
     ServerMessage::AttentionSnapshot { events }
 }
 
+/// Snapshots go out in the order they were read: one read earlier and sent later would bring back what the
+/// newer one had cleared.
+static ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(super) fn broadcast(app: &AppState) {
+    let _order = ORDER.lock().unwrap_or_else(|held| held.into_inner());
     broadcast_foundation(app, snapshot(app));
 }
 
@@ -338,6 +343,7 @@ pub(super) fn forget_session(app: &AppState, session_id: &str) {
 }
 
 pub(super) fn handle_list(state: &Arc<ConnState>) {
+    let _order = ORDER.lock().unwrap_or_else(|held| held.into_inner());
     let _ = state.out_tx.send(snapshot(&state.app));
 }
 

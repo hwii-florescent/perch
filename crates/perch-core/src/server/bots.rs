@@ -22,6 +22,20 @@ pub(super) fn leads_a_stopped(app: &AppState, session_id: &str) -> bool {
     matches!(app.db.bot_for_lead(session_id), Ok(Some(bot)) if state_of(app, &bot) == "stopped")
 }
 
+/// `decide`, which answers something of `session_id`'s bot with no input lease, run only while the bot is
+/// stopped ([`leads_a_stopped`]) and no Start can begin; `None` otherwise. Blocking: it waits for a Start
+/// or Stop under way. `decide` must not take the bot's lock.
+pub(super) fn while_stopped<T>(
+    app: &AppState,
+    session_id: &str,
+    decide: impl FnOnce() -> T,
+) -> Option<T> {
+    let bot = app.db.bot_for_lead(session_id).ok().flatten()?;
+    let lock = bot_lock(app, &bot.id);
+    let _held = lock.lock().unwrap();
+    leads_a_stopped(app, session_id).then(decide)
+}
+
 /// Tell every client showing bots that they changed.
 pub(super) fn announce(app: &AppState) {
     // A bot's new session, or its deletion, changes what waits for the person.
@@ -1196,6 +1210,8 @@ pub(super) fn start_with(
                 let _ = app.db.delete_session(&session_id);
                 return Err(error.to_string());
             }
+            // What waits for the person is answered at this session now, even if its launch fails.
+            announce(app);
             (session_id, workspace.path.clone(), None)
         }
     };
@@ -1761,6 +1777,14 @@ pub(crate) mod tests {
         else {
             panic!("a new card");
         };
+        // Its conversation starts again: the card is of an earlier run, and still waits, as the chip shows it.
+        core.db
+            .observe_conversation("lead", "claude", "first")
+            .unwrap();
+        core.db
+            .observe_conversation("lead", "claude", "second")
+            .unwrap();
+        assert!(core.db.suggestions_in_run("lead").unwrap().is_empty());
         let shown = item().unwrap();
         assert_eq!(
             (
@@ -1841,8 +1865,17 @@ pub(crate) mod tests {
         );
 
         let mut news = app.hub.hub_events_tx.subscribe();
+        // Posted without the input too; this bot has no such source any more, so it is not sent and waits again.
+        let done = core
+            .ask(answer("post", &waiting[0]), "inbound.act.result")
+            .await;
+        assert_eq!(done["outcome"], "done", "{done}");
+        assert_eq!(
+            core.db.bot_post(&waiting[0]).unwrap().unwrap().state,
+            "failed"
+        );
         for (n, post) in waiting.iter().enumerate() {
-            let action = if n < 2 {
+            let action = if n == 1 {
                 "discard_post"
             } else {
                 "dismiss_post"
@@ -1863,6 +1896,97 @@ pub(crate) mod tests {
         }
         assert!(told.len() > waiting.len(), "{told:?}");
         assert_eq!(told.last(), Some(&0), "{told:?}");
+
+        // Only a bot that is stopped for certain: not an ordinary session, nor one Perch cannot tell about.
+        core.db
+            .create_session_in_workspace("plain", &core.workspace, "/tmp")
+            .unwrap();
+        core.db.set_cli_provider("plain", "claude").unwrap();
+        assert!(leads_a_stopped(&app, "lead"));
+        assert!(!leads_a_stopped(&app, "plain"));
+        core.db.set_cli_provider("lead", "bad\u{7}agent").unwrap();
+        assert!(!leads_a_stopped(&app, "lead"), "unknown is not stopped");
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// An answer with no input lease does not slip in beside a Start: it waits for the launch under way, finds the bot
+    /// running and is refused. Meanwhile a new session the Start made is already where the bot's item leads.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_answer_without_the_input_waits_for_a_start_and_is_refused() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Night", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let app = super::super::booted_state(core.address);
+        let event = crate::bots::source::Event {
+            link: None,
+            event_id: "e".into(),
+            thread_id: "t".into(),
+            sender_id: "42".into(),
+            sender_name: "Ana".into(),
+            text: "hi".into(),
+        };
+        core.db
+            .record_bot_events(&id, "fake", &[event], None)
+            .unwrap();
+        let event = core.db.bot_events_in_state(&id, "new").unwrap().remove(0);
+        let post = core
+            .db
+            .add_bot_post(&crate::db::NewBotPost {
+                bot_id: &id,
+                event: &event,
+                kind: "reply",
+                text: "the reply",
+                file: None,
+                state: "held",
+                reason: "",
+            })
+            .unwrap()
+            .id;
+        let mut news = app.hub.hub_events_tx.subscribe();
+        let held = HeldLauncher::new();
+        let starting = {
+            let (app, id, held) = (app.clone(), id.clone(), held.clone());
+            std::thread::spawn(move || {
+                start_with(&app, &id, |app, launch| held.launch(app, launch))
+            })
+        };
+        wait_until("the launch", || {
+            held.launches.load(std::sync::atomic::Ordering::SeqCst) == 1
+        });
+        let lead = core.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
+        let mut at = Vec::new();
+        while let Ok(message) = news.try_recv() {
+            if let ServerMessage::AttentionSnapshot { events } = &*message {
+                at.extend(events.iter().map(|event| event.session_id.clone()));
+            }
+        }
+        assert_eq!(at.last(), Some(&lead), "told before the launch's outcome");
+
+        let answering = {
+            let (app, lead, post) = (app.clone(), lead.clone(), post.clone());
+            std::thread::spawn(move || {
+                super::super::bot_engine::act_for_lead(
+                    &app,
+                    &lead,
+                    &post,
+                    "discard_post",
+                    None,
+                    false,
+                )
+            })
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!answering.is_finished(), "the answer waits for the Start");
+        held.open();
+        starting.join().unwrap().unwrap();
+        assert_eq!(
+            answering.join().unwrap().unwrap_err(),
+            super::super::inbound::NO_LEASE
+        );
+        assert_eq!(core.db.bot_post(&post).unwrap().unwrap().state, "held");
+        held.clean();
         let _ = std::fs::remove_dir_all(&core.root);
     }
 

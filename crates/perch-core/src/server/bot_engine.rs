@@ -1183,13 +1183,20 @@ pub(super) fn act_for_lead(
     post_id: &str,
     action: &str,
     text: Option<&str>,
+    leased: bool,
 ) -> Result<u32, String> {
     let bot = app
         .db
         .bot_for_lead(session_id)
         .map_err(failed)?
         .ok_or("that session is not a bot's")?;
-    if let Some(post) = act(&app.db, &bot.id, post_id, action, text)? {
+    let decide = || act(&app.db, &bot.id, post_id, action, text);
+    let decided = if leased {
+        Some(decide())
+    } else {
+        super::bots::while_stopped(app, session_id, decide)
+    };
+    if let Some(post) = decided.ok_or(super::inbound::NO_LEASE)?? {
         send_now(app, &bot, &post);
     }
     announce(app, &bot);
