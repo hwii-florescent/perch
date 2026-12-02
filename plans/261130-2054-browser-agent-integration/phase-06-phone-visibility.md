@@ -12,6 +12,10 @@ dependencies: [2]
 A paired phone sees what an agent does in a desktop page (its actions and still pictures) and can answer the agent's
 consent cards. The phone still shows no browser tab (DECISIONS 2026-11-18). Waits for D4.
 
+From [10B](phase-10b-background-pages.md) on, an agent's page may run as a tab that nobody looks at, so this card is also
+how a person away from the Mac sees it. A phone never gives the third answer ("local pages in this Project until Perch
+quits"): that grant belongs to the window it is given in.
+
 ## Files to touch
 
 - Modify `crates/perch-core/src/server/browser_agent.rs` (watch subscriptions, picture throttle) and

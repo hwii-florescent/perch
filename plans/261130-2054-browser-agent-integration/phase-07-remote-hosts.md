@@ -12,6 +12,11 @@ dependencies: [2]
 An agent on a remote host drives the desktop's pages of its remote workspace (7A). Optionally, a page on the desktop
 reaches a dev server on the remote host's loopback without manual port forwarding (7B, macOS 14 and later).
 
+"Local pages" in the consent card's third answer ([10B](phase-10b-background-pages.md)) means loopback of this Mac, for a
+Project on this Mac. A remote host's agent never gets it through the relay, and a page reached through 7B's tunnel does
+not count as local for it. The relay carries the failure fields and the waits of
+[10A](phase-10a-waits-small-reads-errors.md) unchanged.
+
 ## Files to touch
 
 - Modify `crates/perch-core/src/server/browser_agent.rs` (route a command to the connection that reported the page,

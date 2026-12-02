@@ -14,6 +14,10 @@ Status: done, all slices (popups, load failures, find and zoom, downloads, link 
 Profiles, link routing, popups, load failures, find and zoom, a downloads shelf and viewport emulation, each as its own
 small slice. Only profiles depend on phase 2; the other slices can land in any order. Folds BROWSER-INTEGRATION phase 3B and phase 4 slices 1 to 3 (D7); its passkey phases stay there.
 
+Added since (DECISIONS 2026-12-02): `perch browser open --fresh` gives one page an empty store that keeps nothing. The
+shared Agent profile stays the default, and agents still choose no other profile
+([10B](phase-10b-background-pages.md)).
+
 ## Files to touch
 
 - Profiles: `crates/perch-native/src/browser/view.rs` (named persistent data stores, macOS 14 and later),
