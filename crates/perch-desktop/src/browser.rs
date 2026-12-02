@@ -364,9 +364,15 @@ pub async fn browser_show(
     zoom: Option<f64>,
     // The workspace whose downloads shelf the page's downloads go on, known before its first load.
     workspace: Option<String>,
+    // The page's profile (`everyday.rs`): a made one's own data store; another profile than its view's makes it again.
+    profile: Option<String>,
 ) -> Result<(), String> {
     let label = label(&id)?;
     crate::everyday::note_workspace(&label, workspace);
+    let store = crate::everyday::store(profile.as_deref());
+    if crate::everyday::note_store(&label, store) {
+        crate::everyday::close_and_wait(&app, &label).await?;
+    }
     let (position, size) = (LogicalPosition::new(x, y), LogicalSize::new(width, height));
     if let Some(view) = app.get_webview(&label) {
         view.set_position(position).map_err(|e| e.to_string())?;
@@ -382,7 +388,11 @@ pub async fn browser_show(
     // Made at about:blank, which Tauri does not load: the first load starts below, once the page's watch is in (popups
     // only from a click, downloads on the shelf), and leaves nothing behind it in Back.
     let blank = "about:blank".parse().map_err(|e| format!("{e}"))?;
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(blank));
+    if let Some(store) = store {
+        builder = builder.data_store_identifier(store);
+    }
+    let builder = builder
         .initialization_script_for_all_frames(crate::everyday::BLANK_POPUP)
         // target=_blank / window.open open a bounded popup window (`everyday.rs`); one that cannot be made stays in
         // this tab instead of vanishing, if the tab may go there.

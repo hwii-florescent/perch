@@ -129,6 +129,13 @@ impl Workspace {
                 pages.set_viewport(key, viewport);
             }
             "browser.viewportToggle" => pages.toggle_viewport(key),
+            "browser.profileToggle" => pages.toggle_profiles(key),
+            "browser.profile" => {
+                if let Err(refused) = pages.set_profile(key, text("profile")) {
+                    return Some(Err(refused.into()));
+                }
+            }
+            "browser.profileClear" => pages.clear_profile(key),
             "browser.download.cancel" => pages.cancel_download(id),
             "browser.download.reveal" => pages.reveal_download(id),
             "browser.downloads.clear" => {

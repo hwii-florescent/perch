@@ -52,6 +52,109 @@ pub fn popup_allowed() -> bool {
     true
 }
 
+/// Each tab page's data store, by label, as last made (`browser_show`).
+static STORES: std::sync::Mutex<Option<std::collections::HashMap<String, Option<[u8; 16]>>>> =
+    std::sync::Mutex::new(None);
+
+/// The data store of a page on `profile`: a made profile's own where WebKit keeps named stores (macOS 14 and later),
+/// else the default one. The desktop has no agents' pages, so no Agent profile.
+pub fn store(profile: Option<&str>) -> Option<[u8; 16]> {
+    let store = profile
+        .filter(|p| *p != perch_core::settings::AGENT_PROFILE)
+        .and_then(perch_core::settings::browser_store);
+    #[cfg(target_os = "macos")]
+    return store.filter(|_| webkit::named_stores());
+    #[cfg(not(target_os = "macos"))]
+    store.and(None)
+}
+
+/// Page `label` is in `store` from now on; whether it was in another one (its view must be made again).
+pub fn note_store(label: &str, store: Option<[u8; 16]>) -> bool {
+    let mut stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    let was = stores
+        .get_or_insert_default()
+        .insert(label.to_string(), store);
+    was.is_some_and(|was| was != store)
+}
+
+/// Close page `label` and wait (up to 2 s) until Tauri no longer knows it, so a view of the same label can be made.
+pub async fn close_and_wait(app: &AppHandle, label: &str) -> Result<(), String> {
+    let Some(view) = app.get_webview(label) else {
+        return Ok(());
+    };
+    view.close().map_err(|e| e.to_string())?;
+    for _ in 0..40 {
+        if app.get_webview(label).is_none() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Err("the page's old profile did not close in time".into())
+}
+
+/// Clear every cookie and all site data of tab page `id`'s profile, then load it again. Only a made profile's: the
+/// default store also holds Perch's own window's data.
+#[tauri::command]
+pub async fn browser_clear_data(app: AppHandle, id: String) -> Result<(), String> {
+    let label = crate::browser::label(&id)?;
+    let store = STORES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|s| s.get(&label).copied())
+        .flatten();
+    let (Some(store), Some(view)) = (store, app.get_webview(&label)) else {
+        return Err("only a profile you made can be cleared here".into());
+    };
+    #[cfg(target_os = "macos")]
+    app.run_on_main_thread(move || {
+        // SAFETY: on the main thread.
+        unsafe {
+            webkit::clear_store(Some(store), move || {
+                let _ = view.reload();
+            })
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (store, view);
+    Ok(())
+}
+
+/// A profile the person removed (`profile`, its id): its pages close (the UI shows them again in Default) and then
+/// its store and data go.
+#[tauri::command]
+pub async fn browser_remove_profile(app: AppHandle, profile: String) -> Result<(), String> {
+    let Some(store) = perch_core::settings::browser_store(&profile)
+        .filter(|_| profile != perch_core::settings::AGENT_PROFILE)
+    else {
+        return Err("not a profile".into());
+    };
+    let labels: Vec<String> = (STORES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default()
+        .iter())
+    .filter(|(_, s)| **s == Some(store))
+    .map(|(label, _)| label.clone())
+    .collect();
+    for label in labels {
+        close_and_wait(&app, &label).await?;
+        STORES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_default()
+            .remove(&label);
+    }
+    #[cfg(target_os = "macos")]
+    return app
+        .remove_data_store(store)
+        .await
+        .map_err(|e| e.to_string());
+    #[cfg(not(target_os = "macos"))]
+    Ok(())
+}
+
 /// The workspace whose shelf page `label`'s downloads go on, as the UI says when it shows or polls the page.
 pub fn note_workspace(label: &str, workspace: Option<String>) {
     #[cfg(target_os = "macos")]
@@ -285,6 +388,8 @@ pub struct Failure {
 #[derive(Default, serde::Serialize)]
 pub struct Status {
     failure: Option<Failure>,
+    /// WebKit keeps named data stores here (macOS 14 and later), which profiles need.
+    named: bool,
     #[cfg(target_os = "macos")]
     downloads: Vec<shelf::Download>,
     #[cfg(not(target_os = "macos"))]
@@ -452,6 +557,7 @@ pub async fn browser_status(
             let _ = app.run_on_main_thread(|| heard::FLIGHTS.with(|flights| flights.poll()));
         }
         Ok(Status {
+            named: webkit::named_stores(),
             failure: heard.failures.get(&label).map(|(url, reason)| Failure {
                 url: url.clone(),
                 reason: reason.clone(),

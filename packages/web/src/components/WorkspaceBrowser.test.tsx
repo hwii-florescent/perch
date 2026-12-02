@@ -368,6 +368,36 @@ it("the desktop page's viewport is drawn at its CSS size, centred and scaled to 
   expect(q("browser-viewport-row")).toBeNull();
 });
 
+it("the desktop page's profile is kept with the page and goes with each show; clearing asks first; a removed one goes", async () => {
+  const { useBrowserPages } = await import("../browserPages");
+  const work = { id: "0123456789abcdef0123456789abcdef", name: "Work" };
+  usePerchStore.setState({ serverInfo: { capabilities: ["browser.profiles.v1"] } as never, settings: { browserProfiles: [work] } as never });
+  vi.mocked(browserCall).mockImplementation(async (command) => (command === "status" ? { failure: null, downloads: [], named: true } : null) as never);
+  await show("https://a.test/");
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const lastShow = () => vi.mocked(browserCall).mock.calls.filter(([command]) => command === "show").at(-1)?.[1] as { profile?: string } | undefined;
+  await act(async () => q("browser-profile")!.click());
+  expect(q("browser-profile-clear")).toBeNull();
+  expect(q("browser-profile-agent")).toBeNull();
+  await act(async () => q(`browser-profile-${work.id}`)!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  expect(lastShow()?.profile).toBe(work.id);
+  expect(useBrowserPages.getState().pages.test?.profile).toBe(work.id);
+  expect(q("browser-profile")!.textContent).toBe("Work");
+  await act(async () => q("browser-profile-clear")!.click());
+  expect(browserCall).not.toHaveBeenCalledWith("clear_data", expect.anything());
+  await act(async () => q("browser-profile-clear-confirm")!.click());
+  expect(browserCall).toHaveBeenCalledWith("clear_data", { id: "test" });
+  // Removed in Settings: the app removes its store, and the page shows again in Default.
+  await act(async () => usePerchStore.setState({ settings: { browserProfiles: [] } as never }));
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  expect(browserCall).toHaveBeenCalledWith("remove_profile", { profile: work.id });
+  expect(lastShow()?.profile).toBeUndefined();
+  useBrowserPages.getState().setProfile("test", "");
+  usePerchStore.setState({ serverInfo: null as never });
+});
+
 it("a drawer page's downloads join its workspace's shelf, and its zoom goes when it closes", async () => {
   const { useDrawerBrowsers } = await import("../drawerBrowsers");
   const { browserPageZooms } = await import("../browserNative");

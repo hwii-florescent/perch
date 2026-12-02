@@ -1272,6 +1272,17 @@ in `WorkspaceBrowser` and sets the appearance with `browser_appearance`). The to
 `perch browser viewport`, an action like the others (a grant, then the window checks the size again and sets it
 itself; the page's script only says where it is). It is not kept between launches.
 
+A page's profile is the WebKit data store it uses (`browser/everyday.rs`): Default (the person's), Agent (every agent's
+page; a person may put a page of theirs there too, to sign in for agents; before macOS 14 each agent's page has its own
+non-persistent store) or one the person made in Settings > General > Browser (`browserProfiles`, capability
+`browser.profiles.v1`; the core gives each an id that names its store in every client; named stores need macOS 14).
+The toolbar's profile row moves a person's page (its view is made again in the other store, at the address it shows)
+and clears a profile's cookies and site data after a confirm in the same row; a mod's `run` does neither outside the
+person's own click or key, and no agent verb changes a profile. A page keeps its profile between launches; one on a
+profile no longer listed is on Default, and a profile removed while an app runs loses its store there. The desktop app
+offers its made profiles (no Agent: it has no agents' pages) and never clears Default, whose store also holds Perch's
+own window's data.
+
 Active web content must stay outside privileged app DOM/Tauri authority.
 The existing desktop browser uses native child webviews, not an iframe;
 its existence is not evidence that every alpha security gate has passed.

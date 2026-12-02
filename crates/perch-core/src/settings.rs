@@ -132,6 +132,10 @@ pub struct Settings {
     /// `perch` (a browser tab of the workspace). Shift held with the link's click opens it in the other.
     #[serde(default = "default_browser_links")]
     pub browser_links: String,
+    /// The browser profiles the person made, each with its own cookies, logins and site data (a named WebKit store,
+    /// macOS 14 and later; [`browser_store`]). Default (the person's) and Agent (agents' pages) are not listed.
+    #[serde(default)]
+    pub browser_profiles: Vec<BrowserProfile>,
     /// Notify when a plan usage window reaches this percent (`usage/alerts.rs`);
     /// 0 = off.
     #[serde(default = "default_usage_limit_alert")]
@@ -200,6 +204,7 @@ impl Default for Settings {
             browser_search_suggestions: false,
             browser_web_inspector: false,
             browser_links: default_browser_links(),
+            browser_profiles: Vec::new(),
             usage_limit_alert: default_usage_limit_alert(),
             usage_daily_budget_usd: 0.0,
             reporter_enabled: true,
@@ -341,6 +346,8 @@ pub struct SettingsPatch {
     pub browser_search_suggestions: Option<bool>,
     pub browser_web_inspector: Option<bool>,
     pub browser_links: Option<String>,
+    /// The whole list; one with no id is new and gets one.
+    pub browser_profiles: Option<Vec<BrowserProfile>>,
     pub usage_limit_alert: Option<u8>,
     pub usage_daily_budget_usd: Option<f64>,
     pub reporter_enabled: Option<bool>,
@@ -417,6 +424,17 @@ impl SettingsStore {
                 if !valid_browser_links(&s.browser_links) {
                     s.browser_links = default_browser_links();
                 }
+                // A hand-edited list keeps its good profiles (their stores hold the person's data) and drops the rest.
+                let mut kept: Vec<BrowserProfile> = Vec::new();
+                s.browser_profiles.retain(|p| {
+                    let mut with = kept.clone();
+                    with.push(p.clone());
+                    let good = !p.id.is_empty() && check_profiles(with).is_ok();
+                    if good {
+                        kept.push(p.clone());
+                    }
+                    good
+                });
                 s.chat_mode = normalize_chat_mode(&s.chat_mode);
                 // A hand-edited file never leaves a run with a limit outside its range.
                 if s.run_limits.validate().is_err() {
@@ -450,6 +468,12 @@ impl SettingsStore {
                 "web links open in system or perch"
             );
         }
+        let profiles = patch
+            .browser_profiles
+            .clone()
+            .map(check_profiles)
+            .transpose()
+            .map_err(anyhow::Error::msg)?;
         if let Some(mode) = &patch.option_as_alt {
             anyhow::ensure!(
                 matches!(mode.as_str(), "auto" | "on" | "off" | "left" | "right"),
@@ -617,6 +641,9 @@ impl SettingsStore {
         if let Some(links) = patch.browser_links {
             guard.browser_links = links;
         }
+        if let Some(profiles) = profiles {
+            guard.browser_profiles = profiles;
+        }
         if let Some(percent) = patch.usage_limit_alert {
             guard.usage_limit_alert = percent;
         }
@@ -676,6 +703,79 @@ fn valid_browser_links(links: &str) -> bool {
     matches!(links, "system" | "perch")
 }
 
+/// Clients offer browser profiles only when the core says it keeps them.
+pub const BROWSER_PROFILES_CAPABILITY: &str = "browser.profiles.v1";
+/// The profile of agents' pages, which a person may put a page of their own on too; "" is Default, the person's.
+pub const AGENT_PROFILE: &str = "agent";
+/// The Agent profile's store in every client.
+const AGENT_STORE: [u8; 16] = *b"perch-agent-site";
+const BROWSER_PROFILES_MAX: usize = 16;
+const BROWSER_PROFILE_NAME_MAX: usize = 40;
+
+/// A browser profile the person made. `id` (32 lowercase hex digits, given by the core) names its store in every
+/// client; `name` is what the person sees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserProfile {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+}
+
+/// The WebKit data store a page on `profile` uses: None for Default (the person's store), a fixed one for Agent, a
+/// made profile's own for its id. None for anything else, which no client offers.
+pub fn browser_store(profile: &str) -> Option<[u8; 16]> {
+    if profile == AGENT_PROFILE {
+        return Some(AGENT_STORE);
+    }
+    let hex = profile.len() == 32
+        && profile
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    hex.then(|| uuid::Uuid::parse_str(profile).ok())
+        .flatten()
+        .map(|id| *id.as_bytes())
+}
+
+/// `profiles` as kept: names trimmed, 1 to 40 characters, each once and neither Default nor Agent; ids valid, each once
+/// and not Agent's store; at most 16. One with no id is new and gets one. Err says the first problem.
+fn check_profiles(profiles: Vec<BrowserProfile>) -> Result<Vec<BrowserProfile>, String> {
+    if profiles.len() > BROWSER_PROFILES_MAX {
+        return Err(format!("at most {BROWSER_PROFILES_MAX} browser profiles"));
+    }
+    let (mut names, mut ids) = (
+        std::collections::HashSet::new(),
+        std::collections::HashSet::new(),
+    );
+    profiles
+        .into_iter()
+        .map(|profile| {
+            let name = profile.name.trim().to_string();
+            let length = name.chars().count();
+            if length == 0
+                || length > BROWSER_PROFILE_NAME_MAX
+                || name.chars().any(char::is_control)
+            {
+                return Err(format!(
+                    "a browser profile's name is 1 to {BROWSER_PROFILE_NAME_MAX} characters"
+                ));
+            }
+            let folded = name.to_lowercase();
+            if folded == "default" || folded == AGENT_PROFILE || !names.insert(folded) {
+                return Err(format!("a browser profile is already called {name}"));
+            }
+            let id = match profile.id {
+                id if id.is_empty() => uuid::Uuid::new_v4().simple().to_string(),
+                id => id,
+            };
+            let store = browser_store(&id);
+            if store.is_none() || store == Some(AGENT_STORE) || !ids.insert(id.clone()) {
+                return Err("a browser profile's id is 32 hex digits, each once".into());
+            }
+            Ok(BrowserProfile { id, name })
+        })
+        .collect()
+}
+
 /// Resolve `~/.perch/settings.json` without pulling in the `dirs` crate.
 pub fn default_settings_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
@@ -725,6 +825,84 @@ mod keybinding_tests {
         let loaded = SettingsStore::load(&path).get();
         assert_eq!(loaded.browser_search_engine, "google");
         assert_eq!(loaded.theme, "light");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn browser_profiles_get_ids_keep_their_stores_and_refuse_clashing_names() {
+        let dir =
+            std::env::temp_dir().join(format!("perch-profile-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let store = SettingsStore::load(&path);
+        assert!(store.get().browser_profiles.is_empty());
+        let patch = |list: serde_json::Value| -> SettingsPatch {
+            serde_json::from_value(serde_json::json!({ "browserProfiles": list })).unwrap()
+        };
+        let made = store
+            .update(patch(
+                serde_json::json!([{ "name": " Work " }, { "name": "Personal" }]),
+            ))
+            .unwrap()
+            .browser_profiles;
+        assert_eq!(
+            made.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["Work", "Personal"]
+        );
+        let work = made[0].id.clone();
+        let store_of = browser_store(&work).expect("a made profile has a store");
+        assert_ne!(Some(store_of), browser_store(&made[1].id));
+        assert_eq!(uuid::Uuid::from_bytes(store_of).simple().to_string(), work);
+        assert_eq!(
+            SettingsStore::load(&path).get().browser_profiles,
+            made,
+            "kept"
+        );
+        // Renamed, it keeps its id and so its store.
+        let renamed = store
+            .update(patch(serde_json::json!([{ "id": work, "name": "Job" }])))
+            .unwrap()
+            .browser_profiles;
+        assert_eq!(
+            (renamed[0].id.as_str(), renamed[0].name.as_str()),
+            (work.as_str(), "Job")
+        );
+        for bad in [
+            serde_json::json!([{ "name": "agent" }]),
+            serde_json::json!([{ "name": "Default" }]),
+            serde_json::json!([{ "name": "A" }, { "name": "a" }]),
+            serde_json::json!([{ "name": "  " }]),
+            serde_json::json!([{ "name": "x".repeat(41) }]),
+            serde_json::json!([{ "id": "../../etc", "name": "B" }]),
+            serde_json::json!([{ "id": work, "name": "B" }, { "id": work, "name": "C" }]),
+            serde_json::json!([{ "id": uuid::Uuid::from_bytes(AGENT_STORE).simple().to_string(), "name": "B" }]),
+            serde_json::Value::Array(
+                (0..17)
+                    .map(|i| serde_json::json!({ "name": format!("p{i}") }))
+                    .collect(),
+            ),
+        ] {
+            assert!(store.update(patch(bad.clone())).is_err(), "{bad}");
+        }
+        assert_eq!(
+            store.get().browser_profiles,
+            renamed,
+            "a refused list changes nothing"
+        );
+        // A hand-edited file keeps its good profiles and drops the rest.
+        std::fs::write(
+            &path,
+            serde_json::json!({ "browserProfiles": [
+                { "id": work, "name": "Job" }, { "id": "nothex", "name": "Odd" }, { "id": work, "name": "Again" },
+                { "name": "No id" },
+            ] })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(SettingsStore::load(&path).get().browser_profiles, renamed);
+        assert_eq!(browser_store(""), None, "Default is the person's own store");
+        assert_eq!(browser_store(AGENT_PROFILE), Some(AGENT_STORE));
+        assert_eq!(browser_store("nothex"), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

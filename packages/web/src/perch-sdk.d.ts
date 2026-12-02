@@ -2205,6 +2205,9 @@ declare module "@perch/sdk" {
     browserWebInspector?: boolean;
     /** Where web links from terminals, chat and Markdown open; Shift with the click opens the other. Absent: system. */
     browserLinks?: "system" | "perch";
+    /** (capability `browser.profiles.v1`) The browser profiles the person made; Default and Agent are not listed. A change
+     * sends the whole list; one with an empty id is new and gets one. */
+    browserProfiles?: { id: string; name: string }[];
     /** null: no default (the server's folder). */
     defaultCwd?: string | null;
     tabShape?: "square" | "round";
@@ -2939,6 +2942,21 @@ declare module "@perch/sdk" {
     /** The page's viewport, where Perch has it: its size in CSS pixels (no width: it fills its pane), drawn centred and
      * scaled down to fit (`scale`, 1 when it fits), and its appearance. `open`: its row shows under the toolbar.
      * `onToggle` opens the row, or closes it and the page fills its pane in the system's appearance again. */
+    /** The page's profile, where the core keeps profiles: `current` ("" Default, `agent`, or a made profile's id), the
+     * `options` it may move to (Default first), `locked` for an agent's page (it stays on Agent), `named` false where
+     * the system has no named stores (before macOS 14: Default only), `canClear` false where its data may not be
+     * cleared here. `open`: its row shows. `onClear` runs after the row's own confirm. */
+    profile?: {
+      current: string;
+      open: boolean;
+      options: { id: string; name: string }[];
+      locked: boolean;
+      named: boolean;
+      canClear?: boolean;
+      onToggle(): void;
+      onPick(id: string): void;
+      onClear(): void;
+    };
     viewport?: {
       open: boolean;
       width: number | null;

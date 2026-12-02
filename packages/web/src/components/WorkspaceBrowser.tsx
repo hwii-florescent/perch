@@ -20,6 +20,18 @@ import { addressRows, type AddressRow } from "../addressSuggestions";
 import { usePerchStore } from "../store";
 import { useZoom } from "../zoom";
 
+// A profile the person removed (here or in another app) while this one runs: the desktop app closes its pages, whose
+// tabs show again in Default, and removes its store and data. ponytail: one removed while the app was closed keeps its
+// store; finding it would need the stores' list kept here.
+let listedProfiles: string[] | null = null;
+usePerchStore.subscribe((state) => {
+  const listed = state.settings?.browserProfiles;
+  if (!nativeBrowser || !Array.isArray(listed)) return;
+  const ids = listed.map((profile) => profile.id);
+  for (const gone of (listedProfiles ?? []).filter((id) => !ids.includes(id))) void browserCall("remove_profile", { profile: gone });
+  listedProfiles = ids;
+});
+
 /** perch's lightweight browser. In the desktop app the page is a native child webview laid
  * over `.host` (`browser.rs`): a real browser, so GitHub and every other site works. Without
  * Tauri (the headless web server) it is a sandboxed iframe, which sites that forbid framing
@@ -86,9 +98,18 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   const [viewport, setViewport] = useState<PageViewport | null>(() => browserViewports.get(id) ?? null);
   useEffect(() => { if (viewport) browserViewports.set(id, viewport); else browserViewports.delete(id); }, [id, viewport]);
   const [scale, setScale] = useState(1);
-  const presentation = useRef({ settingsOpen, zoom, viewport });
-  presentation.current = { settingsOpen, zoom, viewport };
-  useEffect(() => { schedulePage.current(); }, [settingsOpen, zoom, viewport]);
+  // Its profile, where the core keeps profiles (`everyday.rs`): a made profile's id, kept with the page and given to
+  // the desktop app, which makes the view in that profile's store (named stores: macOS 14 and later). One no longer
+  // listed is Default; before the settings arrive the kept one is trusted, so a page never loads first in another store.
+  const profilesKept = usePerchStore((s) => s.serverInfo?.capabilities?.includes("browser.profiles.v1") === true);
+  const madeProfiles = usePerchStore((s) => s.settings?.browserProfiles);
+  const chosen = useBrowserPages((s) => s.pages[tabId]?.profile ?? "");
+  const profile = chosen && (!Array.isArray(madeProfiles) || madeProfiles.some((p) => p.id === chosen)) ? chosen : "";
+  const [named, setNamed] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const presentation = useRef({ settingsOpen, zoom, viewport, profile });
+  presentation.current = { settingsOpen, zoom, viewport, profile };
+  useEffect(() => { schedulePage.current(); }, [settingsOpen, zoom, viewport, profile]);
   useEffect(() => {
     if (!nativeBrowser) return;
     browserPageKeys.set(id, (key) => {
@@ -162,19 +183,19 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
     const sync = () => {
       frame = 0;
       const r = el.getBoundingClientRect();
-      const { settingsOpen, zoom, viewport } = presentation.current;
+      const { settingsOpen, zoom, viewport, profile } = presentation.current;
       const hidden = settingsOpen || r.width < 2 || r.height < 2 || document.querySelector(BROWSER_COVERS) !== null || passthroughActive();
       // A viewport's size goes centred in the pane at the zoom that keeps it; neither zoom applies to it.
       const sized = viewport?.width && viewport.height ? fitViewport(r, viewport.width, viewport.height) : null;
       const at = sized ?? { x: r.x, y: r.y, width: r.width, height: r.height, zoom };
       setScale(sized?.zoom ?? 1);
-      const next = hidden ? "hidden" : `${at.x},${at.y},${at.width},${at.height},${at.zoom}`;
+      const next = hidden ? "hidden" : `${at.x},${at.y},${at.width},${at.height},${at.zoom},${profile}`;
       const returning = last === "hidden" && browserHasFocus(id);
       if (next !== last) {
         last = next;
         void (hidden
           ? browserCall("hide", { id })
-          : browserCall("show", { id, url: latest.current, x: at.x, y: at.y, width: at.width, height: at.height, zoom: at.zoom, workspace: shelfWorkspace.current }));
+          : browserCall("show", { id, url: latest.current, x: at.x, y: at.y, width: at.width, height: at.height, zoom: at.zoom, workspace: shelfWorkspace.current, profile: profile || undefined }));
       }
       const appearance = viewport?.appearance ?? "system";
       if (!hidden && appearance !== look) {
@@ -207,8 +228,8 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
       void (async () => {
         // First: a load that failed before any page came has no address.
         const asked = retries.current;
-        const status = await browserCall<{ failure: { url: string; reason: string } | null; downloads: BrowserDownload[] }>("status", { id, workspace: shelfWorkspace.current });
-        if (live && status) { if (asked === retries.current) setFailure(status.failure); setDownloads(status.downloads); }
+        const status = await browserCall<{ failure: { url: string; reason: string } | null; downloads: BrowserDownload[]; named?: boolean }>("status", { id, workspace: shelfWorkspace.current });
+        if (live && status) { if (asked === retries.current) setFailure(status.failure); setDownloads(status.downloads); setNamed(status.named === true); }
         const current = await browserCall<string>("url", { id });
         if (!current || !live) return;
         if (!editing.current) { setUrl(current); setDraft(current); }
@@ -338,6 +359,18 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
           onClose: () => { setFind(null); focusPending.current = true; schedulePage.current(); },
         },
         zoom: nativeBrowser ? { level, onReset: () => setPageZoom(PAGE_ZOOM.normal) } : undefined,
+        // The desktop has no agents' pages, so no Agent profile; Default's data is not cleared here (it holds Perch's own).
+        profile: nativeBrowser && profilesKept ? {
+          current: profile,
+          open: profileOpen,
+          options: [{ id: "", name: "Default" }, ...(named ? madeProfiles ?? [] : [])],
+          locked: false,
+          named,
+          canClear: profile !== "",
+          onToggle: () => setProfileOpen((open) => !open),
+          onPick: (next: string) => useBrowserPages.getState().setProfile(tabId, next),
+          onClear: () => { void browserCall("clear_data", { id }); },
+        } : undefined,
         viewport: nativeBrowser ? {
           open: viewport !== null,
           width: viewport?.width ?? null,

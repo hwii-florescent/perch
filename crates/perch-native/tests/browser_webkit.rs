@@ -10,7 +10,8 @@
 //! document's status and a failed load). Everyday browsing: a page opens no popup without a click; a popup becomes a
 //! tab of its opener's workspace, keeps `window.opener` and may close itself, or closes when sent straight to a file
 //! (through a redirect too); a refused load is shown as a failure and the next load clears it; a viewport lays the page
-//! out at its own width (`innerWidth`) scaled into its pane, and dark; a download lands in
+//! out at its own width (`innerWidth`) scaled into its pane, and dark; two profiles keep separate cookies, and a removed
+//! profile's store goes; a download lands in
 //! Downloads (under a `HOME` of the probe's own) with the quarantine attribute. Prints the helpers' pids and
 //! footprints.
 //!
@@ -1265,6 +1266,32 @@ mod probe {
                         );
                         pages.borrow_mut().toggle_viewport(&key);
                         redraw(cx, false);
+
+                        // Profiles: a cookie set in Default is not in a made profile's store, and comes back with
+                        // Default; the made profile's goes with its store.
+                        let work = perch_core::settings::BrowserProfile {
+                            id: "0123456789abcdef0123456789abcdef".into(),
+                            name: "Work".into(),
+                        };
+                        pages.borrow_mut().set_profiles(Some(vec![work.clone()]));
+                        let mut cookies = Vec::new();
+                        for (n, (profile, set)) in [("", "who=default"), (work.id.as_str(), "who=work"), ("", "")].into_iter().enumerate() {
+                            let _ = pages.borrow_mut().set_profile(&key, profile);
+                            redraw(cx, false);
+                            pause(1500).await;
+                            let request = format!("pf{n}");
+                            let script = format!("(() => {{ const was = document.cookie; if ('{set}') document.cookie = '{set}; path=/'; return JSON.stringify({{ was }}); }})()");
+                            let _ = pages.borrow_mut().command(&key, &request, "eval", Some(&script));
+                            cookies.push(answer(&mut rx, &pages, &exec, &request).await.unwrap_or_default());
+                        }
+                        println!("browser_webkit: cookies by profile {cookies:?}");
+                        let had = |n: usize, cookie: &str| cookies[n]["was"].as_str().unwrap_or("").contains(cookie);
+                        check(
+                            "two profiles keep separate cookies",
+                            !had(1, "who=default") && had(2, "who=default") && !had(2, "who=work"),
+                        );
+                        pages.borrow_mut().set_profiles(Some(Vec::new()));
+                        pause(500).await;
 
                         // A download is a load that starts (clearing the failure) and is no failure itself.
                         pages

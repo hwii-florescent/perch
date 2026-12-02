@@ -435,16 +435,19 @@ const CHAT_GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 6
 /// `perch.run` of a command that loads an address in the person's own browser pages, with their logins, outside
 /// the person's own click or key in that screen.
 const NO_ACTIVATION: &str =
-    "Only the person's own click or key in this screen loads an address in their browser pages.";
+    "Only the person's own click or key in this screen loads an address in their browser pages or changes their profiles.";
 
 /// Whether `perch.run(id, args)` loads an address in one of the person's own browser pages (with their logins): an
 /// open at an address, the address field's keys (Enter goes), a suggestion picked. A screen runs these only while it
 /// handles the person's own click or key, as a browser's user activation: an agent can write a user mod.
 /// ponytail: the address field's typing (`browser.addressChange`) comes as the text input's change, which carries no
-/// gesture; it only sets the draft that Enter (gated here) loads.
+/// gesture; it only sets the draft that Enter (gated here) loads. A page's profile (whose logins it loads with) and
+/// clearing a profile's data are the person's in the same way.
 fn loads_address(id: &str, args: Option<&Value>) -> bool {
     match id {
-        "browser.addressKey" | "browser.choose" => true,
+        "browser.addressKey" | "browser.choose" | "browser.profile" | "browser.profileClear" => {
+            true
+        }
         "browser.open" => args
             .and_then(|args| args.get("url"))
             .and_then(Value::as_str)

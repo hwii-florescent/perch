@@ -3035,6 +3035,7 @@ fn foundation_capabilities() -> Vec<String> {
         crate::agent_consent::CAPABILITY,
         crate::browser_notes::CAPABILITY,
         crate::browser_notes::BRIDGE_CAPABILITY,
+        crate::settings::BROWSER_PROFILES_CAPABILITY,
         "instructions.v1",
         "memory.v1",
         "memory.off.v1",

@@ -177,8 +177,93 @@ function Browser({ settings, searchEngines, actions }) {
                     onClick: () => { actions.clearBrowsingHistory(); setCleared(true); },
                     children: "Clear history"
                 })
+            }),
+            Array.isArray(settings?.browserProfiles) && _jsx(BrowserProfiles, {
+                profiles: settings.browserProfiles,
+                actions: actions
             })
         ]
+    }));
+}
+/** The browser profiles the person made (a core that keeps them always sends the list): add one by name, remove one
+ * (and, in each app, its data) after a confirm. Default and Agent are always there and not listed. */
+function BrowserProfiles({ profiles, actions }) {
+    const [name, setName] = useState("");
+    const [removing, setRemoving] = useState(null);
+    const wanted = name.trim();
+    const taken = ["default", "agent", ...profiles.map((profile) => profile.name.toLowerCase())].includes(wanted.toLowerCase());
+    const problem = !wanted ? "" : taken ? "That name is taken." : profiles.length >= 16 ? "At most 16 profiles." : "";
+    const add = () => {
+        if (!wanted || problem)
+            return;
+        actions.updateSettings({ browserProfiles: [...profiles, { id: "", name: wanted }] });
+        setName("");
+    };
+    return (_jsx(SettingRow, {
+        title: "Profiles",
+        description: problem || "Each keeps its own cookies, logins and site data. Pick one for a page from its toolbar. Default is yours; Agent is what agents' pages use. Needs macOS 14 or later.",
+        children: _jsxs("div", {
+            className: "flex flex-col items-end gap-1",
+            "data-testid": "settings-browser-profiles",
+            children: [
+                profiles.map((profile) => (_jsx("div", {
+                    className: "flex items-center gap-2",
+                    "data-testid": "settings-browser-profile",
+                    children: removing === profile.id ? (_jsxs(_Fragment, { children: [_jsxs("span", {
+                                className: settingsClass.muted,
+                                children: [
+                                    "Remove ",
+                                    profile.name,
+                                    " and its data?"
+                                ]
+                            }), _jsx("button", {
+                                type: "button",
+                                className: settingsClass.secondary,
+                                onClick: () => setRemoving(null),
+                                children: "Cancel"
+                            }), _jsx("button", {
+                                type: "button",
+                                className: settingsClass.danger,
+                                "data-testid": "settings-browser-profile-remove-confirm",
+                                onClick: () => { setRemoving(null); actions.updateSettings({ browserProfiles: profiles.filter((p) => p.id !== profile.id) }); },
+                                children: "Remove"
+                            })] })) : (_jsxs(_Fragment, { children: [_jsx("span", {
+                                className: settingsClass.name,
+                                children: profile.name
+                            }), _jsx("button", {
+                                type: "button",
+                                className: settingsClass.secondary,
+                                "aria-label": `Remove ${profile.name}`,
+                                "data-testid": "settings-browser-profile-remove",
+                                onClick: () => setRemoving(profile.id),
+                                children: "Remove"
+                            })] }))
+                }, profile.id))),
+                _jsxs("form", {
+                    className: "flex items-center gap-2",
+                    onSubmit: (event) => { event.preventDefault(); add(); },
+                    children: [
+                        _jsx("input", {
+                            type: "text",
+                            className: settingsClass.input,
+                            "aria-label": "New profile name",
+                            placeholder: "New profile",
+                            maxLength: 40,
+                            "data-testid": "settings-browser-profile-name",
+                            value: name,
+                            onChange: (event) => setName(event.target.value)
+                        }),
+                        _jsx("button", {
+                            type: "submit",
+                            className: settingsClass.secondary,
+                            "data-testid": "settings-browser-profile-add",
+                            disabled: !wanted || problem !== "",
+                            children: "Add"
+                        })
+                    ]
+                })
+            ]
+        })
     }));
 }
 function Storage({ isMobile, actions }) {

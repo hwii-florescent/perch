@@ -309,7 +309,9 @@ fn main() {
             everyday::browser_status,
             everyday::browser_find,
             everyday::browser_download,
-            everyday::browser_appearance
+            everyday::browser_appearance,
+            everyday::browser_clear_data,
+            everyday::browser_remove_profile
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]

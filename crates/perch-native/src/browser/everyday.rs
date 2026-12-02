@@ -18,10 +18,17 @@
 //! - A viewport draws the page at a size of its own, centred in its pane and scaled down by page zoom when it does not
 //!   fit, so the page's CSS size (`innerWidth`) stays the one chosen; and light or dark through the view's appearance.
 //!   The toolbar's row sets it, as `perch browser viewport` does. Not kept between launches.
+//! - A profile is the WebKit data store a page uses: Default (the person's), Agent (agents' pages; a page's own
+//!   non-persistent store before macOS 14) or one the person made in Settings (a named store, macOS 14 and later). The
+//!   toolbar's profile row moves a person's page between them (its view is made again there, at the address it shows)
+//!   and clears a profile's data after a confirm; an agent's page stays on Agent and no verb changes a profile. A page
+//!   keeps its profile between launches; one on a profile no longer listed goes back to Default.
 
 pub use super::shelf::{Download, DownloadNews, DownloadState};
 use super::{navigable, Action, Browsers, Frame, Page, PageEvent, PageMeta};
 pub use perch_core::browser_agent::Viewport;
+use perch_core::browser_agent::AGENT_TAB;
+use perch_core::settings::{browser_store, BrowserProfile, AGENT_PROFILE};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -103,6 +110,9 @@ pub(super) struct PageState {
     scale: Option<f64>,
     /// The appearance its view was last given (a new view has the system's).
     shown_dark: Option<Option<bool>>,
+    /// Its profile: "" (Default), `agent` or a made profile's id; and whether the toolbar's profile row is open.
+    profile: String,
+    profile_open: bool,
 }
 
 /// Where a page of `size` CSS pixels goes in `pane`: centred, scaled down to fit (never up), and the page zoom that keeps
@@ -123,6 +133,17 @@ pub fn fit(pane: Frame, (width, height): (u32, u32)) -> (Frame, f64) {
 impl PageState {
     pub(super) fn waiting(&self) -> bool {
         self.waiting
+    }
+
+    /// Its profile: "" (Default), `agent` or a made profile's id.
+    pub(super) fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    /// Page `key` is on `profile`, or on Agent whatever is asked when it is an agent's.
+    pub(super) fn keep_profile(&mut self, key: &str, profile: &str) {
+        let agents = key.contains(&format!("\n\0browser\n{AGENT_TAB}"));
+        self.profile = if agents { AGENT_PROFILE } else { profile }.into();
     }
 
     /// The page's own zoom (1 is 100%), which multiplies the window's.
@@ -312,6 +333,13 @@ impl Browsers {
         });
         page.view = Some(view);
         page.everyday.popup = true;
+        // In its opener's store, which WebKit gave it.
+        let profile = self
+            .pages
+            .get(opener)
+            .map(|p| p.everyday.profile.clone())
+            .unwrap_or_default();
+        page.everyday.keep_profile(&id, &profile);
         page.everyday.made = Some(made.to_string());
         page.everyday.opener = Some(opener.to_string());
         page.everyday.waiting = !url.is_empty() && !url.starts_with("about:");
@@ -383,6 +411,120 @@ impl Browsers {
         if self.downloads.active() {
             self.factory.poll_downloads();
         }
+        // A cleared profile's pages load again, signed out.
+        for store in self.factory.take_cleared() {
+            for page in self.pages.values_mut() {
+                if browser_store(&page.everyday.profile) == store {
+                    if let Some(view) = page.view.as_mut() {
+                        view.act(Action::Reload);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The profiles the person made (`browserProfiles`), when the core keeps them; None changes nothing. A page on a
+    /// profile no longer listed goes back to Default, and a profile removed while this window runs loses its store
+    /// once its pages have left it.
+    /// ponytail: a profile removed while this window was closed keeps its store here (its id is gone from settings by
+    /// then); finding it would need the stores' list kept beside the pages.
+    pub fn set_profiles(&mut self, profiles: Option<Vec<BrowserProfile>>) {
+        let Some(listed) = profiles else { return };
+        if self.prefs.profiles.as_ref() == Some(&listed) {
+            return;
+        }
+        let known =
+            |id: &str| id.is_empty() || id == AGENT_PROFILE || listed.iter().any(|p| p.id == id);
+        let gone: Vec<String> = self
+            .pages
+            .iter()
+            .filter(|(_, page)| !known(&page.everyday.profile))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in gone {
+            let _ = self.set_profile(&key, "");
+        }
+        let removed: Vec<[u8; 16]> = (self.prefs.profiles.iter().flatten())
+            .filter(|p| !listed.iter().any(|l| l.id == p.id))
+            .filter_map(|p| browser_store(&p.id))
+            .collect();
+        self.prefs.profiles = Some(listed);
+        for store in removed {
+            self.factory.remove_store(store);
+        }
+    }
+
+    /// Put page `key` on `profile` ("" Default, `agent` or a listed one): its view is made again in that profile's
+    /// store, at the address it shows. An agent's page stays on Agent; all but Default need named stores (macOS 14).
+    pub fn set_profile(&mut self, key: &str, profile: &str) -> Result<(), &'static str> {
+        let listed = self
+            .prefs
+            .profiles
+            .iter()
+            .flatten()
+            .any(|p| p.id == profile);
+        if !(profile.is_empty()
+            || (self.factory.named_stores() && (profile == AGENT_PROFILE || listed)))
+        {
+            return Err("That profile is not here.");
+        }
+        let Some(page) = self.pages.get_mut(key) else {
+            return Ok(());
+        };
+        let was = page.everyday.profile.clone();
+        page.everyday.keep_profile(key, profile);
+        if page.everyday.profile == was {
+            return if was == profile {
+                Ok(())
+            } else {
+                Err("An agent's page stays on Agent.")
+            };
+        }
+        if let Some(mut view) = page.view.take() {
+            view.release_focus();
+            view.close();
+        }
+        (page.frame, page.zoom, page.inspectable, page.visible) = (None, None, None, false);
+        self.designs.remove(key);
+        self.save();
+        Ok(())
+    }
+
+    /// The toolbar's profile button: opens or closes its row.
+    pub fn toggle_profiles(&mut self, key: &str) {
+        if let Some(page) = self.pages.get_mut(key) {
+            page.everyday.profile_open = !page.everyday.profile_open;
+        }
+    }
+
+    /// Clear every cookie and all site data of page `key`'s profile (the person's, after the toolbar's confirm); its
+    /// pages load again once WebKit has.
+    pub fn clear_profile(&mut self, key: &str) {
+        if let Some(page) = self.pages.get(key) {
+            let profile = page.everyday.profile.clone();
+            self.factory.clear_store(browser_store(&profile));
+        }
+    }
+
+    /// The toolbar's profile row for page `key`, when the core keeps profiles: the profiles it may be on (Default, and
+    /// with named stores Agent and the made ones), the one it is on, and whether it may move (an agent's may not).
+    fn profile_props(&self, key: &str, state: &PageState) -> Value {
+        let Some(made) = &self.prefs.profiles else {
+            return Value::Null;
+        };
+        let named = self.factory.named_stores();
+        let mut options = vec![json!({ "id": "", "name": "Default" })];
+        if named {
+            options.push(json!({ "id": AGENT_PROFILE, "name": "Agent" }));
+            options.extend(made.iter().map(|p| json!({ "id": p.id, "name": p.name })));
+        }
+        json!({
+            "current": state.profile,
+            "open": state.profile_open,
+            "options": options,
+            "locked": key.contains(&format!("\n\0browser\n{AGENT_TAB}")),
+            "named": named,
+        })
     }
 
     /// Cancel an active download.
@@ -414,6 +556,7 @@ impl Browsers {
             "find": state.and_then(|s| s.find.as_ref()).map(|f| json!({ "query": f.query, "found": f.found, "asked": f.asked })),
             "zoom": state.map_or(1.0, PageState::zoom),
             "downloads": self.downloads(workspace.as_deref()),
+            "profile": state.map_or(Value::Null, |s| self.profile_props(key, s)),
             "viewport": state.filter(|s| s.viewport_open).map(|s| {
                 let mut viewport = s.viewport.to_value();
                 viewport["scale"] = json!(s.scale.unwrap_or(1.));
@@ -430,6 +573,7 @@ impl Browsers {
             state.is_some_and(|s| s.failure.is_some()),
             state.is_some_and(|s| s.find.is_some()),
             state.is_some_and(|s| s.viewport_open),
+            state.is_some_and(|s| s.profile_open) && self.prefs.profiles.is_some(),
             !self.downloads(self.workspace_of(key).as_deref()).is_empty(),
         ];
         TOOLBAR + TOOLBAR_ROW * rows.iter().filter(|row| **row).count() as f32
@@ -695,6 +839,96 @@ mod tests {
         );
         assert_eq!(page_key(None, Some("terminal.clear")), None);
         assert_eq!(page_key(None, None), None);
+    }
+
+    #[test]
+    fn a_page_moves_between_profiles_keeps_its_profile_and_an_agents_page_stays_on_agent() {
+        let (b, calls) = browsers();
+        let file = std::env::temp_dir().join(format!("perch-profiles-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut b = b.kept_in(file.clone());
+        calls.borrow_mut().named = true;
+        let work = BrowserProfile {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            name: "Work".into(),
+        };
+        b.ensure(TAB, "https://a.test/");
+        shown(&mut b, TAB, 1.0);
+        take(&calls);
+        // Until the core says it keeps profiles: no row, and nothing but Default.
+        assert_eq!(b.everyday_props(TAB)["profile"], Value::Null);
+        assert!(b.set_profile(TAB, &work.id).is_err());
+        b.set_profiles(Some(vec![work.clone()]));
+        let names = |b: &Browsers| -> Vec<String> {
+            let options = b.everyday_props(TAB)["profile"]["options"].clone();
+            serde_json::from_value::<Vec<BrowserProfile>>(options)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.name)
+                .collect()
+        };
+        assert_eq!(names(&b), ["Default", "Agent", "Work"]);
+        assert_eq!(b.everyday_props(TAB)["profile"]["current"], "");
+        b.toggle_profiles(TAB);
+        assert_eq!(
+            b.toolbar_height(TAB),
+            TOOLBAR + TOOLBAR_ROW,
+            "its row opens"
+        );
+        // Moved: its view is made again in the profile's store, at the address it shows.
+        b.set_profile(TAB, &work.id).unwrap();
+        shown(&mut b, TAB, 1.0);
+        let log = take(&calls);
+        for line in [
+            "close".into(),
+            format!("create https://a.test/ zoom 1 in {}", work.id),
+        ] {
+            assert!(log.contains(&format!("{TAB} {line}")), "{line}: {log:?}");
+        }
+        // A popup is in its opener's store, which WebKit gave it.
+        calls.borrow_mut().popups.push("popup\n1".into());
+        let popup = b.adopt_popup(TAB, "popup\n1", "about:blank").unwrap();
+        assert_eq!(
+            b.everyday_props(&popup)["profile"]["current"],
+            work.id.as_str()
+        );
+        // Kept between launches.
+        let (again, _) = browsers();
+        let mut again = again.kept_in(file.clone());
+        again.set_profiles(Some(vec![work.clone()]));
+        assert_eq!(
+            again.everyday_props(TAB)["profile"]["current"],
+            work.id.as_str()
+        );
+        // Clearing its data: the store, then its pages load again, signed out.
+        take(&calls);
+        b.clear_profile(TAB);
+        assert_eq!(take(&calls), [format!("clear {}", work.id)]);
+        b.poll_downloads();
+        assert!(take(&calls).contains(&format!("{TAB} Reload")));
+        // An agent's page stays on Agent, and says so.
+        let agent = format!("w1\n\0browser\n{AGENT_TAB}1");
+        b.ensure(&agent, "https://b.test/");
+        assert_eq!(
+            b.everyday_props(&agent)["profile"]["current"],
+            AGENT_PROFILE
+        );
+        assert_eq!(b.everyday_props(&agent)["profile"]["locked"], json!(true));
+        assert!(b.set_profile(&agent, "").is_err());
+        // A profile removed: its pages go back to Default, and its store goes once they have left it.
+        b.set_profiles(Some(Vec::new()));
+        let log = take(&calls);
+        let (closed, removed) = (
+            log.iter().position(|l| l == &format!("{TAB} close")),
+            log.iter().position(|l| l == &format!("remove {}", work.id)),
+        );
+        assert!(closed.is_some() && closed < removed, "{log:?}");
+        assert_eq!(b.everyday_props(TAB)["profile"]["current"], "");
+        // Without named stores (before macOS 14), Default only.
+        calls.borrow_mut().named = false;
+        assert_eq!(names(&b), ["Default"]);
+        assert!(b.set_profile(TAB, AGENT_PROFILE).is_err());
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

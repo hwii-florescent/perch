@@ -213,6 +213,7 @@ impl Workspace {
         pages.borrow_mut().keep_keyboard_out();
         pages.borrow_mut().begin_frame();
         pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
+        pages.borrow_mut().set_profiles(self.browser_profiles(cx));
         pages.borrow_mut().window_active(window.is_window_active());
         self.report_pages(&pages, cx);
         *self.browsing.keys.borrow_mut() = Some((
@@ -1096,7 +1097,18 @@ impl Workspace {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             inspectable: self.web_inspector(cx),
+            profiles: None,
         }
+    }
+
+    /// The browser profiles the person made (`browserProfiles`), when the core keeps them; None while unknown.
+    fn browser_profiles(&self, cx: &App) -> Option<Vec<perch_core::settings::BrowserProfile>> {
+        let store = &self.sidebar.read(cx).model().store;
+        let kept = (store.local_capabilities.iter())
+            .any(|c| c == perch_core::settings::BROWSER_PROFILES_CAPABILITY);
+        let settings = store.settings.as_ref().filter(|_| kept)?;
+        let listed = settings.get("browserProfiles").cloned().unwrap_or_default();
+        Some(serde_json::from_value(listed).unwrap_or_default())
     }
 
     /// Settings > General > Browser: Safari's Web Inspector may attach to pages (off unless the person turned it on).

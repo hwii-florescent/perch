@@ -207,7 +207,27 @@ fn own_script(verb: &str, call: &Value, url: &str) -> Result<String, &'static st
 
 /// Makes views; `url` is where the new page starts (always one [`navigable`] allows).
 pub trait PageFactory {
-    fn create(&mut self, key: &str, url: &str, frame: Frame, zoom: f64) -> Box<dyn PageView>;
+    /// A page `key` over `frame` loading `url`, in `profile`'s data store (`everyday.rs`).
+    fn create(
+        &mut self,
+        key: &str,
+        url: &str,
+        frame: Frame,
+        zoom: f64,
+        profile: &str,
+    ) -> Box<dyn PageView>;
+    /// Whether WebKit keeps named data stores here (macOS 14 and later), which every profile but Default needs.
+    fn named_stores(&self) -> bool {
+        false
+    }
+    /// Clear every cookie and all site data of `store` (None: the default store); [`Self::take_cleared`] says when.
+    fn clear_store(&mut self, _store: Option<[u8; 16]>) {}
+    /// The stores cleared since last asked.
+    fn take_cleared(&mut self) -> Vec<Option<[u8; 16]>> {
+        Vec::new()
+    }
+    /// Remove named `store` and its data; no view uses it any more.
+    fn remove_store(&mut self, _store: [u8; 16]) {}
     /// The view WebKit made for popup `key` ([`PageEvent::Popup`]), handed over once.
     fn adopt(&mut self, _key: &str) -> Option<Box<dyn PageView>> {
         None
@@ -291,6 +311,8 @@ pub struct Prefs {
     pub suggestions: bool,
     /// Safari's Web Inspector may attach to pages (`browserWebInspector`, off unless the person turned it on).
     pub inspectable: bool,
+    /// The profiles the person made, once known from a core that keeps them (`Browsers::set_profiles`).
+    pub profiles: Option<Vec<perch_core::settings::BrowserProfile>>,
 }
 
 /// What a key in the address bar did.
@@ -369,6 +391,9 @@ struct Kept {
     drawer: Vec<DrawerPage>,
     #[serde(default)]
     pages: BTreeMap<String, PageMeta>,
+    /// Each page's profile, when not Default (`everyday.rs`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    profiles: BTreeMap<String, String>,
 }
 
 /// Every browser page of one window.
@@ -430,7 +455,10 @@ impl Browsers {
                 meta.url.clear();
             }
             meta.icon = safe_icon(&meta.icon);
-            self.pages.insert(key, Page::new(meta));
+            let mut page = Page::new(meta);
+            let profile = kept.profiles.get(&key).map_or("", String::as_str);
+            page.everyday.keep_profile(&key, profile);
+            self.pages.insert(key, page);
         }
         self.file = Some(file);
         self
@@ -438,7 +466,7 @@ impl Browsers {
 
     fn save(&self) {
         let Some(file) = &self.file else { return };
-        let kept = Kept {
+        let mut kept = Kept {
             drawer: self.drawer.clone(),
             pages: self
                 .pages
@@ -448,7 +476,17 @@ impl Browsers {
                 .filter(|(key, _)| !key.contains(perch_core::browser_agent::AGENT_TAB))
                 .map(|(key, page)| (key.clone(), page.meta.clone()))
                 .collect(),
+            profiles: BTreeMap::new(),
         };
+        kept.profiles = (kept.pages.keys())
+            .filter_map(|key| {
+                Some((
+                    key.clone(),
+                    self.pages.get(key)?.everyday.profile().to_string(),
+                ))
+            })
+            .filter(|(_, profile)| !profile.is_empty())
+            .collect();
         // Convenience only, as the web's localStorage: a failed write loses nothing open.
         if let Ok(bytes) = serde_json::to_vec_pretty(&kept) {
             let _ = std::fs::write(file, bytes);
@@ -472,10 +510,12 @@ impl Browsers {
     pub fn ensure(&mut self, key: &str, url: &str) {
         self.pages.entry(key.to_string()).or_insert_with(|| {
             let url = if navigable(url) { url } else { "" };
-            Page::new(PageMeta {
+            let mut page = Page::new(PageMeta {
                 url: url.into(),
                 ..PageMeta::default()
-            })
+            });
+            page.everyday.keep_profile(key, "");
+            page
         });
     }
 
@@ -609,7 +649,9 @@ impl Browsers {
                 Some((frame, zoom)) if page.started() && !covered => {
                     let made = page.view.is_none();
                     let view = page.view.get_or_insert_with(|| {
-                        self.factory.create(key, &page.meta.url, frame, zoom)
+                        let profile = page.everyday.profile();
+                        self.factory
+                            .create(key, &page.meta.url, frame, zoom, profile)
                     });
                     if let Some(dark) = page.everyday.appearance_due(made) {
                         view.set_appearance(dark);
@@ -1106,6 +1148,17 @@ pub mod fake {
         pub grabbed: bool,
         /// Every script a page ran, in order.
         pub scripts: Vec<String>,
+        /// WebKit keeps named data stores (macOS 14 and later).
+        pub named: bool,
+        /// Stores cleared, not yet told.
+        pub cleared: Vec<Option<[u8; 16]>>,
+    }
+
+    /// A store as the log names it: its id in hex, or `default`.
+    pub fn store_name(store: Option<[u8; 16]>) -> String {
+        store.map_or("default".into(), |bytes| {
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        })
     }
 
     pub struct FakePage {
@@ -1215,11 +1268,22 @@ pub mod fake {
     pub struct FakeFactory(pub Rc<RefCell<Calls>>);
 
     impl PageFactory for FakeFactory {
-        fn create(&mut self, key: &str, url: &str, _: Frame, zoom: f64) -> Box<dyn PageView> {
+        fn create(
+            &mut self,
+            key: &str,
+            url: &str,
+            _: Frame,
+            zoom: f64,
+            profile: &str,
+        ) -> Box<dyn PageView> {
+            let profile = match profile {
+                "" => String::new(),
+                profile => format!(" in {profile}"),
+            };
             self.0
                 .borrow_mut()
                 .log
-                .push(format!("{key} create {url} zoom {zoom}"));
+                .push(format!("{key} create {url} zoom {zoom}{profile}"));
             Box::new(FakePage {
                 key: key.into(),
                 calls: self.0.clone(),
@@ -1248,6 +1312,23 @@ pub mod fake {
                 .borrow_mut()
                 .log
                 .push(format!("reveal {}", path.display()));
+        }
+        fn named_stores(&self) -> bool {
+            self.0.borrow().named
+        }
+        fn clear_store(&mut self, store: Option<[u8; 16]>) {
+            let mut calls = self.0.borrow_mut();
+            calls.log.push(format!("clear {}", store_name(store)));
+            calls.cleared.push(store);
+        }
+        fn take_cleared(&mut self) -> Vec<Option<[u8; 16]>> {
+            std::mem::take(&mut self.0.borrow_mut().cleared)
+        }
+        fn remove_store(&mut self, store: [u8; 16]) {
+            self.0
+                .borrow_mut()
+                .log
+                .push(format!("remove {}", store_name(Some(store))));
         }
     }
 
