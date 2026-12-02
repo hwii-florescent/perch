@@ -34,7 +34,7 @@ the named files found nothing, not that it cannot exist elsewhere. `main.swift` 
 | Delivery report | `action.delivery`: `background` or `foreground` (`computer-use.mdx`) | None | Same, measured from the front app, key window and pointer before and after (phase 4). |
 | Foreground | `--restore-window`, a flag the agent passes; the guide and error text tell it to ask the user first (`src/shared/computer/computer-use-error-recovery.ts`, line 6) | AGENTS.md: ask the owner first | A foreground grant on Perch's card, per app per run, used only after 2 s without the person's input, front app and pointer restored (phase 5). |
 | Menus and dialogs in the background | Refused: right-clicks, popup menus, menu buttons, combo boxes, `<select>`, buttons ending in "…" (`skill-guides/orca-computer-use.md`, "Background and Foreground Input") | None | Same refusals; `choose` sets such controls (phase 4). |
-| Choosing from an AppKit pop-up button in the background | Refused (row above) | None | Measured in phase 1: not possible through public calls without opening the menu, so `choose` cannot set these as the row above expects (`reports/spike-focus-identity.md`, "Step 3", on `phase-computer-use-phase-1-spikes`). What to do instead is decision D in [research-ai-use.md](research-ai-use.md). |
+| Choosing from an AppKit pop-up button in the background | Refused (row above) | None | Measured in phase 1: setting the value did nothing, and a closed pop-up lists no items to press, so `choose` cannot work as the row above expects (`reports/spike-focus-identity.md`, "Step 3", on `phase-computer-use-phase-1-spikes`). Typing letters at it is untested; see item 8 and decision D in [research-ai-use.md](research-ai-use.md). |
 
 ## Safety and consent
 
