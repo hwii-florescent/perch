@@ -828,8 +828,10 @@ fn materialize_node(
     };
 
     let (mut refinement, behavior, states, motions, slot_specs) = resolve_ops(arena, node);
-    let motion_identity = motion_element_id(arena, id, behavior.key.clone(), &component);
-    apply_motion(motion_identity, &motions, &mut refinement, window, cx);
+    if !motions.is_empty() {
+        let motion_identity = motion_element_id(arena, id, behavior.key.clone(), &component);
+        apply_motion(motion_identity, &motions, &mut refinement, window, cx);
+    }
     let frame_text = apply_loops(&behavior, &mut refinement, window, cx);
     // HERDR: for hosted spinners (see `Spin`).
     let _fade = Fade::enter(&refinement, &states);
@@ -2814,13 +2816,9 @@ fn reveal(area: &gpui::ScrollHandle, target: Bounds<Pixels>, center: bool, windo
 fn element_id(arena: &SpecArena, id: SpecId, key: Option<SharedString>) -> gpui::ElementId {
     match key {
         Some(key) => gpui::ElementId::Name(key),
-        // PERCH: where it sits under its parent, so what GPUI keeps for it (a press under way, a
-        // hover) survives elements described before it (`SpecArena::identity`); a root keeps its
-        // address.
-        None => match arena.identity(id) {
-            Some(identity) => gpui::ElementId::NamedInteger("gpui-shell-at".into(), identity),
-            None => gpui::ElementId::NamedInteger("gpui-shell".into(), id as u64),
-        },
+        // PERCH: its place in the tree, so what GPUI keeps for it (a press under way, a hover)
+        // survives elements described before it (`SpecArena::identity`).
+        None => gpui::ElementId::NamedInteger("gpui-shell".into(), arena.identity(id)),
     }
 }
 

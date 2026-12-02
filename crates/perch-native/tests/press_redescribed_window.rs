@@ -5,6 +5,9 @@
 //! described before it while the button was down (in the app, the Git status landing on earlier
 //! rows of the Files tree) named its boxes anew, the press was forgotten and the click never came.
 //!
+//! Elements without an id must still never share one: GPUI would give them one scroll place. Two
+//! scroll areas without an id, in boxes of the same name in two panes, are scrolled apart.
+//!
 //! The screen here is that shape and nothing else: a row with an id inside two boxes without one
 //! (each with a handler, so GPUI gives it a place in the path), and the row's own press describes
 //! marks before those boxes. Offscreen, as the other render
@@ -24,6 +27,8 @@ import { View, div } from "gpui-kit";
 export default class extends View {
   init() { this.marks = 0; this.clicks = 0; }
   render() {
+    const pane = (side) => div().id(side).child(div().id("body").child(
+      div().h(40).w(100).overflow_y_scroll().child(div().id(`${side}-text`).h(400).w(100))));
     // Described first, so each mark comes before the boxes below in the description's order.
     const marks = [];
     for (let i = 0; i < this.marks; i++) marks.push(div().h(1).w(1));
@@ -36,7 +41,9 @@ export default class extends View {
         .child(div().flex().flex_col().on_hover(() => {})
           .child(div().id("row").h(40).w(200)
             .on_mouse_down("left", (_e, cx) => { this.marks = 30; cx.notify(); })
-            .on_click((_e, cx) => { this.clicks += 1; cx.notify(); }))));
+            .on_click((_e, cx) => { this.clicks += 1; cx.notify(); }))))
+      .child(pane("left"))
+      .child(pane("right"));
   }
 }
 "##;
@@ -133,6 +140,27 @@ fn main() {
     assert!(
         step(&mut cx, "clicks-1").is_some(),
         "the press, released on the same row, is its click though marks were described above it"
+    );
+
+    let left = step(&mut cx, "left-text").expect("the left pane is drawn");
+    let right = step(&mut cx, "right-text").expect("the right pane is drawn");
+    input(
+        &mut cx,
+        PlatformInput::Scroll(gpui::ScrollEvent {
+            source: gpui::ScrollSource::Pointer,
+            position: left.origin + gpui::point(px(10.), px(10.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-50.))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+        }),
+    );
+    step(&mut cx, "left-text");
+    let moved = step(&mut cx, "left-text").expect("the left pane is drawn");
+    assert!(moved.top() < left.top(), "the wheel scrolls the left pane");
+    assert_eq!(
+        step(&mut cx, "right-text").map(|b| b.top()),
+        Some(right.top()),
+        "the right pane stays where it was"
     );
     let _ = std::fs::remove_dir_all(&scratch);
     println!("press_redescribed_window: ok");

@@ -13,7 +13,7 @@
 //! frame that materializes the snapshot, which is what keeps repainting off the
 //! VM.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{cell::OnceCell, collections::HashSet, rc::Rc};
 
 use gpui::SharedString;
 use smallvec::SmallVec;
@@ -859,14 +859,6 @@ impl SpecNode {
     pub fn children(&self) -> &[SpecId] {
         &self.children
     }
-
-    /// PERCH: the key its last `id(...)` gave it, as `resolve_ops` reads it.
-    fn key(&self) -> Option<&str> {
-        self.ops.iter().rev().find_map(|op| match op {
-            SpecOp::Method("id", args) => Some(args.first().and_then(|value| value.as_str().ok())),
-            _ => None,
-        })?
-    }
 }
 
 /// The descriptions one call to a virtualized list's item renderer produced.
@@ -1052,11 +1044,9 @@ pub struct SpecArena {
     mounted_views: HashSet<crate::entities::EntityHandle>,
     /// The shape of everything recorded so far. See [`StructureFingerprint`].
     structure: u64,
-    /// PERCH: each node's parent and its place among the parent's children, `None` while it has
-    /// none (a root, a slot's element, a node not attached yet). See [`Self::identity`].
-    places: Vec<Option<(SpecId, u32)>>,
-    /// PERCH: [`Self::identity`]'s answers, 0 where not worked out yet.
-    identities: RefCell<Vec<u64>>,
+    /// PERCH: every node's [`Self::identity`], worked out when the first one is asked for, once
+    /// the description is whole.
+    identities: OnceCell<Vec<u64>>,
 }
 
 impl SpecArena {
@@ -1071,8 +1061,7 @@ impl SpecArena {
         self.parented.clear();
         self.claimed.clear();
         self.mounted_views.clear();
-        self.places.clear();
-        self.identities.get_mut().clear();
+        self.identities.take();
         self.virtual_items = 0;
         self.structure = 0;
     }
@@ -1107,13 +1096,13 @@ impl SpecArena {
 
     pub fn push(&mut self, component: Component) -> SpecId {
         self.structure = mix(self.structure, component.shape());
+        self.identities.take();
         self.nodes.push(SpecNode {
             component: Some(component),
             ..Default::default()
         });
         self.parented.push(false);
         self.claimed.push(false);
-        self.places.push(None);
         (self.nodes.len() - 1) as SpecId
     }
 
@@ -1143,49 +1132,42 @@ impl SpecArena {
         Ok(self.push(Component::DockArea(handle)))
     }
 
-    /// PERCH: an identity for node `id` that holds while the rest of the description changes,
-    /// `None` for a node with no parent. It is worked out from where the node sits under its
-    /// nearest ancestor with an `id(...)` (or under its root): that ancestor's key and the place
-    /// among its siblings of each node on the way down, as React tells unkeyed children apart. A
-    /// `SpecId` is only the order the script described the node in, so anything newly described
-    /// before it (a status mark arriving on an earlier row) gave it another one, and GPUI lost
-    /// what it kept for the element, a press under way among it: the click never came.
-    pub(crate) fn identity(&self, id: SpecId) -> Option<u64> {
-        self.places.get(id as usize).copied().flatten()?;
-        let mut known = self.identities.borrow_mut();
-        known.resize(self.nodes.len(), 0);
-        // Up to the first node whose identity is known or stands alone, then back down.
-        let mut path = Vec::new();
-        let mut at = id;
-        let mut base = loop {
-            if known[at as usize] != 0 {
-                break known[at as usize];
-            }
-            if let Some(key) = self.nodes.get(at as usize).and_then(SpecNode::key) {
-                break key.bytes().fold(mix(11, key.len() as u64), |hash, byte| {
-                    mix(hash, u64::from(byte))
-                }) | 1;
-            }
-            match self.places[at as usize] {
-                Some((parent, _)) => {
-                    path.push(at);
-                    at = parent;
+    /// PERCH: what tells node `id` from every other node here and stays with it from one
+    /// description to the next: its place among its siblings, and that of each ancestor up to the
+    /// root, as React tells unkeyed children apart. A `SpecId` is the order the script described
+    /// the node in, so anything newly described before it (a status mark arriving on an earlier
+    /// row) gave it another one, and GPUI lost what it kept for the element: a press under way
+    /// never became its click.
+    ///
+    /// The whole path, not only the part below the nearest `id(...)`: some components put no id of
+    /// theirs on GPUI's path, and motion and scroll state are looked up with no ancestor on it.
+    pub(crate) fn identity(&self, id: SpecId) -> u64 {
+        let identities = self.identities.get_or_init(|| {
+            // A node nothing below reaches (a style's declarations) keeps its address.
+            let mut found: Vec<u64> = (0..self.nodes.len() as u64).map(|id| mix(14, id)).collect();
+            let mut open: Vec<SpecId> = Vec::new();
+            // A virtual list's batch has a root per row: each counts from the first.
+            let roots = (0..self.nodes.len()).filter(|id| !self.parented[*id] && !self.claimed[*id]);
+            for (place, root) in roots.enumerate() {
+                found[root] = mix(13, place as u64);
+                open.push(root as SpecId);
+                while let Some(id) = open.pop() {
+                    let (node, here) = (&self.nodes[id as usize], found[id as usize]);
+                    for (place, child) in node.children.iter().enumerate() {
+                        found[*child as usize] = mix(here, place as u64);
+                        open.push(*child);
+                    }
+                    for (place, op) in node.ops.iter().enumerate() {
+                        if let SpecOp::Slot(_, slot) = op {
+                            found[*slot as usize] = mix(mix(here, 12), place as u64);
+                            open.push(*slot);
+                        }
+                    }
                 }
-                // A slot's element may itself take no place in GPUI's path, so what two slots of one
-                // control hold is told apart by the slots' addresses.
-                None if self.claimed[at as usize] => break mix(12, u64::from(at)) | 1,
-                None => break 13,
             }
-        };
-        if self.places[at as usize].is_some() {
-            known[at as usize] = base;
-        }
-        for node in path.into_iter().rev() {
-            let (_, place) = self.places[node as usize].expect("a node on the path has a parent");
-            base = mix(base, u64::from(place)) | 1;
-            known[node as usize] = base;
-        }
-        Some(base)
+            found
+        });
+        identities.get(id as usize).copied().unwrap_or_else(|| mix(14, u64::from(id)))
     }
 
     pub fn node(&self, id: SpecId) -> Option<&SpecNode> {
@@ -1237,9 +1219,7 @@ impl SpecArena {
             u64::from(child) ^ (1 << 32),
         );
         self.parented[child as usize] = true;
-        let place = self.nodes[parent as usize].children.len() as u32;
-        self.places[child as usize] = Some((parent, place));
-        self.identities.get_mut().clear();
+        self.identities.take();
         self.nodes[parent as usize].children.push(child);
         Ok(())
     }
@@ -1282,17 +1262,10 @@ impl SpecArena {
         }
         self.parented.extend_from_slice(&source.parented);
         self.claimed.extend_from_slice(&source.claimed);
-        self.places.extend(
-            source
-                .places
-                .iter()
-                .map(|place| place.map(|(parent, at)| (parent + base, at))),
-        );
 
         // The root arrives with no parent so the caller can attach it, whatever
         // it was in the template.
         self.parented[(template.root + base) as usize] = false;
-        self.places[(template.root + base) as usize] = None;
 
         // One mix for the whole graft rather than one per node: the template's
         // own fingerprint already summarizes everything inside it, and a
@@ -1371,10 +1344,6 @@ impl SpecArena {
             self.parented
                 .push(source.parented[*id as usize] && *id != root);
             self.claimed.push(source.claimed[*id as usize]);
-            let place = source.places[*id as usize]
-                .filter(|_| *id != root)
-                .and_then(|(parent, place)| Some((*at.get(&parent)?, place)));
-            self.places.push(place);
         }
         self.structure = mix(self.structure, mix(10, source.structure));
         Some(base)
