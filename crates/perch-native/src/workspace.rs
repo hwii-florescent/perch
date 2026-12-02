@@ -113,6 +113,10 @@ fn old_last_tabs(state_file: &std::path::Path) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
+/// Why a bot's session is not closed.
+const BOT_STAYS: &str =
+    "A bot keeps its session: it cannot be closed. Stop in Settings > Bots ends its agent.";
+
 /// Whether a tab is a plain terminal: its session was launched as one (or, for a blank session,
 /// was started as one from the tab's choices). A session whose launch provider is not known is
 /// never taken for one.
@@ -2675,6 +2679,8 @@ impl Workspace {
             // waits for the answer as a close does. A tab watching a session another view controls
             // asks nothing: that view settles it, and the deletion closes this tab too. With no
             // keyboard held anywhere the main connection asks. A tab already being closed waits.
+            // A bot keeps its session: only the tab goes.
+            TerminalEvent::Finished if self.leads_a_bot(id, cx) => self.put_away(id, None, cx),
             TerminalEvent::Finished => {
                 let Some(pane) = self.panes.get(id).filter(|p| p.closing.is_none()) else {
                     return;
@@ -3406,6 +3412,9 @@ impl Workspace {
             // core does not know is refused, so a command never acts on another.
             "session.close" => {
                 let id = self.known_session(text("id"), cx)?;
+                if self.leads_a_bot(&id, cx) {
+                    return Err(BOT_STAYS.into());
+                }
                 // The tab goes when the core says the session is deleted.
                 self.sidebar.read(cx).send(Command::DeleteSession {
                     session_id: id,
@@ -4337,7 +4346,8 @@ impl Workspace {
     /// another connection controls; the tab goes only when the core confirms it is deleted. If
     /// the core refuses, does not answer in time, or the connection drops, the tab stays and says
     /// the session is still running: an unconfirmed end is never taken for an end. The core
-    /// deleting the session later still closes the tab, whatever the wait said. A tab with no
+    /// deleting the session later still closes the tab, whatever the wait said. A bot's tab just goes: the
+    /// bot keeps its session, and its Stop ends the agent. A tab with no
     /// attached terminal has no connection to ask over, so the main connection asks for it instead
     /// (as the web's `session.delete`), through the same guard; the tab goes when the core deletes.
     fn close(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -4360,6 +4370,9 @@ impl Workspace {
         if pane.closing.is_some() {
             return;
         }
+        if self.leads_a_bot(id, cx) {
+            return self.put_away(id, Some("This does not stop the bot."), cx);
+        }
         let open = pane.open.clone();
         let view = pane.view.clone();
         let watching = view.as_ref().is_some_and(|view| view.read(cx).watching());
@@ -4367,7 +4380,7 @@ impl Workspace {
         if watching {
             self.put_away(
                 id,
-                "Another view controls this session, so it keeps running.",
+                Some("Another view controls this session, so it keeps running."),
                 cx,
             );
             return;
@@ -4378,7 +4391,7 @@ impl Workspace {
             // to delete it over its own connection, so this does too, through the close guard
             // for an agent. A session the core no longer lists has nothing to delete.
             if self.close_untabbed(id, cx).is_err() {
-                self.put_away(id, "The core no longer lists it.", cx);
+                self.put_away(id, Some("The core no longer lists it."), cx);
             }
             return;
         }
@@ -4718,6 +4731,9 @@ impl Workspace {
     /// anything else is ended at once. Ending is the core's: the sidebar row goes when it says
     /// the session is deleted.
     fn close_untabbed(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.leads_a_bot(id, cx) {
+            return Err(BOT_STAYS.into());
+        }
         // Wherever the core lists it, also outside any project.
         let open = {
             let sidebar = self.sidebar.read(cx);
@@ -4779,8 +4795,17 @@ impl Workspace {
         Ok(())
     }
 
-    /// Take tab `id` out of this window without ending its session, saying `why` it keeps running.
-    fn put_away(&mut self, id: &str, why: &str, cx: &mut Context<Self>) {
+    /// Whether session `id` is a bot's own, which no close ends.
+    fn leads_a_bot(&self, id: &str, cx: &App) -> bool {
+        let store = &self.sidebar.read(cx).model().store;
+        store
+            .sessions
+            .iter()
+            .any(|s| s.id == id && navigation::is_bot_lead(s))
+    }
+
+    /// Take tab `id` out of this window without ending its session, saying `why` it is kept, if anything.
+    fn put_away(&mut self, id: &str, why: Option<&str>, cx: &mut Context<Self>) {
         let Some(pane) = self.panes.remove(id) else {
             return;
         };
@@ -4791,7 +4816,9 @@ impl Workspace {
         } else {
             "It is still in the sidebar."
         };
-        self.notice = Some(format!("Closed the tab. {why} {again}"));
+        if let Some(why) = why {
+            self.notice = Some(format!("Closed the tab. {why} {again}"));
+        }
         self.after_change(cx);
     }
 

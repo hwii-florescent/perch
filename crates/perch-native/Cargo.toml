@@ -300,6 +300,11 @@ path = "tests/workspace_render.rs"
 harness = false
 
 [[test]]
+name = "bot_session_window"
+path = "tests/bot_session_window.rs"
+harness = false
+
+[[test]]
 name = "workspace_session"
 path = "tests/workspace_session.rs"
 harness = false

@@ -1,7 +1,7 @@
 ---
 title: "Bots in the sidebar"
 description: "A bot's row says what it needs from you, never disappears, holds its jobs, and starts and stops the bot."
-status: pending
+status: in-progress
 priority: P2
 effort: 7-9d
 branch: bots-in-the-sidebar-from-orca-and-mausbot
@@ -13,27 +13,29 @@ created: 2026-12-02
 
 # Bots in the sidebar
 
-**Status: waits for the owner's six decisions below. Nothing is implemented.**
+**Status: approved by the owner on 2026-12-02: yes to all six decisions below, and one more, that every top-level section folds
+(`docs/DECISIONS.md`, "Bots in the sidebar"). Built one phase at a time, each reviewed before the lead merges it.**
 Reviewed once by the `code-review` skill at high effort; every finding is fixed: [review](../reports/review-261202-bots-sidebar-round-1.md).
 Analysis, sources, licenses and full decision matrix: [xia report](../reports/xia-261202-0001-bots-sidebar.md).
-Written against `main` at `1eb73eaa`; this branch is older, so start implementation from `main`.
+Written against `main` at `1eb73eaa`; built from `main` at `607c8f51`.
 
 ## Today and proposed
 
 ```text
 TODAY                                   PROPOSED
- Projects                                Bots                                   +
+ Projects                              ⌄ Bots                                   +
   ▸ perch                                 ◉ Night    2 jobs to approve   Needs you
      Fix login            Working           └ Fix flaky test  perch            ●
      Fix flaky test       Working         ◉ Support  Slack has a problem
  Quickchat                                ◉ Triage                       Stopped
- Bots                                    Projects
+ Bots                                  ⌄ Projects
   ◉ Night                                 ▸ perch
   ◉ Support                                  Fix login                    Working
- (Triage has no row)                     Quickchat
+ (Triage has no row)                   ⌄ Quickchat
 ```
 
 "Fix flaky test" is Night's job. Night and Triage get a menu: **Stop…** or **Start**, and **Bot settings…**.
+Bots, Projects and Quickchat each fold from their header and stay folded.
 A bot that is running and needs nothing shows only its name and, while it works, Working.
 
 ## Contract
@@ -58,11 +60,14 @@ A bot that is running and needs nothing shows only its name and, while it works,
   3. A saved bot that never ran has a row; it opens Settings > Bots at that bot.
   4. A bot's job is listed once in By project, under its bot, with its Project's name.
   5. With no bots, the sidebar is the same as before.
-  6. `node e2e/native-parity/compare.mjs` passes for the sidebar and the sidebar stays inside its render budget.
+  6. Bots, Projects and Quickchat each fold from their header by mouse and keyboard, stay folded after a restart on both
+     clients, and show while folded the most urgent state inside.
+  7. `node e2e/native-parity/compare.mjs` passes for the sidebar and the sidebar stays inside its render budget.
 
 ## Owner decisions
 
-Each changes or fills in an approved decision. The plan is written for the recommended answer.
+Each changes or fills in an approved decision. The owner answered **yes to all six** on 2026-12-02
+and added the seventh.
 
 | # | Question | Recommendation | Changes | If no |
 | --- | --- | --- | --- | --- |
@@ -72,6 +77,7 @@ Each changes or fills in an approved decision. The plan is written for the recom
 | 4 | Do a bot's **jobs** sit under the bot and no longer under the Project? | **Yes**, with the Project's name muted. They keep their tab in the Project's strip. | "One row per bot" (2026-11-26); one order (2026-11-18) has this exception | Jobs stay unmarked rows in the Project |
 | 5 | Does the Bots group move **above Projects**? | **Yes.** It is drawn only when there are bots, and it folds. | Its place after Quickchat (2026-11-26) | It stays last |
 | 6 | Can a bot be **started, stopped and created** from the sidebar? | **Yes**: Start or Stop… and Bot settings… in the row's menu, "+" on the header. Editing and Delete stay in Settings. | "Only Start in Settings > Bots starts a bot" | The rows only open things |
+| 7 | Added by the owner: do all **top-level sections fold**? | **Yes**, so a long list of Projects and bots stays manageable: Bots, Projects and Quickchat fold from their header and keep that state, on both clients. | The Projects header, which did not fold | |
 
 Not decisions, because they keep what is approved: the row shows the bot's name, sorted by name; schedules stay in Settings.
 
@@ -79,10 +85,10 @@ Not decisions, because they keep what is approved: the row shows the bot's name,
 
 | # | Phase | Depends on | Owner decisions | Effort | Status |
 |---|---|---|---|---|---|
-| 1 | [A bot keeps its session](./phase-01-a-bot-keeps-its-session.md) | none | 2 | 1-1.5d | pending |
+| 1 | [A bot keeps its session](./phase-01-a-bot-keeps-its-session.md) | none | 2 | 1-1.5d | done |
 | 2 | [What waits for the person](./phase-02-what-waits-for-the-person.md) | none | 1 | 2-2.5d | pending |
 | 3 | [Bots in the sidebar's data](./phase-03-bots-in-the-sidebar-data.md) | none | 3, 4, 6 | 2d | pending |
-| 4 | [The Bots group](./phase-04-the-bots-group.md) | 1, 2, 3 | 3, 4, 5, 6 | 1.5-2d | pending |
+| 4 | [The Bots group](./phase-04-the-bots-group.md) | 1, 2, 3 | 3 to 7 | 2-2.5d | pending |
 | 5 | [Docs and whole-flow check](./phase-05-docs-and-whole-flow-check.md) | 4 | all | 0.5-1d | pending |
 
 Phases 1 and 2 are useful alone and can ship first. Run 1 and 3 one after the other: both edit

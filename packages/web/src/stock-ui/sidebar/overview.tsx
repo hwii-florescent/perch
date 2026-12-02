@@ -17,7 +17,7 @@ import {
 import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons";
 import {
   BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag,
-  keepListed, NO_SELECTION, SECTION_WORDS, SectionHeading, selectRows, SESSION, SESSION_TITLE, StateBadge, type HeldKeys, type Selection, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, type MenuItem, type OpenMenu,
+  isBot, keepListed, NO_SELECTION, SECTION_WORDS, SectionHeading, selectRows, SESSION, SESSION_TITLE, StateBadge, type HeldKeys, type Selection, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, type MenuItem, type OpenMenu,
 } from "./parts";
 
 // Glyph buttons at the end of a row.
@@ -107,7 +107,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   // Folded projects hide their workspaces and sessions (per viewer).
   const [collapsed, setCollapsed] = useState<string[]>(() => readIds(COLLAPSED_KEY));
   const [foldedSessions, setFoldedSessions] = useState<string[]>(() => readIds(FOLDED_SESSIONS_KEY));
-  // Rows chosen with ⌘/⇧-click for a bulk close; `listed` is every session row this render draws, in order.
+  // Rows chosen with ⌘/⇧-click for a bulk close; `listed` is every session row this render draws that can be, in order.
   const [selection, setSelection] = useState<Selection>(NO_SELECTION);
   const [closing, setClosing] = useState<string[] | null>(null);
   const [closeFailures, setCloseFailures] = useState<string[]>([]);
@@ -235,7 +235,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   const rowActions = useRef<RowActions>(null!);
   rowActions.current = {
     pick: (id, keys) => {
-      if (keys.meta || keys.ctrl || keys.shift) {
+      if ((keys.meta || keys.ctrl || keys.shift) && listedNow.current.includes(id)) {
         setSelection((current) => selectRows(current, id, keys, listedNow.current));
         return;
       }
@@ -250,7 +250,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   function sessionRow(session: SessionInfo, siblings: SessionInfo[], group: string, variant: "tree" | "status" | "list", detail = "", family: Family = {}) {
     const { kids = [], folded = false, nested = false, last = false } = family;
     const active = session.id === sessionId;
-    listed.push(session.id);
+    if (!isBot(session)) listed.push(session.id);
     // Folded away, a lead still says what needs you among its sub-sessions.
     const hidden = folded ? (Object.keys(SECTION_WORDS) as StatusSection[]).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
     return (
@@ -325,8 +325,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       ...(project.memory ? [{ label: "Project home", testId: `workspace-project-home-${project.id}`, onSelect: () => runCommand("project.home", { projectId: project.id, name: project.name }) }] : []),
       ...(project.memory ? [{ label: "Memory…", testId: `workspace-project-memory-${project.id}`, onSelect: () => setMemoryFor({ projectId: project.id, name: project.name }) }] : []),
       ...moveItems("project", project.id, nav.projects.filter((other) => other.favorite === project.favorite).map((other) => other.id)),
-      ...(project.sessions.length > 0
-        ? [{ label: "Close all sessions", testId: `workspace-project-close-all-${project.id}`, onSelect: () => { for (const session of project.sessions) runCommand("session.close", { id: session.id }); } }]
+      ...(project.sessions.some((session) => !isBot(session))
+        ? [{ label: "Close all sessions", testId: `workspace-project-close-all-${project.id}`, onSelect: () => { for (const session of project.sessions) if (!isBot(session)) runCommand("session.close", { id: session.id }); } }]
         : []),
       ...(single ? [
         "divider" as const,
@@ -469,7 +469,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
             Quickchat
           </button>
           {chatsCollapsed && chats.length > 0 && <FoldedCount sessions={chats} reachable={reachable} testId="workspace-chats-rollup" />}
-          {chats.length > 0 && (
+          {chats.some((chat) => !isBot(chat)) && (
             <button
               type="button"
               className={PROJECT_ICON}
@@ -480,7 +480,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 setMenu({ x: rect.left, y: rect.bottom + 4, label: "Quickchat actions", items: [
-                  { label: "Close all chats", testId: "workspace-chats-close-all", danger: true, onSelect: () => { for (const chat of chats) runCommand("session.close", { id: chat.id }); } },
+                  { label: "Close all chats", testId: "workspace-chats-close-all", danger: true, onSelect: () => { for (const chat of chats) if (!isBot(chat)) runCommand("session.close", { id: chat.id }); } },
                 ] });
               }}
             >

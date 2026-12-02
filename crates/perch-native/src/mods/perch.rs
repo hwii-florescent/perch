@@ -3241,7 +3241,7 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 46] = [
         "{id}",
     ),
     ("notification.dismiss", "Put a notification away", "{id}"),
-    ("session.close", "Delete a session", "{id}"),
+    ("session.close", "Delete a session (a bot's stays with its bot)", "{id}"),
     (
         "session.move",
         "Move a session beside another in the order the core keeps for every screen",

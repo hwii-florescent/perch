@@ -1806,6 +1806,61 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
+    /// A bot keeps its session: `session.delete` of it, as a client closing its tab or seeing its agent
+    /// end may send, is refused before anything stops, even asked to stop its jobs. An ordinary session, and one its
+    /// bot no longer leads with, is deleted as ever.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bots_session_is_not_deleted_by_closing_it() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Night", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        let cwd = core.nest.to_string_lossy().to_string();
+        core.db
+            .create_session_in_workspace("lead", &core.workspace, &cwd)
+            .unwrap();
+        core.db.set_bot_lead(&id, Some("lead")).unwrap();
+        core.db
+            .reserve_sub_session(&crate::db::SubSessionSpec {
+                child_session_id: "job",
+                parent_session_id: "lead",
+                parent_incarnation: "inc",
+                workspace: &core.workspace,
+                cwd: &cwd,
+                provider_id: "claude",
+                model: None,
+                spawn_key: "k",
+                task: "t",
+            })
+            .unwrap();
+        let jobs = core.db.sub_sessions_of("lead").unwrap();
+        assert_eq!(jobs.len(), 1);
+        let refused = core
+            .ask(
+                json!({"type": "session.delete", "sessionId": "lead", "stopSubSessions": true}),
+                "error",
+            )
+            .await;
+        assert_eq!(refused["code"], "session_delete_failed", "{refused}");
+        assert_eq!(refused["message"], super::super::session::BOT_SESSION_STAYS);
+        assert!(core.db.get_session("lead").unwrap().is_some());
+        assert_eq!(
+            core.db.sub_sessions_of("lead").unwrap(),
+            jobs,
+            "its jobs are not touched"
+        );
+
+        core.db.set_bot_lead(&id, None).unwrap();
+        core.ask(
+            json!({"type": "session.delete", "sessionId": "lead"}),
+            "session.deleted",
+        )
+        .await;
+        assert!(core.db.get_session("lead").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
     /// Start of a bot whose lead's state Perch cannot tell is refused, and the lead stays the same:
     /// no second session, no second agent.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

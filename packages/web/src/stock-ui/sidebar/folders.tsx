@@ -5,7 +5,7 @@
 //! every session of the folder after a confirmation. Legacy mods keep their `project-row` and `session-row` slots.
 import { useState } from "react";
 import { agentStateColor, cn, CloseIcon, ConfirmDialog, runCommand, SessionDot, Slot, useSessionFolders, WorktreeMenu, type AgentState, type SessionFolder, type SessionInfo } from "@perch/sdk";
-import { basename } from "./parts";
+import { basename, isBot } from "./parts";
 
 const ICON_BUTTON = "shrink-0 cursor-pointer rounded-ui bg-transparent px-[0.2rem] py-[0.1rem] text-[0.8rem] leading-none text-subtext-0 [font-family:inherit] [border:none] [transition:color_0.1s_ease,background_0.1s_ease] hover:bg-surface-1 hover:text-accent";
 const GLYPH: Record<AgentState, string> = { blocked: "●", working: "●", done: "●", idle: "○", unknown: "·" };
@@ -32,7 +32,7 @@ function SessionItem({ session }: { session: SessionInfo }) {
   const remove = () => runCommand("session.close", { id: session.id });
   const data = { id: session.id, title: session.title, status: session.status, blocked: session.blocked, unseen: session.unseen, createdAt: session.createdAt, cwd: session.cwd, branch: session.branch, active: session.active };
   return (
-    <Slot name="session-row" data={data} actions={{ open, remove }} className="pl-[0.85rem]">
+    <Slot name="session-row" data={data} actions={isBot(session) ? { open } : { open, remove }} className="pl-[0.85rem]">
       <div className="group relative flex items-stretch pl-[0.85rem]">
         <button
           type="button"
@@ -51,7 +51,7 @@ function SessionItem({ session }: { session: SessionInfo }) {
             </div>
           </div>
         </button>
-        <button
+        {!isBot(session) && <button
           type="button"
           className="hidden w-[1.6rem] shrink-0 cursor-pointer items-center justify-center rounded-ui bg-transparent p-0 text-[0.85rem] text-subtext-0 [transition:color_0.1s_ease,background_0.1s_ease] group-focus-within:flex group-hover:flex hover:bg-surface-1 hover:text-red"
           data-testid={`session-delete-icon-${session.id}`}
@@ -63,7 +63,7 @@ function SessionItem({ session }: { session: SessionInfo }) {
           }}
         >
           🗑
-        </button>
+        </button>}
       </div>
     </Slot>
   );
@@ -105,6 +105,7 @@ function FolderRow({ folder, hostId }: { folder: SessionFolder; hostId: string }
   const [confirmingCloseAll, setConfirmingCloseAll] = useState(false);
   const name = basename(folder.cwd);
   const count = folder.sessions.length;
+  const closable = folder.sessions.filter((session) => !isBot(session));
   const select = () => runCommand("folder.select", { cwd: folder.cwd, host: hostId });
   return (
     <div className="mb-1">
@@ -113,7 +114,7 @@ function FolderRow({ folder, hostId }: { folder: SessionFolder; hostId: string }
           name="project-row"
           className="flex min-w-0 flex-1"
           data={{ cwd: folder.cwd, name, state: folder.state, sessionCount: count, active: folder.active, hostId }}
-          actions={{ open: select, closeAll: () => setConfirmingCloseAll(true) }}
+          actions={{ open: select, ...(closable.length > 0 ? { closeAll: () => setConfirmingCloseAll(true) } : {}) }}
         >
           <button
             type="button"
@@ -154,7 +155,7 @@ function FolderRow({ folder, hostId }: { folder: SessionFolder; hostId: string }
             ±
           </button>
         )}
-        <button
+        {closable.length > 0 && <button
           type="button"
           className={cn(ICON_BUTTON, "self-center")}
           data-testid="project-close-all"
@@ -166,17 +167,17 @@ function FolderRow({ folder, hostId }: { folder: SessionFolder; hostId: string }
           }}
         >
           <CloseIcon size={12} />
-        </button>
+        </button>}
       </div>
       {folder.active && folder.sessions.map((session) => <SessionItem key={session.id} session={session} />)}
       {confirmingCloseAll && (
         <ConfirmDialog
-          message={`Close all ${count} session${count === 1 ? "" : "s"} in "${name}"? Their agents and shells end; the folder and the agents' transcripts stay on disk.`}
+          message={`Close all ${closable.length} session${closable.length === 1 ? "" : "s"} in "${name}"? Their agents and shells end; the folder and the agents' transcripts stay on disk.`}
           confirmLabel="Close all"
           cancelLabel="Cancel"
           onConfirm={() => {
             // The folder's own sessions at click time, never another folder's.
-            for (const session of folder.sessions) runCommand("session.close", { id: session.id });
+            for (const session of closable) runCommand("session.close", { id: session.id });
             setConfirmingCloseAll(false);
           }}
           onCancel={() => setConfirmingCloseAll(false)}

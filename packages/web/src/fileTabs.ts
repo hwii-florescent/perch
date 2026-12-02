@@ -167,7 +167,7 @@ export function restoreSelection(workspaceId: string): void {
 }
 
 // Any session or workspace switch (tab, sidebar, Navigator, keybinding) shows that session,
-// except when the workspace's last session closes: its newest file or review is shown instead.
+// except when the workspace's last session closes: the file or review on screen stays, else its newest is shown.
 // Only a session that is gone counts: "new chat" focuses the workspace and then clears the session
 // while the old one lives on elsewhere, and that is a start screen, not a closed tab.
 usePerchStore.subscribe((state, previous) => {
@@ -177,7 +177,8 @@ usePerchStore.subscribe((state, previous) => {
   if (state.sessionId === previous.sessionId && sameWorkspace) return;
   const closed = state.sessionId === null && previous.sessionId !== null && sameWorkspace
     && (deletingSessionIds.has(previous.sessionId) || !state.sessions.some((session) => session.id === previous.sessionId));
-  const left = closed ? files.tabs.findLast((tab) => tab.workspaceId === workspaceId) : undefined;
+  const here = closed ? files.tabs.filter((tab) => tab.workspaceId === workspaceId) : [];
+  const left = here.find((tab) => fileTabKey(tab) === files.active) ?? here.at(-1);
   if (left) {
     // Already open: show that tab itself (a re-open would drop its terminal scope, or a mod's props).
     useFileTabs.setState({ active: fileTabKey(left) });

@@ -2,7 +2,7 @@
 //! hidden worktrees and worktree progress rows. Part of the stock screen `stock:sidebar`.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { agentStateColor, buttonClass, cn, MenuCheckItem, menuItemClass, menuPanel, runCommand, type AgentState, type StatusSection, type WorkspaceInfo, type WorktreeJobInfo } from "@perch/sdk";
+import { agentStateColor, buttonClass, cn, MenuCheckItem, menuItemClass, menuPanel, runCommand, type AgentState, type SessionInfo, type StatusSection, type WorkspaceInfo, type WorktreeJobInfo } from "@perch/sdk";
 
 export function basename(path: string): string {
   const parts = path.replace(/\/+$/, "").split("/");
@@ -277,6 +277,9 @@ export function WorktreeJobRows({ jobs }: { jobs: WorktreeJobInfo[] }) {
     </>
   );
 }
+
+/** A bot's own session, not one of its jobs: the bot keeps it, so no bulk close takes it. */
+export const isBot = (session: SessionInfo) => !!session.bot && !session.parentId;
 
 /** Which session rows are selected (several at once, for a bulk close), and the row a ⇧-click runs from. This screen's
  * own transient state: nothing else reads it. */

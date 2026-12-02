@@ -415,7 +415,7 @@ fn workspaces_for_project<'a>(
 }
 
 /// A bot's lead (`SessionSummary::bot_name`, not a sub-session): a row of the Bots group.
-fn is_bot_lead(session: &SessionSummary) -> bool {
+pub fn is_bot_lead(session: &SessionSummary) -> bool {
     session.bot_name.is_some() && session.parent_session_id.is_none()
 }
 

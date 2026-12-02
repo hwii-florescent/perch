@@ -14,7 +14,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { beginReorderDrag, buttonClass, cn, ConfirmDialog, Dialog, FolderBrowser, ghostButton, InstructionsDialog, MemoryDialog, nestSessions, NewSessionMenu, pickFolder, rowActionClass, runCommand, segmentClass, Select, SessionDot, SessionMenu, startSession, tip, useAddProject, useAddProjectRequest, useHosts, useNavigation, WorktreeMenu, } from "@perch/sdk";
 import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons.js";
-import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag, keepListed, NO_SELECTION, SECTION_WORDS, SectionHeading, selectRows, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
+import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag, isBot, keepListed, NO_SELECTION, SECTION_WORDS, SectionHeading, selectRows, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
 // Glyph buttons at the end of a row.
 const PROJECT_ICON = rowActionClass({ reveal: "project" });
 const SESSION_MENU = rowActionClass({ reveal: "session" });
@@ -89,7 +89,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     // Folded projects hide their workspaces and sessions (per viewer).
     const [collapsed, setCollapsed] = useState(() => readIds(COLLAPSED_KEY));
     const [foldedSessions, setFoldedSessions] = useState(() => readIds(FOLDED_SESSIONS_KEY));
-    // Rows chosen with ⌘/⇧-click for a bulk close; `listed` is every session row this render draws, in order.
+    // Rows chosen with ⌘/⇧-click for a bulk close; `listed` is every session row this render draws that can be, in order.
     const [selection, setSelection] = useState(NO_SELECTION);
     const [closing, setClosing] = useState(null);
     const [closeFailures, setCloseFailures] = useState([]);
@@ -232,7 +232,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     const rowActions = useRef(null);
     rowActions.current = {
         pick: (id, keys) => {
-            if (keys.meta || keys.ctrl || keys.shift) {
+            if ((keys.meta || keys.ctrl || keys.shift) && listedNow.current.includes(id)) {
                 setSelection((current) => selectRows(current, id, keys, listedNow.current));
                 return;
             }
@@ -247,7 +247,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     function sessionRow(session, siblings, group, variant, detail = "", family = {}) {
         const { kids = [], folded = false, nested = false, last = false } = family;
         const active = session.id === sessionId;
-        listed.push(session.id);
+        if (!isBot(session))
+            listed.push(session.id);
         // Folded away, a lead still says what needs you among its sub-sessions.
         const hidden = folded ? Object.keys(SECTION_WORDS).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
         return (_jsx(SessionRow, {
@@ -320,9 +321,10 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             ...(project.memory ? [{ label: "Project home", testId: `workspace-project-home-${project.id}`, onSelect: () => runCommand("project.home", { projectId: project.id, name: project.name }) }] : []),
             ...(project.memory ? [{ label: "Memory…", testId: `workspace-project-memory-${project.id}`, onSelect: () => setMemoryFor({ projectId: project.id, name: project.name }) }] : []),
             ...moveItems("project", project.id, nav.projects.filter((other) => other.favorite === project.favorite).map((other) => other.id)),
-            ...(project.sessions.length > 0
+            ...(project.sessions.some((session) => !isBot(session))
                 ? [{ label: "Close all sessions", testId: `workspace-project-close-all-${project.id}`, onSelect: () => { for (const session of project.sessions)
-                            runCommand("session.close", { id: session.id }); } }]
+                            if (!isBot(session))
+                                runCommand("session.close", { id: session.id }); } }]
                 : []),
             ...(single ? [
                 "divider",
@@ -525,7 +527,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                             reachable: reachable,
                             testId: "workspace-chats-rollup"
                         }),
-                        chats.length > 0 && (_jsx("button", {
+                        chats.some((chat) => !isBot(chat)) && (_jsx("button", {
                             type: "button",
                             className: PROJECT_ICON,
                             "data-testid": "workspace-chats-menu",
@@ -536,7 +538,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                                 const rect = event.currentTarget.getBoundingClientRect();
                                 setMenu({ x: rect.left, y: rect.bottom + 4, label: "Quickchat actions", items: [
                                         { label: "Close all chats", testId: "workspace-chats-close-all", danger: true, onSelect: () => { for (const chat of chats)
-                                                runCommand("session.close", { id: chat.id }); } },
+                                                if (!isBot(chat))
+                                                    runCommand("session.close", { id: chat.id }); } },
                                     ] });
                             },
                             children: _jsx(EllipsisIcon, {})

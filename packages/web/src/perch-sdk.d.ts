@@ -384,7 +384,7 @@ declare module "@perch/sdk" {
   // listed, what needs you, the chat kept in Done while it is read, Quickchat). How to arrange, group further, fold,
   // drag or style it is the screen's. Actions are typed commands (`runCommand`) that name their target; the ones a
   // navigation screen uses: `session.open {id}`, `session.request_close {id}` (as its ×: the close guard),
-  // `session.close {id}` (ends it at once), `session.move {id, target, after, siblings}`, `project.move {id, target,
+  // `session.close {id}` (ends it at once; a bot's is refused), `session.move {id, target, after, siblings}`, `project.move {id, target,
   // after}`, `project.rename {id, name}`, `project.close {id, confirmed: true}`, `workspace.open {id}`,
   // `workspace.focus {id}`, `workspace.rename {id, name}`, `workspace.pin {id, pinned}`, `workspace.hide {id, hidden}`,
   // `workspace.restore {id}`, `workspace.files {id}`, `workspace.git {id}`, `worktree.remove {id}`, `worktree.cancel

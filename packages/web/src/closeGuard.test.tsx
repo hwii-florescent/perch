@@ -8,6 +8,9 @@ import { expect, it, vi } from "vitest";
 const stops = vi.hoisted(() => [] as unknown[][]);
 vi.mock("./agentTerminals", () => ({ onStopNotConfirmed: () => {}, isWatchingAgent: () => false, stopAgent: (...args: unknown[]) => { stops.push(args); return true; } }));
 const { usePerchStore } = await import("./store");
+const { useSplitSets } = await import("./splitSets");
+const { useFileTabs } = await import("./fileTabs");
+const { activeWorkspaceSessions } = await import("./store");
 const { requestCloseSession, requestStopAgent, useCloseGuard } = await import("./closeGuard");
 const { default: CloseGuard } = await import("./stock-ui/close-guard/main");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +31,57 @@ it("a lead with sub-sessions asks even with the warning off, and a plain termina
   expect(useCloseGuard.getState().pending?.id).toBe("lead");
   expect(deleted).toEqual([["plain"]]);
   useCloseGuard.setState({ pending: null });
+});
+
+it("a bot's session is never deleted by a close: the view goes, with no question", () => {
+  const deleted: unknown[][] = [];
+  const bot = { ...(session("bot") as object), botName: "Night", cliProviderId: "claude", workspaceId: "home" };
+  useSplitSets.setState({ sets: [{ ids: ["bot", "home\0a.md"], sizes: [0.5, 0.5] }] });
+  usePerchStore.setState({
+    sessions: [bot, { ...bot, id: "job", parentSessionId: "bot", workspaceId: "w" }, session("plain")],
+    sessionId: "bot",
+    activeWorkspaceId: "home",
+    workspaces: [{ id: "home", projectId: "bots", hostId: "local", path: "/home/.perch/bots/night" }] as never,
+    workspaceProjects: [],
+    settings: { warnCloseAgent: true } as never,
+    deleteSession: (...args: unknown[]) => { deleted.push(args); },
+  } as never);
+  requestCloseSession("bot");
+  expect(deleted).toEqual([]);
+  expect(useCloseGuard.getState().pending).toBeNull();
+  // Its home is no place to start anything: the app's home screen, not a start picker there.
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: null });
+  expect(useSplitSets.getState().sets).toEqual([]);
+  // One of its jobs is an ordinary agent session.
+  requestCloseSession("job");
+  expect(useCloseGuard.getState().pending?.id).toBe("job");
+  useCloseGuard.setState({ pending: null });
+});
+
+it("a bot's closed tab leaves the strip and the files stay on screen, until its row opens it again", () => {
+  const bot = { ...(session("bot") as object), botName: "Night", cliProviderId: "claude", workspaceId: "w" };
+  const a = { workspaceId: "w", path: "a.md" };
+  const b = { workspaceId: "w", path: "b.md" };
+  const strip = () => activeWorkspaceSessions(usePerchStore.getState()).map((entry) => entry.id);
+  for (const projects of [[], [{ id: "p" }]]) {
+    usePerchStore.setState({
+      sessions: [bot], sessionId: "bot", activeWorkspaceId: "w", putAway: [],
+      workspaces: [{ id: "w", projectId: "p", hostId: "local", path: "/w" }] as never, workspaceProjects: projects as never,
+    } as never);
+    // The file on screen stays, not the newest one.
+    useFileTabs.setState({ tabs: [a, b], active: "w\na.md" });
+    requestCloseSession("bot");
+    expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: "w" });
+    expect(useFileTabs.getState().active).toBe("w\na.md");
+    expect(strip()).toEqual([]);
+  }
+  // A tab that is not on screen goes too.
+  usePerchStore.setState({ sessions: [bot, { ...(session("plain") as object), workspaceId: "w" }] as never, sessionId: "plain", putAway: [] });
+  requestCloseSession("bot");
+  expect([usePerchStore.getState().sessionId, strip()]).toEqual(["plain", ["plain"]]);
+  usePerchStore.getState().switchSession("bot");
+  expect(strip()).toContain("bot");
+  useFileTabs.setState({ tabs: [], active: null });
 });
 
 it("the guard keeps the sub-sessions by default and closes them on its own button", () => {

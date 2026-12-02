@@ -339,6 +339,8 @@ export function WorktreeJobRows({ jobs }) {
             }, job.id));
         }) }));
 }
+/** A bot's own session, not one of its jobs: the bot keeps it, so no bulk close takes it. */
+export const isBot = (session) => !!session.bot && !session.parentId;
 export const NO_SELECTION = { ids: [], anchor: null };
 /** `state` without the rows no longer listed (`order`); the same object when nothing left. */
 export function keepListed(state, order) {
