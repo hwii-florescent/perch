@@ -457,7 +457,11 @@ sets; do not add a competing state machine.
 
 Local attention persists `attention_events` and feeds the sidebar's By status view. Viewing reads,
 never resolves, a question. Silence is not completion; uncertainty stays
-labelled. Failures and finished/exited events are distinct. Remote event relay,
+labelled. Failures and finished/exited events are distinct. A bot with jobs to approve, replies held, not sent or not
+confirmed, or a message that may not have arrived is one more event (`bot:<id>`, kind `bot`) under its session. It has no
+row: every snapshot works it out (`db::bots_waiting`), and a question or failure of the bot's agent goes first.
+What waits for the person is listed before newer updates (`list_attention`), and snapshots are sent in the order they
+were read. Remote event relay,
 per-user read state and notification deep links remain deferred.
 
 Desktop macOS system alerts use `UNUserNotificationCenter`, not the notification
@@ -981,6 +985,10 @@ A lead puts tasks in front of the person instead of starting them; nothing start
 - *`perch spawn` becomes a card* while the setting "Let leads start sub-sessions without asking"
   (`leadsStartWithoutAsking`, default **off**) is off: the same request is stored as a card of one and the verb
   says nothing was started. With it on, `perch spawn` is exactly as before (the person-opened-turn rule).
+- *A stopped bot* (`bots::while_stopped`). No view can hold the input of an agent that does not run, so while a bot is
+  confirmed stopped its session takes **Dismiss** here, and `inbound.act` on the bot's posts, without the lease. The bot's
+  lock is held meanwhile, so a Start waits for the answer or the answer is refused; an unknown state is not stopped.
+  Everything that types into the agent or starts one still needs the lease. `inbound.state.stopped` tells the clients.
 - *Person's actions* (`suggestion.act`, under the lead chat's input lease, as typing in it): **Start** takes
   `pending` to `starting` once (a second click finds it taken), then runs `sub_sessions::start` with the click
   standing for the person-opened turn: the same depth, limit (4 live), key (`suggestion-<id>`),
@@ -999,6 +1007,7 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   `nativeChat/TerminalSuggestions.tsx`: nothing when no task waits, else a small count over the terminal that
   opens the same `SuggestionCards` (Start, Start all, Dismiss, Options) and acts under the terminal's input
   lease through the same `suggestion.act`. The count is `waitingCount` in `suggestions.ts`; no domain logic is new.
+  A bot's session counts the bot's waiting posts and held messages too, and opens the Pending decisions dialog.
 - *In the native window* a lead shown as its terminal carries one chip, "Pending decisions (N)" (`stock:terminal-suggestions`,
   `stock-ui/terminal-suggestions`, one copy per agent terminal on screen, `terminal-suggestions#<tab id>`), right-aligned
   in one reserved row under the terminal at the bottom of its pane while a task waits, and only in the pane of the lead
@@ -1008,6 +1017,8 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   `suggestions.get` on the window's connection (again on `suggestions.changed`), keeps the open dialog's props current, and
   puts a click, as `suggestion.act`, on the terminal's own connection, the one holding the input lease (the attach task
   fills in its generation); a terminal without the lease refuses, and the dialog's buttons are disabled with the reason.
+  A bot's terminal counts and lists the bot's posts and held messages too (`inbound.get`, again on `inbound.changed`);
+  while the bot is stopped its answers go on the window's own connection.
 - *`perch suggestions`, `perch start <id|all>`, `perch dismiss <id>`* (routes `/agent/suggestions`, `/agent/answer`).
   The list is read-only. The two answers run with the agent's token, so they are **person-only by proof, not by
   trust**: the core does one only if a client typed that exact line (with or without Claude's and Pi's leading `!`)

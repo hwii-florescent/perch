@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { agentInputGeneration } from "../../agentTerminals";
 import { button } from "../../components/ui/button";
 import { glass } from "../../components/ui/glass";
@@ -23,6 +23,8 @@ export function TerminalSuggestions({ sessionId, terminalId, controlling }: { se
   const [open, setOpen] = useState(false);
   const tasks = waitingCount(cards);
   const count = tasks + (bot ? waitingPosts(inbound.posts ?? []).length + inbound.held.length : 0);
+  // Answered, it is closed: what comes next waits behind the count, and never opens over the terminal by itself.
+  useEffect(() => { if (!count) setOpen(false); }, [count]);
   if (!count) return null;
   // Under this terminal's input lease, like typing in it; without it the core takes only what needs none (a stopped
   // bot's posts, and dismissing its tasks).

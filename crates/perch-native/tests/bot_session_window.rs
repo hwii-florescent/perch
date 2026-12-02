@@ -14,7 +14,7 @@ use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::bots::source::Event;
 use perch_core::db::{Added, HistoryDb, NewBotPost};
 use perch_core::suggestions::Suggested;
-use perch_native::client::{follow, Command as Order};
+use perch_native::client::{follow, Command as Order, Update};
 use perch_native::mods;
 use perch_native::sidebar::navigation::{navigation, View};
 use serde_json::{json, Value};
@@ -395,6 +395,22 @@ fn window(rig: &mut Rig) {
         });
         click(&mut h, chip);
         h.wait("the dialog", |h| !drawn(h, discard).is_empty());
+        // The connection goes for a moment: the dialog, and what is being written in it, stays.
+        if view == "cli" {
+            let model = h.ws(|ws, cx| ws.sidebar().read(cx).model().clone());
+            for connected in [false, true] {
+                let mut model = model.clone();
+                model.connected = connected;
+                h.window
+                    .update(&mut h.cx, |ws, _, cx| {
+                        ws.sidebar()
+                            .update(cx, |sidebar, cx| sidebar.apply(Update::Model(model), cx))
+                    })
+                    .unwrap();
+                h.settle();
+                assert!(!drawn(&mut h, discard).is_empty(), "connected: {connected}");
+            }
+        }
         // A job is not started without its bot: Approve is off, and a press on it does nothing.
         match view {
             "cli" => click(&mut h, "terminal-decisions-approve"),

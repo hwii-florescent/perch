@@ -42,6 +42,8 @@ pub(super) struct Suggestions {
     inbound: HashMap<String, Value>,
     /// Sessions asked and not yet answered, and whether what they hold changed meanwhile.
     asking: HashMap<String, bool>,
+    /// The connection went since they were asked: all of it is asked for again.
+    stale: bool,
     /// The terminal whose decisions dialog is open.
     dialog: Option<String>,
 }
@@ -87,10 +89,10 @@ impl Workspace {
     /// Asks the core for the cards of each agent terminal on screen that has none yet.
     pub(super) fn ask_for_suggestions(&mut self, cx: &mut Context<Self>) {
         let model = self.sidebar.read(cx).model();
-        // What changed while the core was away was not told: it is asked for again.
+        // What changed while the core was away was not told: it is asked for again once it is back. Until then what
+        // was known stays, so an open dialog keeps what is being written in it.
         if !model.connected {
-            self.suggestions.cards.clear();
-            self.suggestions.inbound.clear();
+            self.suggestions.stale = true;
             return;
         }
         // A session that is no bot's any more (its bot started in another, or is gone) holds nothing of one.
@@ -108,6 +110,7 @@ impl Workspace {
         if !offered {
             return;
         }
+        let stale = std::mem::take(&mut self.suggestions.stale);
         let shown: Vec<String> = self
             .tabs
             .shown()
@@ -117,8 +120,12 @@ impl Workspace {
                     .get(id)
                     .is_some_and(|p| p.open.provider_id.is_some() && p.open.host_id == LOCAL)
             })
-            .filter(|id| !self.suggestions.cards.contains_key(id))
+            .filter(|id| stale || !self.suggestions.cards.contains_key(id))
             .collect();
+        if stale {
+            self.suggestions.cards.retain(|id, _| shown.contains(id));
+            self.suggestions.inbound.retain(|id, _| shown.contains(id));
+        }
         for id in shown {
             self.ask_suggestions(id, cx);
         }
@@ -173,6 +180,7 @@ impl Workspace {
                 let again = ws.suggestions.asking.remove(&session_id);
                 // The connection went before the answer: asked again once it is back.
                 let Ok(state) = state else {
+                    ws.suggestions.stale = true;
                     return;
                 };
                 if let Some(inbound) = inbound.filter(|state| state["error"].is_null()) {

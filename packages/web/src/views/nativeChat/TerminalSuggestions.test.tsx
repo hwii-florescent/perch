@@ -76,4 +76,13 @@ it("a bot's session counts the bot's waiting posts too and answers both, without
   await act(async () => dialog("native-cli-suggestion-cancel").click());
   expect(mocks.act).toHaveBeenCalledWith({ sessionId: "lead", cardId: "c1", action: "dismiss", suggestionId: "s0" });
   expect((dialog("native-cli-suggestion-approve") as HTMLButtonElement).disabled).toBe(true);
+  // All of it answered, the dialog is closed: what comes next waits behind the count.
+  const show = () => act(() => root.render(<TerminalSuggestions sessionId="lead" terminalId={null} controlling={false} />));
+  mocks.cards = [];
+  mocks.inbound = { mode: "accept", held: [], posts: [], stopped: true };
+  show();
+  mocks.inbound = { mode: "accept", held: [], posts: [post], stopped: true };
+  show();
+  expect(q("terminal-suggestions-toggle")!.textContent).toBe("Pending decisions (1)");
+  expect(dialog("native-cli-unsent-dismiss")).toBeNull();
 });

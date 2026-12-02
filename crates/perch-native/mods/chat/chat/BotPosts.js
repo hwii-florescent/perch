@@ -38,7 +38,7 @@ export function postLine(post) {
         case "discarded": return `${what} to ${place} discarded`;
         case "empty": return `No reply to ${place}: the turn ended without one`;
         case "held": return `${what} to ${place} waits for you`;
-        case "dismissed": return `${what} to ${place} not sent: dismissed`;
+        case "dismissed": return `${what} to ${place} dismissed`;
         default: return `${what} to ${place}: ${post.state}`;
     }
 }

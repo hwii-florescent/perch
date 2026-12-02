@@ -1262,9 +1262,15 @@ pub(super) fn start_with(
         return Err(error);
     }
     if made {
+        // Listed before it has run: a failed launch leaves it where what waits is answered.
+        if let Err(error) = app.db.mark_cli_activity(&session_id) {
+            tracing::warn!(%error, "could not make a bot's session visible");
+        }
+        notify_session_updated(app, &session_id);
         announce(app);
-        // The session it had holds nothing of the bot's any more.
+        // The session it had is an ordinary one now, and holds nothing of the bot's.
         if let Some(old) = &bot.lead_session_id {
+            notify_session_updated(app, old);
             super::inbound::announce(app, old);
         }
     }
@@ -4280,6 +4286,7 @@ pub(crate) mod tests {
         import_home(&app, &id, "soul", "short").unwrap();
         // One whose launch fails is the new session's, which is an agent's, and the old one is told.
         let mut news = app.hub.hub_events_tx.subscribe();
+        let mut listed = app.session_events_tx.subscribe();
         start_with(&app, &id, |_, _| {
             Err(LaunchFailure {
                 message: "no".into(),
@@ -4297,6 +4304,22 @@ pub(crate) mod tests {
             }
         }
         assert!(told.contains(&old) && told.contains(&lead), "{told:?}");
+        // Listed too, and the old one listed again as no bot's.
+        let bot_of = |id: &str| {
+            let listed = app.db.list_sessions().unwrap();
+            let row = listed.into_iter().find(|row| row.id == id);
+            row.map(|row| row.bot_name)
+        };
+        assert_eq!(bot_of(&lead), Some(Some("Swap".into())));
+        assert_ne!(bot_of(&old), Some(Some("Swap".into())));
+        let mut updated = Vec::new();
+        while let Ok(event) = listed.try_recv() {
+            updated.push(event.session_id);
+        }
+        assert!(
+            updated.contains(&old) && updated.contains(&lead),
+            "{updated:?}"
+        );
         start_capturing(&app, &id);
         let new = app.db.bot(&id).unwrap().unwrap().lead_session_id.unwrap();
         assert_ne!(new, old, "a new lead runs the new agent");
