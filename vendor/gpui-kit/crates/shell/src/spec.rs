@@ -1162,16 +1162,18 @@ impl SpecArena {
                 break known[at as usize];
             }
             if let Some(key) = self.nodes.get(at as usize).and_then(SpecNode::key) {
-                break key
-                    .bytes()
-                    .fold(mix(11, key.len() as u64), |hash, byte| mix(hash, u64::from(byte)))
-                    | 1;
+                break key.bytes().fold(mix(11, key.len() as u64), |hash, byte| {
+                    mix(hash, u64::from(byte))
+                }) | 1;
             }
             match self.places[at as usize] {
                 Some((parent, _)) => {
                     path.push(at);
                     at = parent;
                 }
+                // A slot's element may itself take no place in GPUI's path, so what two slots of one
+                // control hold is told apart by the slots' addresses.
+                None if self.claimed[at as usize] => break mix(12, u64::from(at)) | 1,
                 None => break 13,
             }
         };
