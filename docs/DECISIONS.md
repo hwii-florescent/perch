@@ -7,6 +7,22 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-02 — Bots in the sidebar (owner)
+
+The owner approved the six decisions of `plans/261202-0000-bots-sidebar/plan.md`, and added one.
+
+- A bot's row says what it needs (job cards, held replies, replies or messages that failed) and counts in Needs you.
+  Source problems, refused senders and failed scheduled runs do not count. Amends 2026-11-03.
+- Closing a bot's tab, or its agent ending, keeps its session; the bot runs on, and Stop is explicit. Amends 2026-11-20
+  and the 2026-11-30 close guard.
+- Every saved bot has a row; one not running reads Stopped and opens Settings > Bots at that bot.
+- A bot's jobs show under the bot with their Project's name, not under the Project; their tabs stay in the Project's
+  strip. Amends 2026-11-26's one row per bot and 2026-11-18's one order.
+- The Bots group sits above Projects, drawn only when there are bots.
+- Start, Stop… and a new bot (+) are in the sidebar; editing and Delete stay in Settings.
+- **Every top-level section folds**: Bots, Projects and Quickchat each fold from their header and keep that state, so
+  a long list of Projects and bots stays manageable.
+
 ## 2026-12-02 — The phone answers consent cards fully (owner)
 
 The phone may give every answer the Mac app can: Allow, Deny and Stop, for the browser and for computer use. This
