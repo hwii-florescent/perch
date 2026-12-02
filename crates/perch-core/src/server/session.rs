@@ -861,7 +861,7 @@ pub(super) fn handle_commands_list(state: &Arc<ConnState>, raw_text: &str, sessi
 
 /// Why a bot's session is not deleted (`session.delete`).
 pub(super) const BOT_SESSION_STAYS: &str =
-    "This is a bot's session, which stays with its bot. Stop or delete the bot in Settings > Bots.";
+    "A bot keeps its session: it cannot be closed. Stop in Settings > Bots ends its agent.";
 
 pub(super) fn handle_session_delete(
     state: &Arc<ConnState>,
@@ -875,7 +875,7 @@ pub(super) fn handle_session_delete(
         return;
     }
 
-    // A bot's session goes only with its bot: neither a closed tab nor its agent's own exit ends it, whichever client
+    // A bot keeps its session for as long as there is a bot: neither a closed tab nor its agent's own exit ends it, whichever client
     // asks, so Start can take up the same conversation. A lookup that fails is not "leads no bot".
     let leads = match state.app.db.bot_for_lead(&session_id) {
         Ok(None) => None,

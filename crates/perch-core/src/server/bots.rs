@@ -1806,7 +1806,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&core.root);
     }
 
-    /// A bot's session goes only with its bot: `session.delete` of it, as a client closing its tab or seeing its agent
+    /// A bot keeps its session: `session.delete` of it, as a client closing its tab or seeing its agent
     /// end may send, is refused before anything stops, even asked to stop its jobs. An ordinary session, and one its
     /// bot no longer leads with, is deleted as ever.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

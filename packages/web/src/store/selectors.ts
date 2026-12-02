@@ -34,7 +34,7 @@ export type ProjectNavState = Pick<
   workspaceProjects?: PerchState["workspaceProjects"];
 };
 
-/** Whether `session` is a bot's own (its lead), not one of its jobs: it goes only with its bot, and no close ends it. */
+/** Whether `session` is a bot's own (its lead), not one of its jobs: the bot keeps it, and no close ends it. */
 export const isBotLead = (session: SessionSummary | undefined): boolean => !!session?.botName && !session.parentSessionId;
 
 /** Projects belonging to `hostId`, newest-first. A Quickchat is no project, nor a bot's home (its Project is listed to no one). */

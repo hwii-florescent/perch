@@ -187,11 +187,34 @@ fn window(rig: &mut Rig) {
     open(&mut h, &lead);
     assert_eq!(launches().len(), 3, "nothing was launched by opening it");
 
+    // Stop while another workspace is on screen: its tab is gone from its own strip too.
+    let home = h.ws(|ws, cx| {
+        let store = &ws.sidebar().read(cx).model().store;
+        let session = store.sessions.iter().find(|s| s.id == lead);
+        session.and_then(|s| s.workspace_id.clone()).unwrap()
+    });
+    let show = |h: &mut Harness, workspace: &str| {
+        h.window
+            .update(&mut h.cx, |ws, _, cx| {
+                ws.open_file(workspace, "SOUL.md", false, cx)
+            })
+            .unwrap()
+    };
+    show(&mut h, "elsewhere");
+    assert!(!h.ws(|ws, _| ws.tabs().contains(&lead)), "another strip");
     let stopped = ask(
         &mut h,
         json!({"type": "bots.stop", "botId": id, "stopSubSessions": false, "subSessions": null}),
     );
     assert!(stopped["error"].is_null(), "{stopped}");
+    h.wait("the hidden tab to go", |h| h.pane(&lead).is_none());
+    show(&mut h, &home);
+    h.settle();
+    assert!(listed(&mut h, &lead));
+    assert!(
+        !h.ws(|ws, _| ws.tabs().contains(&lead)),
+        "the ended bot's tab is still in its own strip"
+    );
     h.close();
     follower.abort();
     drop(runtime);

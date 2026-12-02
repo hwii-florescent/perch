@@ -261,7 +261,7 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
   "session.close": { description: "Delete a session (a bot's stays with its bot)", args: "{id}", run: (args) => {
     const id = needsId(args);
     const state = usePerchStore.getState();
-    if (isBotLead(state.sessions.find((session) => session.id === id))) throw new Error("A bot's session stays with its bot. Stop the bot in Settings > Bots.");
+    if (isBotLead(state.sessions.find((session) => session.id === id))) throw new Error("A bot keeps its session: it cannot be closed. Stop in Settings > Bots ends its agent.");
     state.deleteSession(id);
   } },
   "project.focus": { description: "Focus a project", args: "{id}", run: (args) => usePerchStore.getState().focusWorkspaceProject(needsId(args)) },

@@ -1,5 +1,5 @@
 import { useEffect, useId } from "react";
-import { dismissSessionView } from "../closeGuard";
+import { dismissBot } from "../closeGuard";
 import { isBotLead, usePerchStore } from "../store";
 import { useChatMode } from "../chatMode";
 import { StockView } from "../components/mod-root";
@@ -70,7 +70,7 @@ export function AgentPane({ sessionId: sessionIdProp, phone = false }: { session
           agent={cliAgent}
           cliError={cliError}
           // Its process ended: the session goes with it, but a bot's stays for its next Start.
-          onClose={() => (isBotLead(session) ? dismissSessionView(sessionId) : deleteSession(sessionId))}
+          onClose={() => (isBotLead(session) ? dismissBot(sessionId) : deleteSession(sessionId))}
         />
       )}
     </div>

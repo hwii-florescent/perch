@@ -39,14 +39,16 @@ deleted session, so the next Start could only begin a new conversation.
 1. Write the failing check: a bot's lead whose agent was stopped while its tab is open. Confirm that the client asks to
    delete it and that the next Start makes a new session. If it does not, stop and correct this plan.
 2. Core: `handle_session_delete` refuses the lead of a saved bot before it stops or settles anything, with the code
-   `session_delete_failed` and the text "This is a bot's session, which stays with its bot. Stop or delete the bot in Settings > Bots." This
+   `session_delete_failed` and the text "A bot keeps its session: it cannot be closed. Stop in Settings > Bots ends its agent." This
    covers every client, bulk close and older phones. The other callers of `delete_session` keep their behaviour:
    `session.rs:478`, startup (`server/mod.rs:803`) and Project removal (`server/workspace.rs:1470`). Read each first and
    confirm that none is reached by closing a bot's tab.
 3. Native: for a session with a `bot_name` and no parent, `Finished` and `close` put the tab away and ask nothing;
    `close_untabbed`, which has no tab to put away, is refused with the reason. A close says "This does not stop the bot.",
    which is true of a stopped bot too; an exit says nothing.
-4. Web: `requestCloseSession` and the `finished` effect call `dismissSessionView` for such a session.
+4. Web: closing a bot, or its agent ending, takes it out of its split and off the screen (`dismissBot`): to a neighbouring tab,
+   or from the bot's home to the app's home screen. A terminal of the ended process is never shown for the bot's next run.
+   Bulk closes (Close all sessions, a selection of rows, a folder's ×) leave bots out.
 5. Keep what else stops a bot: Kill on its terminal (`bots::stop_from_terminal`), Stop and Delete in Settings. A former
    lead that its bot replaced is an ordinary session, as now.
 

@@ -474,7 +474,7 @@ fn close_untabbed(rig: &mut Rig) {
     println!("close untabbed: ok");
 }
 
-/// A bot's session goes only with its bot: closing its tab puts the tab away with no question and asks the core for
+/// A bot keeps its session: closing its tab puts the tab away with no question and asks the core for
 /// nothing, and no other way of closing it does either.
 fn close_bot(rig: &mut Rig) {
     let mut more = state();
@@ -507,7 +507,7 @@ fn close_bot(rig: &mut Rig) {
             ws.run_command(command, Some(&json!({"id": "night"})), window, cx)
         });
         assert!(
-            refused.unwrap_err().contains("stays with its bot"),
+            refused.unwrap_err().contains("keeps its session"),
             "{command}"
         );
     }

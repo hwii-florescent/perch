@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentLifecycleStatus } from "@perch/shared";
-import { usePerchStore } from "../store";
+import { isBotLead, usePerchStore } from "../store";
 import { socket } from "../ws";
 import { agentHostLost, openAgentTerminal, readAgentLifecycle, sizedByOtherDevice, takeBackAllSizes } from "../agentTerminals";
 import { createPerchTerminal, onTerminalInput, type PerchTerminal } from "../xtermSetup";
@@ -157,6 +157,8 @@ class AgentView extends KeptTerminal<ViewState> {
       this.inputId = null;
       created.term.options.disableStdin = true;
       this.set({ controlling: false, writable: false, exitCode: message.code });
+      // A bot's next Start runs another process in the same session: a view off screen of the ended one is no view of it.
+      if (!this.mounted && leadsBot(sessionId)) forgetTerminal(keyOf(sessionId, agent));
     });
     // A remote host going away voids this view's leases and its stream: it turns read-only, and nothing is typed,
     // sized or reopened until the agent's state is read again (`PersistentAgentTerminal`).
@@ -213,6 +215,7 @@ class AgentView extends KeptTerminal<ViewState> {
 }
 
 const keyOf = (sessionId: string, agent: string) => `agent\0${sessionId}\0${agent}`;
+const leadsBot = (sessionId: string) => isBotLead(usePerchStore.getState().sessions.find((session) => session.id === sessionId));
 
 
 export function PersistentAgentTerminal({ sessionId, agent, cliError, onClose, hostId: owner }: {
@@ -290,10 +293,15 @@ export function PersistentAgentTerminal({ sessionId, agent, cliError, onClose, h
   // The agent and the shell it runs in have both exited (the user left the
   // shell): the session is done, so close it like its tab's ×, with no banner,
   // as any terminal emulator closes a tab on `exit`. Hibernation also closes
-  // the pty but leaves the agent `sleeping`, never `exited`.
+  // the pty but leaves the agent `sleeping`, never `exited`. A bot's session stays, so a pane this did not take off
+  // the screen (a layout's, a peek's) attaches afresh: it says the bot is stopped, and Retry shows its next run.
   const finished = exitCode !== null && status?.state === "exited";
   useEffect(() => {
-    if (finished) onClose?.();
+    if (!finished) return;
+    onClose?.();
+    if (leadsBot(sessionId)) startOver();
+    // startOver reads only stable ids; the exit is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished, onClose]);
 
   // A hibernated agent has no process, so the pty closes exactly like an

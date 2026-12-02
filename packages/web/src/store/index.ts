@@ -27,7 +27,7 @@ import {
   writeStoredId,
 } from "./persistence";
 export { readLastAgentChoiceStored } from "./persistence";
-import { activeWorkspaceSessions, effectiveWorkspace, omitKey } from "./selectors";
+import { activeWorkspaceSessions, effectiveWorkspace, isBotLead, omitKey } from "./selectors";
 export {
   activeWorkspaceSessions,
   effectiveActiveProject,
@@ -1707,11 +1707,15 @@ export const deletingSessionIds = new Set<string>();
 /** Leaving the active session lands on a neighbouring session of the same
  * workspace, like a browser; leaving its last session keeps the workspace
  * (its open files and reviews stay tabs, `fileTabs.ts` selects one) and
- * shows its home screen, never another workspace's session. */
-function leaveSession(state: PerchState, sessionId: string): void {
+ * shows its home screen, never another workspace's session. A bot's home is no
+ * place to start a session (the core lists its Project to no one): leaving it
+ * shows the app's home screen. */
+export function leaveSession(state: PerchState, sessionId: string): void {
   if (state.sessionId !== sessionId) return;
   const siblings = activeWorkspaceSessions(state).filter((s) => s.id !== sessionId);
-  switchAwayFromActiveSession(siblings, state.activeHostId, effectiveWorkspace(state)?.id);
+  const workspace = effectiveWorkspace(state);
+  const botHome = isBotLead(state.sessions.find((s) => s.id === sessionId)) && !state.workspaceProjects.some((project) => project.id === workspace?.projectId);
+  switchAwayFromActiveSession(siblings, state.activeHostId, botHome ? undefined : workspace?.id);
 }
 
 /**

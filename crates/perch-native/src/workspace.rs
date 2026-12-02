@@ -114,7 +114,8 @@ fn old_last_tabs(state_file: &std::path::Path) -> HashMap<String, String> {
 }
 
 /// Why a bot's session is not closed.
-const BOT_STAYS: &str = "A bot's session stays with its bot. Stop the bot in Settings > Bots.";
+const BOT_STAYS: &str =
+    "A bot keeps its session: it cannot be closed. Stop in Settings > Bots ends its agent.";
 
 /// Whether a tab is a plain terminal: its session was launched as one (or, for a blank session,
 /// was started as one from the tab's choices). A session whose launch provider is not known is
@@ -2678,7 +2679,7 @@ impl Workspace {
             // waits for the answer as a close does. A tab watching a session another view controls
             // asks nothing: that view settles it, and the deletion closes this tab too. With no
             // keyboard held anywhere the main connection asks. A tab already being closed waits.
-            // A bot's session stays with its bot: only the tab goes.
+            // A bot keeps its session: only the tab goes.
             TerminalEvent::Finished if self.leads_a_bot(id, cx) => self.put_away(id, None, cx),
             TerminalEvent::Finished => {
                 let Some(pane) = self.panes.get(id).filter(|p| p.closing.is_none()) else {
@@ -4345,8 +4346,8 @@ impl Workspace {
     /// another connection controls; the tab goes only when the core confirms it is deleted. If
     /// the core refuses, does not answer in time, or the connection drops, the tab stays and says
     /// the session is still running: an unconfirmed end is never taken for an end. The core
-    /// deleting the session later still closes the tab, whatever the wait said. A bot's tab just goes: its
-    /// session stays with its bot and is stopped by the bot's Stop. A tab with no
+    /// deleting the session later still closes the tab, whatever the wait said. A bot's tab just goes: the
+    /// bot keeps its session, and its Stop ends the agent. A tab with no
     /// attached terminal has no connection to ask over, so the main connection asks for it instead
     /// (as the web's `session.delete`), through the same guard; the tab goes when the core deletes.
     fn close(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -4794,7 +4795,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// Whether session `id` is a bot's, which no close ends: it goes with its bot.
+    /// Whether session `id` is a bot's own, which no close ends.
     fn leads_a_bot(&self, id: &str, cx: &App) -> bool {
         let store = &self.sidebar.read(cx).model().store;
         store

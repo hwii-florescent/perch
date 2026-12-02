@@ -5,7 +5,7 @@
 //! every session of the folder after a confirmation. Legacy mods keep their `project-row` and `session-row` slots.
 import { useState } from "react";
 import { agentStateColor, cn, CloseIcon, ConfirmDialog, runCommand, SessionDot, Slot, useSessionFolders, WorktreeMenu, type AgentState, type SessionFolder, type SessionInfo } from "@perch/sdk";
-import { basename } from "./parts";
+import { basename, isBot } from "./parts";
 
 const ICON_BUTTON = "shrink-0 cursor-pointer rounded-ui bg-transparent px-[0.2rem] py-[0.1rem] text-[0.8rem] leading-none text-subtext-0 [font-family:inherit] [border:none] [transition:color_0.1s_ease,background_0.1s_ease] hover:bg-surface-1 hover:text-accent";
 const GLYPH: Record<AgentState, string> = { blocked: "●", working: "●", done: "●", idle: "○", unknown: "·" };
@@ -105,6 +105,7 @@ function FolderRow({ folder, hostId }: { folder: SessionFolder; hostId: string }
   const [confirmingCloseAll, setConfirmingCloseAll] = useState(false);
   const name = basename(folder.cwd);
   const count = folder.sessions.length;
+  const closable = folder.sessions.filter((session) => !isBot(session));
   const select = () => runCommand("folder.select", { cwd: folder.cwd, host: hostId });
   return (
     <div className="mb-1">
@@ -171,12 +172,12 @@ function FolderRow({ folder, hostId }: { folder: SessionFolder; hostId: string }
       {folder.active && folder.sessions.map((session) => <SessionItem key={session.id} session={session} />)}
       {confirmingCloseAll && (
         <ConfirmDialog
-          message={`Close all ${count} session${count === 1 ? "" : "s"} in "${name}"? Their agents and shells end; the folder and the agents' transcripts stay on disk.`}
+          message={`Close all ${closable.length} session${closable.length === 1 ? "" : "s"} in "${name}"? Their agents and shells end; the folder and the agents' transcripts stay on disk.`}
           confirmLabel="Close all"
           cancelLabel="Cancel"
           onConfirm={() => {
             // The folder's own sessions at click time, never another folder's.
-            for (const session of folder.sessions) runCommand("session.close", { id: session.id });
+            for (const session of closable) runCommand("session.close", { id: session.id });
             setConfirmingCloseAll(false);
           }}
           onCancel={() => setConfirmingCloseAll(false)}

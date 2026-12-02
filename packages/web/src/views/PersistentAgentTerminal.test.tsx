@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const agent = vi.hoisted(() => ({ opens: 0, exits: new Set<(message: unknown) => void>() }));
+vi.mock("../agentTerminals", async (original) => ({
+  ...(await original<object>()),
+  openAgentTerminal: vi.fn((sessionId: string, agentId: string, _cols: number, _rows: number, onReady: (id: string, status: unknown, replay: string) => void, _onData: unknown, onStatus: (status: unknown, controlling: boolean, resizing: boolean) => void) => {
+    const terminalId = `t${(agent.opens += 1)}`;
+    const status = (state: string) => ({ key: { sessionId, agentId, workspaceId: "w" }, state, revision: 1, inputOwner: {} });
+    queueMicrotask(() => onReady(terminalId, status("working"), ""));
+    agent.exits.add((message) => onStatus(message, false, false));
+    return { ready: Promise.resolve(), release: () => {}, takeControl: async () => {}, takeResize: async () => {}, typed: async () => {} };
+  }),
+}));
+vi.mock("../xtermSetup", async (original) => ({
+  ...(await original<object>()),
+  onTerminalInput: () => ({ dispose() {}, tracksUserInput: false }),
+  createPerchTerminal: () => ({
+    term: { cols: 80, rows: 24, options: {}, parser: { registerOscHandler: () => ({ dispose() {} }) }, write: (_data: string, done?: () => void) => done?.(), focus() {}, paste() {} },
+    fit() {}, follow() {}, dispose() {},
+  }),
+}));
+vi.mock("../terminalSearch", () => ({ useTerminalSearch: () => null }));
+vi.mock("../components/TerminalSearchBar", () => ({ TerminalSearchBar: () => null }));
+vi.mock("./nativeChat/TerminalSuggestions", () => ({ TerminalSuggestions: () => null }));
+
+const { socket } = await import("../ws");
+const { usePerchStore } = await import("../store");
+const { forgetSessionTerminals } = await import("../terminalKeeper");
+const { PersistentAgentTerminal } = await import("./PersistentAgentTerminal");
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const listeners = new Set<(message: never) => void>();
+beforeEach(() => {
+  agent.opens = 0;
+  agent.exits.clear();
+  vi.spyOn(socket, "onMessage").mockImplementation((listener) => { listeners.add(listener as never); return () => { listeners.delete(listener as never); }; });
+  usePerchStore.setState({ connected: true, sessions: [{ id: "bot", botName: "Night", cliProviderId: "claude" }, { id: "plain", cliProviderId: "claude" }] as never });
+});
+afterEach(() => { for (const id of ["bot", "plain"]) forgetSessionTerminals(id); vi.restoreAllMocks(); listeners.clear(); document.body.innerHTML = ""; });
+
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+/** The agent of the newest terminal ends: its process exits and the core records it. */
+const exit = async () => {
+  const terminalId = `t${agent.opens}`;
+  await act(async () => {
+    for (const listener of [...listeners]) listener({ type: "terminal.exit", terminalId, code: 0 } as never);
+    for (const status of agent.exits) status({ key: { sessionId: "s", agentId: "claude", workspaceId: "w" }, state: "exited", revision: 2 });
+  });
+  await settle();
+};
+async function show(sessionId: string, onClose = vi.fn()) {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(<PersistentAgentTerminal sessionId={sessionId} agent="claude" onClose={onClose} />));
+  await settle();
+  return { onClose, close: () => act(async () => root.unmount()) };
+}
+
+it("a pane a bot's exit leaves on screen attaches afresh, so it can show the bot's next run", async () => {
+  const pane = await show("bot");
+  expect(agent.opens).toBe(1);
+  await exit();
+  expect(pane.onClose).toHaveBeenCalled();
+  expect(agent.opens).toBe(2);
+  await pane.close();
+});
+
+it("a bot's terminal that ended off screen is not shown again; an ordinary one still closes its session", async () => {
+  for (const [id, opens] of [["bot", 2], ["plain", 1]] as const) {
+    agent.opens = 0;
+    const first = await show(id);
+    await first.close();
+    await exit();
+    const again = await show(id);
+    expect([id, agent.opens]).toEqual([id, opens]);
+    expect(again.onClose.mock.calls.length > 0).toBe(id === "plain");
+    await again.close();
+  }
+});

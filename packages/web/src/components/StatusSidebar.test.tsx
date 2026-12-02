@@ -182,6 +182,27 @@ it.each(["project", "status", "list"])("%s always lists Quickchat terminals, reg
   }
 });
 
+it("a bot is in no bulk close: not Close all sessions of a Project, not a selection of rows", () => {
+  storage.set("perch.sidebar.organize", "project");
+  const closed: string[] = [];
+  usePerchStore.setState({
+    sessions: [chat("plain"), chat("other"), chat("old", { botName: "Old" }), chat("ann", { projectId: "bots", workspaceId: "home-a", cwd: "/home/.perch/bots/ann", botName: "Ann" })],
+    deleteSession: ((id: string) => { closed.push(id); }) as never,
+    switchSession: () => {},
+  });
+  act(() => root.render(<WorkspaceOverview />));
+  const click = (id: string, init: MouseEventInit = {}) => act(() => get(`workspace-session-${id}`)!.dispatchEvent(new MouseEvent("click", { bubbles: true, ...init })));
+  click("plain", { metaKey: true });
+  click("other", { metaKey: true });
+  expect(get("workspace-selection-count")!.textContent).toBe("2 selected");
+  click("other", { metaKey: true });
+  click("ann", { metaKey: true });
+  expect(get("workspace-selection-count")).toBeNull();
+  act(() => (get("workspace-project-menu-p") as HTMLElement).click());
+  act(() => (document.querySelector('[data-testid^="workspace-project-close-all-"]') as HTMLElement).click());
+  expect(closed.sort()).toEqual(["other", "plain"]);
+});
+
 it("a bot's lead is one row of the Bots group, by name, and its home's Project is listed nowhere", () => {
   storage.set("perch.sidebar.organize", "project");
   // The core sends no Project for the bots' homes: their leads name a Project id the client does not have.
