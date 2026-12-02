@@ -753,11 +753,6 @@ impl Consents {
             .collect()
     }
 
-    /// For a viewer that starts showing cards: every waiting card, then the grants.
-    pub fn current(&self, viewer: &str) -> Vec<ServerMessage> {
-        snapshot(&self.0.lock().unwrap(), viewer)
-    }
-
     /// A viewer's resync (it starts watching, or fell behind its queue `events`): what is still queued for it, then the
     /// cards and grants as they stand, both taken under the table's lock, which `publish` holds while it sends. Queued
     /// grants and cards are dropped: built before this snapshot, a grants message would reach the window after it and
@@ -769,6 +764,8 @@ impl Consents {
         events: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<ServerMessage>>,
     ) -> (Vec<std::sync::Arc<ServerMessage>>, Vec<ServerMessage>) {
         use tokio::sync::broadcast::error::TryRecvError;
+        // ponytail: a lagging link drains its whole queue (the hub channel's capacity) under the table's lock, so agents'
+        // consent checks wait that long; drain up to a sequence point instead if that ever shows.
         let inner = self.0.lock().unwrap();
         let mut queued = Vec::new();
         loop {
@@ -987,9 +984,9 @@ mod tests {
             "another window never shows it"
         );
         assert!(table.shown_to(&anywhere.card.unwrap(), "B"));
-        assert_eq!(table.current("A").len(), 3);
+        assert_eq!(snapshot(&table.0.lock().unwrap(), "A").len(), 3);
         assert_eq!(
-            table.current("B").len(),
+            snapshot(&table.0.lock().unwrap(), "B").len(),
             2,
             "B's: the card for any window and the grants"
         );
@@ -1361,7 +1358,7 @@ mod tests {
             None,
             0,
         );
-        let now = consents.current("any");
+        let now = snapshot(&consents.0.lock().unwrap(), "any");
         assert!(matches!(now[0], ServerMessage::AgentConsentRequest { .. }));
         assert!(
             matches!(&now[1], ServerMessage::AgentConsentGrants { grants, .. } if grants.is_empty())

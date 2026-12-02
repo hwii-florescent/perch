@@ -6,7 +6,7 @@
 //! The window (offscreen, never shown or focused) and a real core run from a throwaway signed bundle, as in
 //! `consent_signature`, so the consent link is the one the app uses; its pages are fake views (no WebKit). The agent is
 //! a stand-in `pi` typed into a shell of the Project, as the e2e scripted agent is: only `perch` and sh, no model.
-//! Needs `cargo build -p perchd --bin perch` first.
+//! It builds `perch` itself, into its own profile directory.
 
 mod common;
 
