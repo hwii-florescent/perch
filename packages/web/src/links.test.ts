@@ -106,6 +106,16 @@ describe("terminal links", () => {
     expect(open).toHaveBeenCalledExactlyOnceWith("https://example.org/", "_blank", "noopener");
   });
 
+  it("on the phone, which has no browser pane, a click opens the OS browser", () => {
+    usePerchStore.setState({ activeWorkspaceId: "w1", workspaces: [{ id: "w1", hostId: "local", path: "/p" }] as never, settings: null });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    // jsdom has no matchMedia: the phone layout's query matches.
+    window.matchMedia = (() => ({ matches: true })) as never;
+    try { openTerminalLink(click, "https://example.com/", "local"); } finally { delete (window as { matchMedia?: unknown }).matchMedia; }
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://example.com/", "_blank", "noopener");
+    expect(useFileTabs.getState().tabs).toEqual([]);
+  });
+
   it("in Perch: the page at the address, else beside the focused pane, else in the place of the page on screen", () => {
     usePerchStore.setState({
       activeWorkspaceId: "w1",

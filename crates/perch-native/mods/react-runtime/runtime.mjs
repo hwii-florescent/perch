@@ -9879,7 +9879,7 @@ function bm(n) {
   }
   const s = [];
   if (i) for (let c = 0; c < dm.length; c++) i & 1 << c && s.push(dm[c]);
-  return !(i & fm.onClick) && (yc(n) || n.tagName === "summary" && n.parentElement?.tagName === "details") && s.push("click"), { meta: { tag: n.tagName, get classes() {
+  return !(i & fm.onClick) && (yc(n) || n.tagName === "summary" && n.parentElement?.tagName === "details" || n.tagName === "a" && /^https:\/\/\S+$/.test(a.href ?? "")) && s.push("click"), { meta: { tag: n.tagName, get classes() {
     return n.classList;
   }, attrs: r }, events: s };
 }

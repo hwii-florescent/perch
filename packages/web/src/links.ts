@@ -8,6 +8,7 @@ import { dropTab } from "./tabDrag";
 import { moveBeside } from "./tabOrder";
 import { requestFileLinks } from "./views/nativeChat/fileLinks";
 import { openFileAction } from "./workspaceActions";
+import { isPhoneDevice } from "./responsive";
 
 export const BROWSER_SEARCH_ENGINES = [
   { id: "google", label: "Google", url: "https://www.google.com/search" },
@@ -100,7 +101,8 @@ export function openWebLink(event: LinkClick, url: string): void {
   const workspace = effectiveWorkspace(state);
   const perchFirst = state.settings?.browserLinks !== "system";
   const inPerch = event.shiftKey ? !perchFirst : perchFirst && !event.metaKey && !event.ctrlKey;
-  if (!inPerch || !workspace) return void openExternal(url);
+  // The phone has no browser pane to show a page in.
+  if (!inPerch || !workspace || isPhoneDevice()) return void openExternal(url);
   const href = new URL(url).href;
   const atAddress = (address: string | undefined) => {
     try { return !!address && new URL(address).href === href; } catch { return false; }

@@ -429,6 +429,9 @@ test("a click on an https anchor hands the host the keys held, so Cmd or Ctrl ca
     h("a", { id: "web", href: "https://example.com/" }, "docs"),
     h("a", { id: "mail", href: "mailto:a@example.com" }, "mail")), { container: { width: 100, height: 100 } });
   try {
+    // A bare link is drawn with a click event, so the window delivers the press; a link to another scheme is not.
+    const events = (node, out = []) => { if (node && typeof node === "object") { if (node.meta?.tag === "a") out.push(node.events ?? null); for (const key of Object.keys(node)) if (key !== "meta") events(node[key], out); } return out; };
+    assert.deepEqual(events(handle.description), [["click"], null]);
     const [web, mail] = ["web", "mail"].map((id) => handle.globals.document.querySelector(`[id="${id}"]`));
     handle.dispatch(web, "click", { button: 0 });
     handle.dispatch(web, "click", { button: 0, metaKey: true });
