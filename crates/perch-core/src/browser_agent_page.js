@@ -9,7 +9,8 @@
 // ref from an earlier one answers `navigated`.
 //
 // The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network", doc?, within?,
-// depth?, interactive?, element?, whole? }, { verb: "where" }, { verb: "act", action, ref?, ... } (`action_script`), or
+// depth?, element?, whole?, until? } (`until`: one look of a wait, `until_script`), { verb: "where" },
+// { verb: "act", action, ref?, said?, ... } (`action_script`), or
 // for the person's own Design mode picker (`browser_notes::picker_script`, never an agent's verb)
 // { verb: "point", x, y } | { verb: "focusable", element?, back? } | { verb: "details", element }.
 // The answer is a JSON string: { ok, doc, url, title, ... } or { ok: false, error }.
@@ -77,10 +78,6 @@
   };
 
   const SKIP = new Set(["script", "style", "noscript", "template", "head", "meta", "link", "title", "base"]);
-  const INTERACTIVE = new Set([
-    "link", "button", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option",
-    "slider", "spinbutton", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "treeitem",
-  ]);
   // Roles whose name is their text: the text is said once, in the name, not again as text lines.
   const FROM_CONTENT = new Set([
     "link", "button", "heading", "option", "cell", "columnheader", "rowheader", "menuitem",
@@ -273,13 +270,12 @@
   function snapshot(start) {
     const nodes = [];
     let seen = 0;
-    const flat = request.interactive === true;
     const limit = Number.isInteger(request.depth) ? request.depth : Infinity;
     // `visible`: the parent's computed visibility, which a text node shows by.
     function visit(node, depth, quiet, visible) {
       if (++seen > MAX_VISITED || nodes.length >= MAX_NODES) return false;
       if (node.nodeType === 3) {
-        if (quiet || flat || depth >= limit || !visible) return true;
+        if (quiet || depth >= limit || !visible) return true;
         const text = clip(node.data);
         if (text) nodes.push({ ref: refOf(node), role: "text", name: text, depth });
         return true;
@@ -295,10 +291,10 @@
         const role = roleOf(node);
         const shown = style.visibility === "visible";
         inside = shown;
-        if (role && role !== "none" && role !== "generic" && shown && (!flat || INTERACTIVE.has(role))) {
+        if (role && role !== "none" && role !== "generic" && shown) {
           if (depth < limit) {
             const entry = { ref: refOf(node), role, name: nameOf(node, role), states: statesOf(node, role),
-              box: box(node), depth: flat ? 0 : depth };
+              box: box(node), depth };
             const value = valueOf(node, role);
             if (value !== undefined && value !== "") entry.value = value;
             if (role === "link" && node.href) entry.url = String(node.href);
@@ -316,13 +312,81 @@
         // nor is anything inside a secret field (a card select's chosen option).
         if (node.localName === "iframe" || node.localName === "textarea" || secret(node)) return true;
       }
-      if (!flat && next > limit) return true;
+      if (next > limit) return true;
       for (const child of node.childNodes) if (!visit(child, next, hush, inside)) return false;
       if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) if (!visit(child, next, hush, inside)) return false;
       return true;
     }
-    if (!visit(start, 0, false, true)) return fail("too_large");
-    return reply({ ok: true, nodes });
+    // Past the bounds above, what was read so far, marked: the core says there is more.
+    const cut = !visit(start, 0, false, true);
+    return reply({ ok: true, nodes, cut });
+  }
+
+  // What a snapshot calls a node: its role and name, as `nodes` carry them.
+  const callOf = (node) => {
+    if (node.nodeType === 3) return ["text", clip(node.data)];
+    const role = roleOf(node);
+    return [role, nameOf(node, role)];
+  };
+  // Whether a node still reads as the agent was shown it (`said`: { role, name }, as the core got them).
+  const reads = (node, said) => {
+    const [role, name] = callOf(node);
+    return role === said.role && whole("", name) === said.name;
+  };
+  // Whether the person sees the node: it has a box, is visible, and nothing around it is hidden.
+  function shows(node) {
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    if (!el || el.closest("[hidden],[aria-hidden='true']") || getComputedStyle(el).visibility !== "visible") return false;
+    if (el === node && el.getClientRects().length) return true;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getClientRects().length > 0;
+  }
+  // The one shown element that reads as `said`, or null when there is none or more than one.
+  function onlyOne(said) {
+    let only = null;
+    let seen = 0;
+    const visit = (root) => {
+      for (const el of root.querySelectorAll("*")) {
+        if (++seen > MAX_NODES) return false;
+        if (el.shadowRoot && !visit(el.shadowRoot)) return false;
+        if (roleOf(el) !== said.role || !reads(el, said) || !shows(el)) continue;
+        if (only) return false;
+        only = el;
+      }
+      return true;
+    };
+    return visit(document) && only ? refOf(only) : null;
+  }
+  const disabled = (el) => el.matches(":disabled") || el.getAttribute("aria-disabled") === "true";
+
+  // One look of a wait. Text is searched in what `text` shows, in any case, with white space as one space, and answered
+  // as the words around each place it was found: the core looks again in them once they are redacted, so a wait tells
+  // nothing that a read would not.
+  function until(want) {
+    if (typeof want.text === "string") {
+      const text = shownText(document.body || document.documentElement).replace(/\s+/g, " ");
+      const wanted = new RegExp(want.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+      const found = [];
+      for (const match of text.matchAll(wanted)) {
+        const start = text.lastIndexOf(" ", match.index) + 1;
+        const end = text.indexOf(" ", match.index + match[0].length);
+        const around = text.slice(start, end < 0 ? text.length : end);
+        if (around.length <= 4096) found.push(around);
+        if (found.length >= 100) break;
+      }
+      return { found };
+    }
+    if (want.gone) {
+      const found = lookup(String(want.gone));
+      return { gone: Boolean(found.error) || !shows(found.node) || !reads(found.node, want.said || {}) };
+    }
+    if (want.ref) {
+      const found = lookup(String(want.ref));
+      if (found.error) return found;
+      return { ready: shows(found.node) && !(found.node.nodeType === 1 && disabled(found.node)) };
+    }
+    return {};
   }
 
   // Whether rect `b` shows inside `area` by more than the pixel rounding a box gets: a neighbour on the same
@@ -399,15 +463,22 @@
   // A navigation checks where the page is and goes in the same step.
   function act() {
     const before = where();
-    const refuse = (error) => reply({ ok: false, error, mayHaveStarted: false });
+    const refuse = (error, more) => reply(Object.assign({ ok: false, error, mayHaveStarted: false }, more));
     const bare = (url) => String(url).split("#")[0];
     if (request.origin && location.origin !== request.origin) return refuse("origin_changed");
     if (request.expectHref && bare(location.href) !== bare(request.expectHref)) return refuse("expected_url_mismatch");
     let el = null;
     if (request.ref) {
       const found = lookup(String(request.ref));
-      if (found.error) return refuse(found.error);
+      const said = request.said;
+      const match = () => (said ? { match: onlyOne(said) } : {});
+      if (found.error) return refuse(found.error, match());
       el = found.node;
+      // The element is there and reads something else (a list that reuses its rows, say): not what the agent chose.
+      if (said && !reads(el, said)) {
+        const [role, name] = callOf(el);
+        return refuse("stale_ref", Object.assign({ now: { role, name } }, match()));
+      }
     }
     const done = (emulated) => reply({ ok: true, synthetic: true, before, emulated });
     const view = document.defaultView;
@@ -423,7 +494,6 @@
     const fire = (node, type, init) => node.dispatchEvent(type === "input" || type === "beforeinput"
       ? new view.InputEvent(type, Object.assign({ bubbles: true, cancelable: type === "beforeinput", composed: true }, init))
       : new view.Event(type, { bubbles: true }));
-    const disabled = (node) => node.disabled === true || node.getAttribute("aria-disabled") === "true";
     const fileInput = (node) => node && node.localName === "input" && (node.type || "").toLowerCase() === "file";
     const editable = (node) => {
       if (!node || node.nodeType !== 1) return false;
@@ -805,9 +875,13 @@
   if (start.error) return fail(start.error);
   if (request.verb === "snapshot") return snapshot(start.node);
   if (request.verb === "text") {
+    if (request.until) {
+      const look = until(request.until);
+      return look.error ? fail(look.error) : reply({ ok: true, ready: document.readyState, until: look });
+    }
     const raw = start.node.nodeType === 1 ? shownText(start.node) : labelText(start.node);
-    if (raw.length > MAX_TEXT) return reply({ ok: false, error: "too_large", size: raw.length });
-    return reply({ ok: true, text: raw.replace(/\n{3,}/g, "\n\n").trim() });
+    const text = raw.replace(/\n{3,}/g, "\n\n").trim();
+    return reply({ ok: true, text: text.slice(0, MAX_TEXT), size: text.length });
   }
   return fail("bad_request");
 })

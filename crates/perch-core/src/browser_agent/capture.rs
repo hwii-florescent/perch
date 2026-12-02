@@ -301,14 +301,28 @@ fn dropped_note(dropped: u64, what: &str) -> String {
 
 impl Reply<'_> {
     /// The page's console since its document started, oldest first.
-    pub fn console(&self, console: &Kept<Message>, as_json: bool) -> Result<Value, Refusal> {
-        if as_json {
+    /// With `--errors` and `--find` only the messages they pick.
+    pub fn console(
+        &self,
+        mut console: Kept<Message>,
+        request: &super::Request,
+    ) -> Result<Value, Refusal> {
+        let all = console.entries.len();
+        let find = request.find.as_ref().map(|text| text.to_lowercase());
+        console.entries.retain(|m| {
+            (!request.errors || matches!(m.level.as_str(), "error" | "exception" | "rejection"))
+                && find
+                    .as_ref()
+                    .is_none_or(|text| m.text.to_lowercase().contains(text))
+        });
+        let others = all - console.entries.len();
+        if request.json {
             let messages: Vec<Value> = console
                 .entries
                 .iter()
                 .map(|m| json!({ "level": m.level, "text": m.text, "source": m.source, "line": m.line, "at": m.at }))
                 .collect();
-            let content = json!({ "title": self.title, "url": redact_url(self.url), "messages": messages, "dropped": console.dropped });
+            let content = json!({ "title": self.title, "url": redact_url(self.url), "messages": messages, "notShown": others, "dropped": console.dropped });
             let size = content.to_string().len();
             if size > CAPTURE_MAX {
                 return Err(oversized("the page's console as JSON", size));
@@ -316,7 +330,10 @@ impl Reply<'_> {
             return Ok(self.json(content));
         }
         let body = if console.entries.is_empty() {
-            "(no console messages since the page's document started)".to_string()
+            match others {
+                0 => "(no console messages since the page's document started)".to_string(),
+                _ => "(none of the page's console messages)".to_string(),
+            }
         } else {
             console
                 .entries
@@ -337,7 +354,12 @@ impl Reply<'_> {
             return Err(oversized("the page's console", body.len()));
         }
         let intro = format!(
-            "Its console since its document started, oldest first.{}",
+            "Its console since its document started, oldest first.{}{}",
+            match others {
+                0 => String::new(),
+                1 => " 1 other message is not shown.".into(),
+                _ => format!(" {others} other messages are not shown."),
+            },
             dropped_note(console.dropped, "messages")
         );
         Ok(self.text(Some(&intro), &self.content(&body)))
@@ -471,7 +493,10 @@ mod tests {
         assert_eq!(console.entries[2].level, "log");
         assert_eq!(console.entries[2].text.chars().count(), TEXT_MAX);
         assert_eq!(console.entries[2].at, None);
-        let out = reply().console(&console, false).unwrap();
+        let only = |body: Value| parse_request(&body).unwrap();
+        let out = reply()
+            .console(console.clone(), &only(json!({ "verb": "console" })))
+            .unwrap();
         let (head, inside) = block(&out);
         assert!(
             head[0].contains("3 earlier messages were dropped"),
@@ -485,7 +510,33 @@ mod tests {
         for secret in ["abc", "k1", "s3cret", "frag"] {
             assert!(!all.contains(secret), "{secret}");
         }
-        let json = reply().console(&console, true).unwrap();
+        let errors = reply()
+            .console(
+                console.clone(),
+                &only(json!({ "verb": "console", "errors": true, "find": "typeerror" })),
+            )
+            .unwrap();
+        let (head, inside) = block(&errors);
+        assert!(
+            head[0].contains("2 other messages are not shown"),
+            "{head:?}"
+        );
+        assert!(
+            inside.contains("TypeError") && !inside.contains("failed:"),
+            "{inside}"
+        );
+        let none = reply()
+            .console(
+                console.clone(),
+                &only(json!({ "verb": "console", "find": "nowhere" })),
+            )
+            .unwrap();
+        assert!(block(&none)
+            .1
+            .contains("(none of the page's console messages)"));
+        let json = reply()
+            .console(console, &only(json!({ "verb": "console", "json": true })))
+            .unwrap();
         assert_eq!(json["untrusted"], true);
         assert_eq!(json["origin"], "http://localhost:3000");
         assert_eq!(json["content"]["messages"][1]["line"], 12);
@@ -578,11 +629,23 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            reply().console(&console, false).unwrap_err().code,
+            reply()
+                .console(console.clone(), &super::super::Request::default())
+                .unwrap_err()
+                .code,
             "too_large"
         );
         assert_eq!(
-            reply().console(&console, true).unwrap_err().code,
+            reply()
+                .console(
+                    console,
+                    &super::super::Request {
+                        json: true,
+                        ..Default::default()
+                    }
+                )
+                .unwrap_err()
+                .code,
             "too_large"
         );
         let failures: Vec<Value> = (0..=MAX_FAILURES)
@@ -611,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn the_verbs_take_no_options_and_ask_the_page_script_for_what_was_kept() {
+    fn the_verbs_take_no_element_and_ask_the_page_script_for_what_was_kept() {
         for verb in ["console", "network", "pdf"] {
             let request =
                 parse_request(&json!({ "verb": verb, "page": "p0a1b2c3d", "json": true })).unwrap();
