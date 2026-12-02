@@ -358,11 +358,17 @@ fn copy_button(code: String, zoom: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn open_link(url: &SharedString) {
-    if url.starts_with("http://") || url.starts_with("https://") {
-        if let Err(error) = crate::handoff::open_link(url) {
-            eprintln!("perch-native: could not open {url}: {error:#}");
-        }
+/// A click on a web link: Perch's window routes it (Settings > General > Browser; Shift held, the other place). In a
+/// window that is not Perch's workspace, the system's browser.
+fn open_link(url: &SharedString, shift: bool, window: &mut Window, cx: &mut App) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    if let Some(Some(workspace)) = window.root::<crate::workspace::Workspace>() {
+        return workspace.update(cx, |workspace, cx| workspace.open_web_link(url, shift, cx));
+    }
+    if let Err(error) = crate::handoff::open_link(url) {
+        eprintln!("perch-native: could not open {url}: {error:#}");
     }
 }
 
@@ -411,7 +417,7 @@ fn drawn(
                 )))))
             }))
         })
-        .on_link_click(|url, _, _, _| open_link(url))
+        .on_link_click(|url, click, window, cx| open_link(url, click.modifiers().shift, window, cx))
         // A preview's code is a plain `pre` (no label); a chat message's has a copy button in its bar.
         .code_block_actions(move |block, _, cx| {
             if chat {

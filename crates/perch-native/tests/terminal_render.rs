@@ -724,9 +724,21 @@ fn links_in_the_pane() {
     h.release(MouseButton::Left, x, y, cmd);
     assert_eq!(
         events.borrow().last(),
-        Some(&TerminalEvent::OpenLink(Target::Url(
-            "https://example.com/docs".into()
-        )))
+        Some(&TerminalEvent::OpenLink(
+            Target::Url("https://example.com/docs".into()),
+            false
+        ))
+    );
+    // Shift with the link key: the same link, to be opened where Settings does not say.
+    let shift_cmd = Modifiers { shift: true, ..cmd };
+    h.press(MouseButton::Left, x, y, shift_cmd);
+    h.release(MouseButton::Left, x, y, shift_cmd);
+    assert_eq!(
+        events.borrow().last(),
+        Some(&TerminalEvent::OpenLink(
+            Target::Url("https://example.com/docs".into()),
+            true
+        ))
     );
     assert!(
         h.sent().is_empty(),
@@ -740,17 +752,19 @@ fn links_in_the_pane() {
     h.press(MouseButton::Left, x, y, cmd);
     assert_eq!(
         events.borrow().last(),
-        Some(&TerminalEvent::OpenLink(Target::Url(
-            "https://marked.example/target".into()
-        )))
+        Some(&TerminalEvent::OpenLink(
+            Target::Url("https://marked.example/target".into()),
+            false
+        ))
     );
     let (x, y) = at(&mut h, (7, 2, 0.5));
     h.press(MouseButton::Left, x, y, cmd);
     assert_eq!(
         events.borrow().last(),
-        Some(&TerminalEvent::OpenLink(Target::File(
-            dir.join("notes.txt")
-        ))),
+        Some(&TerminalEvent::OpenLink(
+            Target::File(dir.join("notes.txt")),
+            false
+        )),
         "the file next to the terminal"
     );
     let count = events.borrow().len();

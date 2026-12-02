@@ -35,6 +35,7 @@ beforeEach(async () => {
   usePerchStore.setState({
     activeWorkspaceId: "w",
     workspaces: [{ id: "w", hostId: "local", path: "/repo with spaces/" }] as never,
+    settings: null,
   });
   external = vi.spyOn(window, "open").mockReturnValue(null);
   host = document.createElement("div");
@@ -55,7 +56,16 @@ async function click(modifiers: MouseEventInit = {}) {
   expect(event.defaultPrevented).toBe(true);
 }
 
-it.each(["https://example.com/", "https://example.com/image.png", "https://example.com/report.pdf?download=1"])("opens %s inside Perch, not the system browser", async (href) => {
+it("opens a web link in the system browser by default, inside Perch with Shift", async () => {
+  await render("https://example.com/", null);
+  await click();
+  expect(external).toHaveBeenCalledExactlyOnceWith("https://example.com/", "_blank", "noopener");
+  await click({ shiftKey: true });
+  expect(useFileTabs.getState().tabs).toEqual([{ workspaceId: "w", path: "https://example.com/", kind: "browser" }]);
+});
+
+it.each(["https://example.com/", "https://example.com/image.png", "https://example.com/report.pdf?download=1"])("opens %s inside Perch when Settings say so, not the system browser", async (href) => {
+  usePerchStore.setState({ settings: { browserLinks: "perch" } as never });
   // Web navigation must not depend on the core's file-link capability.
   await render(href, null);
   await click();
@@ -64,7 +74,8 @@ it.each(["https://example.com/", "https://example.com/image.png", "https://examp
   expect(native.invoke).not.toHaveBeenCalled();
 });
 
-it.each([{ metaKey: true }, { ctrlKey: true }])("opens web links externally only with %j", async (modifiers) => {
+it.each([{ metaKey: true }, { ctrlKey: true }])("opens web links externally with %j whatever Settings say", async (modifiers) => {
+  usePerchStore.setState({ settings: { browserLinks: "perch" } as never });
   await render("https://example.com/report.pdf");
   await click(modifiers);
   expect(external).toHaveBeenCalledExactlyOnceWith("https://example.com/report.pdf", "_blank", "noopener");

@@ -120,6 +120,19 @@ function Browser({ settings, searchEngines, actions }) {
         title: "Browser",
         children: [
             _jsx(SettingRow, {
+                title: "Open web links in",
+                description: "Links in terminals, chat and Markdown. Hold Shift as you click one to open it in the other: Shift-Cmd-click in a terminal.",
+                children: _jsx(Select, {
+                    className: settingsClass.select,
+                    testId: "settings-browser-links",
+                    ariaLabel: "Open web links in",
+                    disabled: !settings,
+                    value: settings?.browserLinks ?? "system",
+                    onChange: (value) => actions.updateSettings({ browserLinks: value }),
+                    options: [{ value: "system", label: "System browser" }, { value: "perch", label: "Perch" }]
+                })
+            }),
+            _jsx(SettingRow, {
                 title: "Default search engine",
                 description: "Used for searches from the address bar in browser tabs and the drawer.",
                 children: _jsx(Select, {

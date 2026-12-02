@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePerchStore } from "./store";
-import { useFileTabs } from "./fileTabs";
+import { fileTabKey, useFileTabs } from "./fileTabs";
+import { useSplitSets } from "./splitSets";
+import { useBrowserPages } from "./browserPages";
+import { currentTabs } from "./workspaceTabs";
+import { focusedSplit } from "./tiledPanes";
 import { BROWSER_SEARCH_ENGINES, browserAddress, localDocumentLink, openExternal, openTerminalLink, webUrl } from "./links";
 
 describe("browser addresses", () => {
@@ -65,24 +69,69 @@ describe("terminal links", () => {
     expect(webUrl("not a url")).toBeNull();
   });
 
-  it("click opens a browser tab, Cmd+click the OS browser", () => {
+  const click = { metaKey: false, ctrlKey: false, shiftKey: false };
+
+  it("a click opens where Settings say, Shift the other place, Cmd/Ctrl the OS browser", () => {
     usePerchStore.setState({
       activeWorkspaceId: "w1",
       workspaces: [{ id: "w1", hostId: "local", path: "/p" }] as never,
+      settings: null,
     });
+    useSplitSets.setState({ sets: [], zoomedId: null });
     const open = vi.spyOn(window, "open").mockReturnValue(null);
 
-    openTerminalLink({ metaKey: false, ctrlKey: false }, "http://localhost:3000/", "local");
+    // By default the OS browser; Shift, a browser tab.
+    openTerminalLink(click, "http://localhost:3000/", "local");
+    expect(open).toHaveBeenCalledWith("http://localhost:3000/", "_blank", "noopener");
+    expect(useFileTabs.getState().tabs).toEqual([]);
+    openTerminalLink({ ...click, shiftKey: true }, "http://localhost:3000/", "local");
+    expect(useFileTabs.getState().tabs).toEqual([{ workspaceId: "w1", path: "http://localhost:3000/", kind: "browser" }]);
+
+    usePerchStore.setState({ settings: { browserLinks: "perch" } as never });
+    useFileTabs.setState({ tabs: [], active: null });
+    open.mockClear();
+    openTerminalLink(click, "http://localhost:3000/", "local");
     expect(useFileTabs.getState().tabs).toEqual([{ workspaceId: "w1", path: "http://localhost:3000/", kind: "browser" }]);
     expect(open).not.toHaveBeenCalled();
-
-    openTerminalLink({ metaKey: true, ctrlKey: false }, "https://example.com/", "local");
-    expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener");
+    openTerminalLink({ ...click, metaKey: true }, "https://example.com/", "local");
+    openTerminalLink({ ...click, ctrlKey: true }, "https://example.org/", "local");
+    openTerminalLink({ ...click, shiftKey: true }, "https://example.net/", "local");
+    expect(open.mock.calls.map(([url]) => url)).toEqual(["https://example.com/", "https://example.org/", "https://example.net/"]);
     expect(useFileTabs.getState().tabs).toHaveLength(1);
+  });
 
-    openTerminalLink({ metaKey: false, ctrlKey: true }, "https://example.org/", "local");
-    expect(open).toHaveBeenCalledTimes(2);
-    expect(useFileTabs.getState().tabs).toHaveLength(1);
+  it("in Perch: the page at the address, else beside the focused pane, else in the place of the page on screen", () => {
+    usePerchStore.setState({
+      activeWorkspaceId: "w1",
+      workspaces: [{ id: "w1", hostId: "local", path: "/p" }] as never,
+      settings: { browserLinks: "perch" } as never,
+      sessionId: null,
+    });
+    useSplitSets.setState({ sets: [], zoomedId: null });
+    useBrowserPages.setState({ pages: {} });
+    const page = (path: string) => fileTabKey({ workspaceId: "w1", path, kind: "browser" });
+    const notes = fileTabKey({ workspaceId: "w1", path: "notes.md" });
+    const shown = () => focusedSplit()?.ids ?? [currentTabs().activeId];
+    useFileTabs.getState().open("w1", "notes.md");
+
+    openTerminalLink(click, "https://example.com/a", "local");
+    expect(shown()).toEqual([notes, page("https://example.com/a")]);
+    openTerminalLink(click, "http://example.com/b", "local");
+    expect(shown()).toEqual([notes, page("http://example.com/b")]);
+    expect(currentTabs().tabs.map((entry) => entry.id)).toContain(page("https://example.com/a"));
+    // The page already at an address, written another way, takes the place of the one on screen.
+    openTerminalLink(click, "https://EXAMPLE.com:443/a", "local");
+    expect(shown()).toEqual([notes, page("https://example.com/a")]);
+    expect(useFileTabs.getState().tabs.filter((tab) => tab.kind === "browser")).toHaveLength(2);
+    // On screen already: just focused.
+    openTerminalLink(click, "https://example.com/a", "local");
+    expect(currentTabs().activeId).toBe(page("https://example.com/a"));
+    // A page that moved on from the address its tab is named by keeps its page; the link gets a new one there.
+    useBrowserPages.getState().remember(page("https://example.com/a"), "https://example.com/moved");
+    openTerminalLink(click, "https://example.com/a", "local");
+    const fresh = shown()[1]!;
+    expect(fresh).toMatch(/blank:/);
+    expect(useBrowserPages.getState().pages[fresh]?.url).toBe("https://example.com/a");
   });
 
   it("desktop: a local file link opens in its workspace's file tab; a folder, a file in no workspace or Cmd+click in Finder; never its default app or a browser tab", async () => {

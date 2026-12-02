@@ -78,6 +78,17 @@ function Browser({ settings, searchEngines, actions }: Props) {
   }, [cleared]);
   return (
     <SettingsGroup title="Browser">
+      <SettingRow title="Open web links in" description="Links in terminals, chat and Markdown. Hold Shift as you click one to open it in the other: Shift-Cmd-click in a terminal.">
+        <Select
+          className={settingsClass.select}
+          testId="settings-browser-links"
+          ariaLabel="Open web links in"
+          disabled={!settings}
+          value={settings?.browserLinks ?? "system"}
+          onChange={(value) => actions.updateSettings({ browserLinks: value as "system" | "perch" })}
+          options={[{ value: "system", label: "System browser" }, { value: "perch", label: "Perch" }]}
+        />
+      </SettingRow>
       <SettingRow title="Default search engine" description="Used for searches from the address bar in browser tabs and the drawer.">
         <Select
           className={settingsClass.select}

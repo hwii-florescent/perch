@@ -2203,6 +2203,8 @@ declare module "@perch/sdk" {
     browserSearchSuggestions?: boolean;
     /** Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). */
     browserWebInspector?: boolean;
+    /** Where web links from terminals, chat and Markdown open; Shift with the click opens the other. Absent: system. */
+    browserLinks?: "system" | "perch";
     /** null: no default (the server's folder). */
     defaultCwd?: string | null;
     tabShape?: "square" | "round";

@@ -135,6 +135,9 @@ pub struct SettingsData {
     /// Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). Missing means off.
     #[serde(default)]
     pub browser_web_inspector: bool,
+    /// Where web links from terminals, chat and Markdown open: "system" or "perch". Missing means system.
+    #[serde(default = "crate::settings::default_browser_links")]
+    pub browser_links: String,
     /// Plan-usage alert threshold in percent; 0 = off. Missing on older peers means 80.
     #[serde(default = "crate::settings::default_usage_limit_alert")]
     pub usage_limit_alert: u8,
@@ -284,6 +287,8 @@ pub struct SettingsPatch {
     pub browser_search_suggestions: Option<bool>,
     #[serde(default)]
     pub browser_web_inspector: Option<bool>,
+    #[serde(default)]
+    pub browser_links: Option<String>,
     #[serde(default)]
     pub usage_limit_alert: Option<u8>,
     #[serde(default)]

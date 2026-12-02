@@ -468,6 +468,8 @@ export interface CommandEntry {
 // ---------------------------------------------------------------------------
 
 export type BrowserSearchEngine = "google" | "duckduckgo" | "bing" | "brave";
+/** Where a web link from a terminal, chat or Markdown opens: the system's browser or a browser tab of the workspace. */
+export type BrowserLinks = "system" | "perch";
 
 /** `off`: every mod is off (same as starting Perch with PERCH_MODS=off). */
 export interface ModsPolicy {
@@ -548,6 +550,8 @@ export interface SettingsData {
   browserSearchSuggestions?: boolean;
   /** Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). Absent = off. */
   browserWebInspector?: boolean;
+  /** Where web links from terminals, chat and Markdown open; Shift with the click opens the other. Absent = system. */
+  browserLinks?: BrowserLinks;
   /** Plan-usage alert threshold in percent; 0 = off. Absent = 80. */
   usageLimitAlert?: number;
   /** Daily API-equivalent spend alert in dollars; 0 or absent = off. */
@@ -617,6 +621,7 @@ export interface SettingsPatch {
   browserSearchEngine?: BrowserSearchEngine;
   browserSearchSuggestions?: boolean;
   browserWebInspector?: boolean;
+  browserLinks?: BrowserLinks;
   usageLimitAlert?: number;
   usageDailyBudgetUsd?: number;
   reporterEnabled?: boolean;

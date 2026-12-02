@@ -128,6 +128,10 @@ pub struct Settings {
     /// it on, no agent verb does.
     #[serde(default)]
     pub browser_web_inspector: bool,
+    /// Where web links from terminals, chat and Markdown open: `system` (the system's browser, the default) or
+    /// `perch` (a browser tab of the workspace). Shift held with the link's click opens it in the other.
+    #[serde(default = "default_browser_links")]
+    pub browser_links: String,
     /// Notify when a plan usage window reaches this percent (`usage/alerts.rs`);
     /// 0 = off.
     #[serde(default = "default_usage_limit_alert")]
@@ -195,6 +199,7 @@ impl Default for Settings {
             browser_search_engine: default_browser_search_engine(),
             browser_search_suggestions: false,
             browser_web_inspector: false,
+            browser_links: default_browser_links(),
             usage_limit_alert: default_usage_limit_alert(),
             usage_daily_budget_usd: 0.0,
             reporter_enabled: true,
@@ -227,6 +232,10 @@ pub(crate) fn default_usage_limit_alert() -> u8 {
 
 pub(crate) fn default_browser_search_engine() -> String {
     "google".to_string()
+}
+
+pub(crate) fn default_browser_links() -> String {
+    "system".to_string()
 }
 
 fn default_true() -> bool {
@@ -331,6 +340,7 @@ pub struct SettingsPatch {
     pub browser_search_engine: Option<String>,
     pub browser_search_suggestions: Option<bool>,
     pub browser_web_inspector: Option<bool>,
+    pub browser_links: Option<String>,
     pub usage_limit_alert: Option<u8>,
     pub usage_daily_budget_usd: Option<f64>,
     pub reporter_enabled: Option<bool>,
@@ -404,6 +414,9 @@ impl SettingsStore {
                 if !valid_browser_search_engine(&s.browser_search_engine) {
                     s.browser_search_engine = default_browser_search_engine();
                 }
+                if !valid_browser_links(&s.browser_links) {
+                    s.browser_links = default_browser_links();
+                }
                 s.chat_mode = normalize_chat_mode(&s.chat_mode);
                 // A hand-edited file never leaves a run with a limit outside its range.
                 if s.run_limits.validate().is_err() {
@@ -429,6 +442,12 @@ impl SettingsStore {
             anyhow::ensure!(
                 valid_browser_search_engine(engine),
                 "unknown browser search engine"
+            );
+        }
+        if let Some(links) = &patch.browser_links {
+            anyhow::ensure!(
+                valid_browser_links(links),
+                "web links open in system or perch"
             );
         }
         if let Some(mode) = &patch.option_as_alt {
@@ -595,6 +614,9 @@ impl SettingsStore {
         if let Some(inspector) = patch.browser_web_inspector {
             guard.browser_web_inspector = inspector;
         }
+        if let Some(links) = patch.browser_links {
+            guard.browser_links = links;
+        }
         if let Some(percent) = patch.usage_limit_alert {
             guard.usage_limit_alert = percent;
         }
@@ -650,6 +672,10 @@ fn valid_browser_search_engine(engine: &str) -> bool {
     matches!(engine, "google" | "duckduckgo" | "bing" | "brave")
 }
 
+fn valid_browser_links(links: &str) -> bool {
+    matches!(links, "system" | "perch")
+}
+
 /// Resolve `~/.perch/settings.json` without pulling in the `dirs` crate.
 pub fn default_settings_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
@@ -699,6 +725,32 @@ mod keybinding_tests {
         let loaded = SettingsStore::load(&path).get();
         assert_eq!(loaded.browser_search_engine, "google");
         assert_eq!(loaded.theme, "light");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn web_links_open_in_the_system_browser_until_the_person_picks_perch() {
+        let dir =
+            std::env::temp_dir().join(format!("perch-link-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"theme":"light"}"#).unwrap();
+        let store = SettingsStore::load(&path);
+        assert_eq!(store.get().browser_links, "system");
+        let patch = |links: &str| -> SettingsPatch {
+            serde_json::from_value(serde_json::json!({ "browserLinks": links })).unwrap()
+        };
+        store.update(patch("perch")).unwrap();
+        assert_eq!(SettingsStore::load(&path).get().browser_links, "perch");
+        assert!(store.update(patch("finder")).is_err());
+        assert_eq!(store.get().browser_links, "perch");
+        // A hand-edited value falls back to the default without losing the rest.
+        std::fs::write(&path, r#"{"browserLinks":"elsewhere","theme":"light"}"#).unwrap();
+        let loaded = SettingsStore::load(&path).get();
+        assert_eq!(
+            (loaded.browser_links.as_str(), loaded.theme.as_str()),
+            ("system", "light")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

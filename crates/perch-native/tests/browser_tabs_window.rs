@@ -8,6 +8,10 @@ use perch_native::browser::fake::{browsers, Calls};
 use perch_native::browser::PageEvent;
 use perch_native::client::Command;
 use perch_native::sidebar::State;
+use perch_native::terminal::links::Target;
+
+/// What takes a link the window hands to the system.
+type Opener = Rc<dyn Fn(&Target)>;
 use perch_native::ui::Workspace;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -19,6 +23,11 @@ fn message(value: Value) -> perch_core::protocol::ServerMessage {
 }
 
 fn model() -> perch_native::sidebar::Model {
+    model_with(Value::Null)
+}
+
+/// The model, with the core's settings when `settings` is an object.
+fn model_with(settings: Value) -> perch_native::sidebar::Model {
     let mut state = State::default();
     state.connect();
     state.apply(&message(json!({
@@ -32,6 +41,11 @@ fn model() -> perch_native::sidebar::Model {
     state.apply(&message(json!({
         "type": "workspace.snapshot", "requestId": "r", "hostId": "local", "snapshotEpoch": "e",
         "snapshotRevision": 1, "projects": [project], "workspaces": [checkout]})));
+    if settings.is_object() {
+        state.apply(&message(
+            json!({"type": "settings.current", "settings": settings}),
+        ));
+    }
     state.model()
 }
 
@@ -44,6 +58,11 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
+        Self::with(model(), None)
+    }
+
+    /// A window on `model`; `opener` takes what would go to the system.
+    fn with(model: perch_native::sidebar::Model, opener: Option<Opener>) -> Self {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_platform::current_platform(true).text_system(),
             Arc::new(()),
@@ -53,7 +72,13 @@ impl Rig {
         let (tx, commands) = unbounded();
         let window = cx
             .open_window(size(px(1000.), px(700.)), |_, cx| {
-                cx.new(|cx| Workspace::new(model(), Some(tx), cx).with_browser_pages(pages))
+                cx.new(|cx| {
+                    let ws = Workspace::new(model, Some(tx), cx).with_browser_pages(pages);
+                    match opener {
+                        Some(opener) => ws.with_opener(opener),
+                        None => ws,
+                    }
+                })
             })
             .unwrap();
         let mut rig = Rig {
@@ -450,7 +475,94 @@ fn new_file_from_the_strip() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// Settings > General > Browser says where a person's web link opens, Shift the other place. In Perch a page already at
+/// the address is used; a new page opens beside the focused pane, or in the place of the page on screen.
+fn a_web_link_opens_where_settings_say() {
+    let opened: Rc<RefCell<Vec<Target>>> = Rc::default();
+    let seen = opened.clone();
+    let opener: Opener = Rc::new(move |t: &Target| seen.borrow_mut().push(t.clone()));
+    let link = |rig: &mut Rig, url: &str, shift: bool| {
+        rig.window
+            .update(&mut rig.cx, |ws, _, cx| ws.open_web_link(url, shift, cx))
+            .unwrap();
+        rig.draw();
+    };
+    let web = |url: &str| Target::Url(url.into());
+
+    // By default the system's browser; Shift, a tab of Perch's.
+    let mut rig = Rig::with(
+        model_with(json!({"defaultCwd": null})),
+        Some(opener.clone()),
+    );
+    rig.run(
+        "file.open",
+        json!({"workspaceId": "w1", "path": "notes.md"}),
+    )
+    .unwrap();
+    link(&mut rig, "https://example.com/a", false);
+    assert_eq!(*opened.borrow(), [web("https://example.com/a")]);
+    assert_eq!(rig.shown(), ["w1\nnotes.md"]);
+    link(&mut rig, "https://example.com/a", true);
+    assert_eq!(
+        rig.shown(),
+        ["w1\nnotes.md", "w1\n\0browser\nhttps://example.com/a"]
+    );
+    opened.borrow_mut().clear();
+
+    let mut rig = Rig::with(model_with(json!({"browserLinks": "perch"})), Some(opener));
+    rig.run(
+        "file.open",
+        json!({"workspaceId": "w1", "path": "notes.md"}),
+    )
+    .unwrap();
+    let (a, b) = (
+        "w1\n\0browser\nhttps://example.com/a",
+        "w1\n\0browser\nhttp://example.com/b",
+    );
+    // Beside the focused pane when no page is on screen.
+    link(&mut rig, "https://example.com/a", false);
+    assert_eq!(rig.shown(), ["w1\nnotes.md", a]);
+    // In the place of the page on screen, which stays a tab.
+    link(&mut rig, "http://example.com/b", false);
+    assert_eq!(rig.shown(), ["w1\nnotes.md", b]);
+    // The page already at an address (written another way) is used, here in the place of the one on screen.
+    link(&mut rig, "https://EXAMPLE.com:443/a", false);
+    assert_eq!(rig.shown(), ["w1\nnotes.md", a]);
+    let strip = rig
+        .window
+        .read_with(&rig.cx, |ws, _| ws.tabs().strip().to_vec())
+        .unwrap();
+    assert_eq!(
+        strip.iter().filter(|t| t.contains("\0browser\n")).count(),
+        2,
+        "{strip:?}"
+    );
+    // A page that moved on from the address its tab is named by keeps its page; the link gets a new one.
+    rig.event(a, "https://example.com/moved", "Moved");
+    rig.take();
+    link(&mut rig, "https://example.com/a", false);
+    let shown = rig.shown();
+    assert!(shown[1].starts_with("w1\n\0browser\nblank:"), "{shown:?}");
+    assert!(
+        rig.take()
+            .iter()
+            .any(|l| l.starts_with(&format!("{} create https://example.com/a", shown[1]))),
+        "the new page starts at the link"
+    );
+    // Shift sends it to the system; so does anything but a web address, whatever Settings say.
+    link(&mut rig, "https://example.com/c", true);
+    link(&mut rig, "mailto:someone@example.com", false);
+    assert_eq!(
+        *opened.borrow(),
+        [
+            web("https://example.com/c"),
+            web("mailto:someone@example.com")
+        ]
+    );
+}
+
 fn main() {
+    a_web_link_opens_where_settings_say();
     typing_in_an_empty_tabs_address();
     new_file_from_the_strip();
     a_tab_opens_its_page_where_its_pane_is_drawn();
