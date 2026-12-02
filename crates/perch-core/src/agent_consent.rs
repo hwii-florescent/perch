@@ -229,7 +229,7 @@ pub fn decide(question: Question, grants: &BTreeSet<Grant>, who: Who) -> Decisio
             detail: format!(
                 "{agent} wants to {wants} a local page ({origin}). Allowing lets it read and act in the local pages of this workspace (localhost, 127.0.0.1, ::1) until this run ends; any other site asks again. Local means every port on this Mac."
             ),
-            allow: "Allow local pages".into(),
+            allow: "Allow for this run".into(),
             grant: Some(grant),
         }
     } else {
