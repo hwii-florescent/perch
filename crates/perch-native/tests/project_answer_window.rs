@@ -27,13 +27,30 @@ fn main() {
         let exe = std::env::current_exe().unwrap();
         // The agents' `perch`, built from this checkout as the app ships it beside the core.
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        // Built into this test's own profile directory (target/<profile>/deps/<test>), so `--release` gets a release one.
+        let profile_dir = exe.parent().unwrap().parent().unwrap();
+        let profile = match profile_dir.file_name().unwrap().to_str().unwrap() {
+            "debug" => "dev",
+            other => other,
+        };
         let built = Command::new(cargo)
-            .args(["build", "-q", "-p", "perchd", "--bin", "perch"])
+            .args([
+                "build",
+                "-q",
+                "-p",
+                "perchd",
+                "--bin",
+                "perch",
+                "--profile",
+                profile,
+            ])
+            .arg("--target-dir")
+            .arg(profile_dir.parent().unwrap())
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .status()
             .unwrap();
         assert!(built.success(), "cargo build -p perchd --bin perch");
-        let cli = exe.parent().unwrap().parent().unwrap().join("perch");
+        let cli = profile_dir.join("perch");
         let identity = Identity::new(&rig.scratch);
         let bundle = rig.scratch.join("Probe.app");
         let app = bundle.join("Contents/MacOS/project_answer_window");
@@ -315,7 +332,12 @@ fn discover(scratch: &Path, base: &str, code: &str) -> Core {
         serde_json::from_str(&read(&daemon.join("core.json"))).unwrap();
     file["localToken"] = serde_json::json!(token);
     let found = scratch.join("found");
-    std::fs::create_dir_all(&found).unwrap();
+    // It holds the window's token: owner-only, as the core keeps its own.
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&found)
+        .unwrap();
     std::fs::write(found.join("core.json"), file.to_string()).unwrap();
     std::os::unix::fs::symlink(daemon.join("consent.sock"), found.join("consent.sock")).unwrap();
     Core::discover(&found).expect("core.json")
