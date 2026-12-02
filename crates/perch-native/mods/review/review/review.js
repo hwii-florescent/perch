@@ -665,7 +665,7 @@ function placementLabel(comment, diff) {
         return "Anchor metadata needs review";
     // A file listed without its patch has no revision of its own until it is read.
     if (diff.files.some((file) => file.deferred && filePathForSide(file, comment.side) === comment.path))
-        return "Loading…";
+        return "Shown when its file is read";
     const revision = sourceRevisionFor(diff, comment.path, comment.side);
     if (!revision)
         return "Source revision unavailable";

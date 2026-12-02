@@ -170,7 +170,7 @@ fn spawn_git_diff(
                 for file in diff
                     .files
                     .iter()
-                    .filter(|file| !file.deferred && !file.too_large)
+                    .filter(|file| !file.deferred && !file.too_large && !file.is_binary)
                 {
                     if let Some(path) = file.old_path.as_deref() {
                         if let Ok(source) = app

@@ -430,6 +430,16 @@ describe("a comparison too large to read whole", () => {
     expect(paths.slice(0, 6).map((path) => store.loadDiffFile("workspace-test", path)).every(Boolean)).toBe(true);
   });
 
+  it("reads no listed file after a switch to another comparison failed", () => {
+    const store = useWorkspaceGitReviewStore.getState();
+    const whole = store.loadDiff("workspace-test", { kind: "compare", base: "origin/main" });
+    handleGitReviewMessage({ type: "git.diff.result", requestId: whole!, ...listed([{ oldPath: "a.ts", newPath: "a.ts", status: "modified", hunks: [], isBinary: false, deferred: true }]) } as never);
+    const failed = store.loadDiff("workspace-test", { kind: "compare", base: "nope" });
+    handleGitReviewMessage({ type: "error", requestId: failed!, code: "git_command_failed", message: "fatal: bad revision 'nope'" });
+    expect(useWorkspaceGitReviewStore.getState().workspaces["workspace-test"]!.diff!.files[0]!.deferred).toBe(true);
+    expect(store.loadDiffFile("workspace-test", "a.ts")).toBeNull();
+  });
+
   it("says a whole comparison's failure in plain words, never Git's", () => {
     const store = useWorkspaceGitReviewStore.getState();
     const whole = store.loadDiff("workspace-test", { kind: "compare", base: "nope" });

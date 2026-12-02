@@ -84,6 +84,8 @@ function ImageSide({ label, url, exists, bytes }: { label: string; url: string |
 /** A changed picture's before and after, side by side. */
 function ImagePair({ workspaceId, diff, file, local }: { workspaceId: string; diff: GitDiffSnapshot; file: GitDiffFile; local: boolean }) {
   // Versioned by the side's revision (else the comparison's and its size), so a picture changed again is read again.
+  // ponytail: a binary side has no revision of its own, so one re-exported at the same size in a comparison whose
+  // other changes are also binary keeps its old picture until the comparison changes; a blob id per side would fix it.
   const url = (path: string | undefined, side: "old" | "new", bytes?: number) => {
     if (!local || !path) return null;
     const version = diff.sourceRevisions?.[`${path}:${side}`] ?? `${diff.sourceRevision ?? ""}:${bytes ?? ""}`;

@@ -3259,6 +3259,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn unified_parser_preserves_no_hunk_paths_spaces_and_quoted_utf8() {
         for metadata in [
             "old mode 100644\nnew mode 100755\n",

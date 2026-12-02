@@ -433,7 +433,10 @@ impl GitReviewStore {
             .values()
             .filter(|p| p.kind == Kind::DiffFile && p.workspace == id)
             .count();
+        // Only a listing shown as the answer to the last comparison asked for: after a failed switch the old one stays
+        // on screen, and its files are not read against the comparison that failed.
         if !ready
+            || state.diff_state != LoadState::Ready
             || !file.deferred
             || state.file_loads.contains(path)
             || reading >= MAX_FILE_READS
@@ -1725,6 +1728,14 @@ mod tests {
         assert!((0..MAX_FILE_READS).all(|i| store
             .load_diff_file(WS, &format!("{i}.rs"), true, &mut vec![])
             .is_some()));
+
+        // After a switch to another comparison failed, the listing still shown is not read against it.
+        let mut out = vec![];
+        store.load_diff(WS, DiffTarget::Head, None, true, false, 3, true, &mut out);
+        let (failed, _) = sent(&out, "git.diff");
+        store.on_answer(failed, Err("fatal: bad revision".into()), true, &mut vec![]);
+        assert!(state(&store).diff.is_some());
+        assert_eq!(store.load_diff_file(WS, "0.rs", true, &mut vec![]), None);
     }
 
     #[test]

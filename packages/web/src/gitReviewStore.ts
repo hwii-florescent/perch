@@ -350,9 +350,10 @@ export const useWorkspaceGitReviewStore = create<GitReviewStoreState>((set, get)
     const loads = fileLoads.get(workspaceId) ?? new Set<string>();
     // While a new listing is on its way, a file is read against that one, once it is shown.
     const reading = [...pendingRequests.values()].filter((pending) => pending.kind === "diffFile" && pending.workspaceId === workspaceId).length;
-    if (!lastDiff || !file?.deferred || loads.has(path) || reading >= MAX_FILE_READS || latestRequestByKey.has(requestKey("diff", workspaceId))) return null;
-    loads.add(path);
-    fileLoads.set(workspaceId, loads);
+    // Only a listing shown as the answer to the last comparison asked for: after a failed switch the old one stays
+    // on screen, and its files are not read against the comparison that failed.
+    const shown = get().workspaces[workspaceId]?.diffState === "ready";
+    if (!lastDiff || !shown || !file?.deferred || loads.has(path) || reading >= MAX_FILE_READS || latestRequestByKey.has(requestKey("diff", workspaceId))) return null;
     const requestId = newRequestId();
     const message = withHost({
       type: "git.diff" as const,
@@ -365,7 +366,13 @@ export const useWorkspaceGitReviewStore = create<GitReviewStoreState>((set, get)
       path,
       ...(file.oldPath && file.oldPath !== path ? { oldPath: file.oldPath } : {}),
     }, hostForWorkspace(workspaceId));
-    return begin(workspaceId, "diffFile", message, undefined, { path, generation: diffGeneration.get(workspaceId) ?? 0 });
+    const sent = begin(workspaceId, "diffFile", message, undefined, { path, generation: diffGeneration.get(workspaceId) ?? 0 });
+    // A read that could not be sent (no connection) is asked for again.
+    if (sent) {
+      loads.add(path);
+      fileLoads.set(workspaceId, loads);
+    }
+    return sent;
   },
 
   listComments: (workspaceId) => {
