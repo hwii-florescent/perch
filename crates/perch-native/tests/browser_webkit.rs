@@ -952,6 +952,13 @@ mod probe {
                             "a very large page is read in part and says there is more",
                             rules::unread(&large) && large_nodes.len() > 1000 && more && text.len() > 100_000,
                         );
+                        run!("document.getElementById('probe').insertAdjacentHTML('beforeend', '<button>Submit it all</button>')");
+                        let controls = rules::check_answer(&ask!("snapshot", script(json!({ "verb": "snapshot", "interactive": true }), Some(&doc)).unwrap())).unwrap();
+                        check(
+                            "the controls of a very large page are all read",
+                            !rules::unread(&controls)
+                                && rules::check_snapshot(&controls).unwrap().iter().any(|node| node.name == "Submit it all"),
+                        );
                         run!("document.getElementById('probe').remove()");
                         // Shift+Tab with no focus of the agent's yet goes to the last element, as a browser's does.
                         let listen = "(document.addEventListener('focus', (e) => { window.__focused = e.target.localName; }, true), JSON.stringify({ ok: true }))";

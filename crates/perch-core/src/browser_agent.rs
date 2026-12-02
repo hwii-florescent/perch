@@ -482,20 +482,17 @@ fn at_address(wanted: &str, actual: &str) -> bool {
     if !wanted.starts_with('/') {
         return same_address(wanted, actual);
     }
-    let shown = redact_url(actual);
-    let Some((_, _, rest)) = split_url(&shown) else {
-        return false;
+    // Both as a read shows them, like a whole address.
+    let shown = |url: &str| {
+        let url = redact_url(url);
+        let (_, _, rest) = split_url(&url)?;
+        let rest = format!("/{}", rest.strip_prefix('/').unwrap_or(rest));
+        Some(match rest.split_once('?') {
+            Some((path, _)) if !wanted.contains('?') => path.to_string(),
+            _ => rest,
+        })
     };
-    let rest = if rest.starts_with('/') {
-        rest.to_string()
-    } else {
-        format!("/{rest}")
-    };
-    let rest = match rest.split_once('?') {
-        Some((path, _)) if !wanted.contains('?') => path.to_string(),
-        _ => rest,
-    };
-    wanted == rest
+    shown(&format!("http://page{wanted}")).is_some_and(|wanted| shown(actual) == Some(wanted))
 }
 
 impl Request {
@@ -1337,6 +1334,8 @@ pub fn script_for(request: &Request, doc: Option<&str>) -> Option<String> {
             "verb": "snapshot",
             "within": request.within,
             "depth": request.depth,
+            // `--find` looks in everything, so there a page past the bound is one read in part.
+            "interactive": request.interactive && request.find.is_none(),
         }),
         Verb::Text => json!({ "verb": "text", "within": request.within }),
         // The box pictured (an element's, else the viewport) and how many frames of another origin it shows.
@@ -1628,6 +1627,8 @@ pub struct Node {
     pub raw_name: String,
     pub name: String,
     pub value: Option<String>,
+    /// The page has more of its name or value than it sent.
+    pub clipped: bool,
     pub states: Vec<String>,
     pub bounds: Option<[i64; 4]>,
     pub depth: u32,
@@ -1756,7 +1757,10 @@ pub fn check_snapshot(answer: &Answer) -> Result<Vec<Node>, Refusal> {
             states.push("secret".into());
         }
         inside_secret = secret.then_some(node.depth);
+        // As the page script's `clip` leaves it.
+        let clipped = |text: &str| text.ends_with('…') && text.encode_utf16().count() == 200;
         nodes.push(Node {
+            clipped: clipped(&node.name) || (!secret && node.value.as_deref().is_some_and(clipped)),
             reference: node.reference,
             role: node.role,
             name: clip(&redact_urls_in(&node.name), 300),
@@ -2026,6 +2030,11 @@ impl Reply<'_> {
             Some(within) => next(&format!(" --within {within} --full")),
             None => next(" --full"),
         };
+        let within = request
+            .within
+            .as_ref()
+            .map(|within| format!(" --within {within}"))
+            .unwrap_or_default();
         let content = |name: &str, value: Value| {
             let mut out = json!({ "title": self.title, "url": redact_url(self.url) });
             out[name] = value;
@@ -2112,13 +2121,30 @@ impl Reply<'_> {
                 None,
             ),
         };
-        let cut = (!shown.left.is_empty() || unread).then(|| Cut {
+        // Words past what the page sends of a long name or value were not looked in.
+        let long = request.find.as_ref().map_or(0, |text| {
+            let text = text.to_lowercase();
+            let holds = |said: &str| said.to_lowercase().contains(&text);
+            nodes
+                .iter()
+                .filter(|node| {
+                    node.clipped && (!request.interactive || node.kind() == Kind::Control)
+                })
+                .filter(|node| !holds(&node.name) && !node.value.as_deref().is_some_and(holds))
+                .count()
+        });
+        let mut left = shown.left.clone();
+        if long > 0 {
+            left.insert("long texts past their first 200 characters", long);
+        }
+        let cut = (!left.is_empty() || unread).then(|| Cut {
             next: match shown.within {
                 Some(at) => next(&format!(" --within {}", nodes[at].reference)),
-                None if shown.left.is_empty() => self.narrower(request),
-                None => full(),
+                None if !shown.left.is_empty() => full(),
+                None if unread => self.narrower(request),
+                None => format!("perch browser text --page {}{} --full", self.page, within),
             },
-            left: shown.left.clone(),
+            left,
             unread,
         });
         let intro = match held {
@@ -2373,7 +2399,7 @@ pub struct Effects {
     pub new_document: bool,
     pub downloads: u64,
     pub console_errors: u64,
-    /// The page was still loading after [`SETTLE`].
+    /// The page was still loading when it was last looked at.
     pub unsettled: bool,
     /// Snapshot lines gone and new since this run's last snapshot of the same document; `None` without one.
     pub lines: Option<(Vec<String>, Vec<String>)>,
@@ -2433,7 +2459,7 @@ impl Effects {
             ));
         }
         if self.unsettled {
-            out.push("The page was still loading after 1 second.".into());
+            out.push("The page was still loading.".into());
         }
         match &self.lines {
             Some((gone, new)) if gone.is_empty() && new.is_empty() => {
@@ -2946,6 +2972,7 @@ mod tests {
             role: role.into(),
             raw_name: name.into(),
             name: name.into(),
+            clipped: false,
             value: None,
             states: vec![],
             bounds: None,
@@ -3072,6 +3099,39 @@ mod tests {
             .unwrap()
             .contains("No element's name or value holds that text."));
         assert!(shown.is_empty());
+        // A long text is sent only in part, so not finding something is not its absence.
+        let long = format!("{}…", "x".repeat(199));
+        let sent = check_answer(
+            &json!({ "ok": true, "doc": "d1", "url": "http://localhost/", "nodes": [
+            { "ref": "e1", "role": "text", "name": long, "depth": 0 },
+            { "ref": "e2", "role": "text", "name": "Loading…", "depth": 0 },
+        ] }),
+        )
+        .unwrap();
+        let nodes = check_snapshot(&sent).unwrap();
+        for (find, whole) in [("refund", false), ("xxx", true)] {
+            let request = snapshot_of(json!({ "find": find, "json": true, "within": "e9" }));
+            let (out, _, _) = reply().snapshot(&request, &nodes, false, None);
+            assert_eq!(out["complete"], whole, "{find}");
+            if !whole {
+                assert_eq!(
+                    out["leftOut"],
+                    json!({ "long texts past their first 200 characters": 1 })
+                );
+                assert_eq!(
+                    out["next"],
+                    "perch browser text --page p0a1b2c3d --within e9 --full"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_wait_for_a_path_takes_a_secret_in_it_as_a_read_shows_it() {
+        let at = "http://localhost:3000/items?key=5&id=7";
+        assert!(at_address("/items?key=5&id=7", at));
+        assert!(at_address("/items", at));
+        assert!(!at_address("/items?key=5&id=8", at));
     }
 
     #[test]
@@ -3167,6 +3227,7 @@ mod tests {
             ("/orders", true),
             ("/orders?id=7", true),
             ("/orders?id=8", false),
+            ("/items?key=5", false),
             ("/order", false),
             ("http://localhost:3000/orders?id=7", true),
             ("http://localhost:3000/orders", false),

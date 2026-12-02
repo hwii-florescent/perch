@@ -9,7 +9,7 @@
 // ref from an earlier one answers `navigated`.
 //
 // The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network", doc?, within?,
-// depth?, element?, whole?, until? } (`until`: one look of a wait, `until_script`), { verb: "where" },
+// depth?, interactive?, element?, whole?, until? } (`until`: one look of a wait, `until_script`), { verb: "where" },
 // { verb: "act", action, ref?, said?, ... } (`action_script`), or
 // for the person's own Design mode picker (`browser_notes::picker_script`, never an agent's verb)
 // { verb: "point", x, y } | { verb: "focusable", element?, back? } | { verb: "details", element }.
@@ -78,6 +78,11 @@
   };
 
   const SKIP = new Set(["script", "style", "noscript", "template", "head", "meta", "link", "title", "base"]);
+  // What `--interactive` lists (the core's `Kind::Control`).
+  const INTERACTIVE = new Set([
+    "link", "button", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option",
+    "slider", "spinbutton", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "treeitem",
+  ]);
   // Roles whose name is their text: the text is said once, in the name, not again as text lines.
   const FROM_CONTENT = new Set([
     "link", "button", "heading", "option", "cell", "columnheader", "rowheader", "menuitem",
@@ -271,11 +276,15 @@
     const nodes = [];
     let seen = 0;
     const limit = Number.isInteger(request.depth) ? request.depth : Infinity;
+    // For `--interactive` the rest only says which control is which: past the bound, controls alone are still read.
+    const flat = request.interactive === true;
+    const most = flat ? 2 * MAX_NODES : MAX_NODES;
+    const room = (role) => nodes.length < MAX_NODES || (flat && INTERACTIVE.has(role));
     // `visible`: the parent's computed visibility, which a text node shows by.
     function visit(node, depth, quiet, visible) {
-      if (++seen > MAX_VISITED || nodes.length >= MAX_NODES) return false;
+      if (++seen > MAX_VISITED || nodes.length >= most) return false;
       if (node.nodeType === 3) {
-        if (quiet || depth >= limit || !visible) return true;
+        if (quiet || depth >= limit || !visible || !room("text")) return true;
         const text = clip(node.data);
         if (text) nodes.push({ ref: refOf(node), role: "text", name: text, depth });
         return true;
@@ -292,7 +301,7 @@
         const shown = style.visibility === "visible";
         inside = shown;
         if (role && role !== "none" && role !== "generic" && shown) {
-          if (depth < limit) {
+          if (depth < limit && room(role)) {
             const entry = { ref: refOf(node), role, name: nameOf(node, role), states: statesOf(node, role),
               box: box(node), depth };
             const value = valueOf(node, role);

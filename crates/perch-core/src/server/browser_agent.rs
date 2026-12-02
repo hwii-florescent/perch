@@ -76,10 +76,12 @@ struct Seen {
     last: Option<(String, Vec<String>)>,
     /// Every ref it was shown of this document, by any read, and how that ref last read.
     shown: HashMap<String, Said>,
+    /// The ones before those, once there were `SHOWN_MAX`.
+    older: HashMap<String, Said>,
     at: u64,
 }
 
-/// Most refs remembered of one document; past it only the newest read's are.
+/// Once this many refs of one document are remembered, the next ones start anew and the ones before those go.
 const SHOWN_MAX: usize = 50_000;
 
 /// Most remembered snapshots; the oldest goes first.
@@ -520,7 +522,11 @@ impl Registry {
     fn seen_ref(&self, run: &str, page: &str, reference: &str) -> Option<(String, Said)> {
         let inner = self.0.lock().unwrap();
         let seen = inner.seen.get(&(run.to_string(), page.to_string()))?;
-        Some((seen.doc.clone(), seen.shown.get(reference)?.clone()))
+        let said = seen
+            .shown
+            .get(reference)
+            .or_else(|| seen.older.get(reference))?;
+        Some((seen.doc.clone(), said.clone()))
     }
 
     /// This run's last snapshot of `page`, when it was of the same document taken with the same options.
@@ -660,13 +666,17 @@ impl Registry {
         let mut seen = inner
             .seen
             .remove(&key)
-            .filter(|seen| seen.doc == doc && seen.shown.len() < SHOWN_MAX)
+            .filter(|seen| seen.doc == doc)
             .unwrap_or_else(|| Seen {
                 doc: doc.to_string(),
                 last: None,
                 shown: HashMap::new(),
+                older: HashMap::new(),
                 at: 0,
             });
+        if seen.shown.len() >= SHOWN_MAX {
+            seen.older = std::mem::take(&mut seen.shown);
+        }
         if let Some((options, lines)) = last {
             let size: usize = lines.iter().map(String::len).sum();
             seen.last = (size <= rules::KEPT_MAX).then_some((options, lines));
@@ -1213,6 +1223,11 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     )?;
     // Told only once every check passed: the person's windows never show a read the core refused.
     activity(ctx, identity, &target.page, verb);
+    let mut value = value;
+    // An older core would leave these out without a word; the CLI tells by this.
+    if request.find.is_some() || request.errors || request.full {
+        value["narrowed"] = json!(true);
+    }
     Ok(value)
 }
 
@@ -1374,8 +1389,14 @@ async fn act(
     // What holds before the action proves nothing after it. A page that goes somewhere is not asked: there only what it
     // shows once it moved counts.
     let mut already = false;
+    // Sent to the very address it is at, with a fragment, a page goes nowhere.
+    let stays = verb == Verb::Goto
+        && before.url.contains('#')
+        && request.url.as_deref() == Some(before.url.as_str());
+    let moves =
+        |condition: &Condition| !stays && (verb.navigates() || *condition == Condition::Load);
     if let Some((condition, about)) = &expected {
-        if !verb.navigates() && !blank && **condition != Condition::Load {
+        if !moves(condition) && !blank {
             match look(
                 ctx,
                 target,
@@ -1478,14 +1499,13 @@ async fn act(
     };
     let mut outcome = None;
     if let Some((condition, about)) = &expected {
-        let moved = verb.navigates() || **condition == Condition::Load;
         outcome = Some(if already {
             Expected::AlreadyTrue
         } else {
             let wait = Wait {
                 condition,
                 about: about.as_ref(),
-                since: moved.then_some(&before),
+                since: moves(condition).then_some(&before),
                 timeout: request.wait_for(),
                 stops,
             };
@@ -1556,7 +1576,8 @@ struct Wait<'a> {
 
 /// Looks until the condition holds (`None`) or its time is up (why it was not seen). An error ends it at once: a Stop, or
 /// a page that is gone. A page that is loading, does not answer, or passes through a site without a grant is looked at
-/// again; nothing is read there.
+/// again; nothing is read there. A window that for a second has no Allow for the very site consent was checked for ends
+/// it: nothing in a wait asks the person again.
 async fn watch(
     ctx: &Ctx<'_>,
     identity: &AgentIdentity,
@@ -1570,6 +1591,13 @@ async fn watch(
         ctx.host.run_live(&identity.incarnation)
             && ctx.consent.table.stops(&identity.incarnation) == wait.stops
     };
+    let here = || {
+        let now = ctx
+            .registry
+            .target(&identity.workspace_id, Some(&target.page), false);
+        now.is_ok_and(|now| rules::origin(&now.url) == rules::origin(&target.url))
+    };
+    let mut lacking = None;
     loop {
         let left = until.saturating_duration_since(tokio::time::Instant::now());
         // A look is given a second even at the end, so a short wait still looks once.
@@ -1614,7 +1642,9 @@ async fn watch(
             Err(refusal) => return Err(refusal),
         };
         let now = tokio::time::Instant::now();
-        if now >= until {
+        lacking = (why.code == "no_window_grant" && here()).then(|| lacking.unwrap_or(now));
+        let lacks = lacking.is_some_and(|since| now - since >= Duration::from_secs(1));
+        if now >= until || lacks {
             return Ok(Some(why));
         }
         let pause = if now - started < Duration::from_secs(5) {
@@ -1848,7 +1878,18 @@ async fn open(
             ctx.registry.retell(&key, told.clone());
             activity(ctx, identity, &page, Verb::Open);
         };
-        return act(ctx, identity, &goto, Verb::Goto, &target, &done).await;
+        // Which page it was is Perch's choice, so a refusal names it.
+        return act(ctx, identity, &goto, Verb::Goto, &target, &done)
+            .await
+            .map_err(|refusal| Refusal {
+                message: format!("in page {page}, opened before: {}", refusal.message),
+                next: Some(
+                    refusal.next.clone().unwrap_or_else(|| {
+                        rules::next_for(refusal.code, Some(&page), refusal.sent)
+                    }),
+                ),
+                ..refusal
+            });
     }
     // Each window that acts learns the address before the tab appears, so it makes the page there, in its own
     // store; an older window is never told. Each says whether it will: when every one that answers will not (the
@@ -3148,10 +3189,14 @@ mod tests {
                 .unwrap()
                 .unwrap();
         }
-        fx.run(json!({ "verb": "open", "url": "http://localhost:3000/c" }))
+        let refused = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/c" }))
             .await
             .unwrap()
             .unwrap_err();
+        // Perch chose the page, so it says which.
+        let page = rules::page_id(&fx.host.added.lock().unwrap()[0]);
+        assert!(refused.message.contains(&page), "{}", refused.message);
         let (b, mut told) = crate::ws_outbox::channel();
         fx.registry.report("B", &b, Vec::new());
         let mut urls = Vec::new();
@@ -3952,6 +3997,82 @@ mod tests {
         fx.consent.table.stop(None);
         let refused = waiting.await.unwrap().unwrap_err();
         assert_eq!(refused.code, "stopped");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_ends_when_its_window_has_no_allow_for_the_page() {
+        let (fx, _heard, sent) = fixture(true);
+        window(fx.registry.clone(), sent, |_, _| {
+            Err("no_window_grant".into())
+        });
+        let began = tokio::time::Instant::now();
+        let refused = fx
+            .run(json!({ "verb": "wait", "until": { "text": "Done" }, "timeout": 120_000 }))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.code, "no_window_grant");
+        assert!(began.elapsed() < std::time::Duration::from_secs(3));
+        assert!(
+            fx.consent.table.grants("run").is_empty(),
+            "the next try asks the person again"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_goto_to_the_hash_route_the_page_is_at_needs_no_move() {
+        const AT: &str = "http://localhost:3000/#/orders";
+        for (to, want) in [
+            (AT, "already_true"),
+            ("http://localhost:3000/#/cart", "not_met"),
+        ] {
+            let (fx, _heard, sent) = fixture(true);
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            window(fx.registry.clone(), sent, move |verb, frame| match verb {
+                "where" => Ok(place("d1", AT, "Shop")),
+                "text" => looks("d1", AT, |_, _| true, &count, frame),
+                "goto" => Ok(json!({ "ok": true, "before": place("d1", AT, "Shop") })),
+                _ => Err("bad_request".into()),
+            });
+            let out = fx
+                .run(json!({ "verb": "goto", "url": to, "expect": { "text": "Orders" }, "timeout": 1000 }))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(out["expect"], want, "{to}");
+        }
+    }
+
+    #[test]
+    fn refs_just_shown_outlast_the_bound_on_how_many_are_remembered() {
+        let registry = Registry::default();
+        let said = |i: usize| {
+            let name = i.to_string();
+            let role = "button".to_string();
+            (format!("e{i}"), Said { role, name })
+        };
+        let last = Some(("false||0".to_string(), vec!["e1".to_string()]));
+        registry.remember("run", "p", "d1", last, (0..SHOWN_MAX).map(said));
+        registry.remember("run", "p", "d1", None, [said(SHOWN_MAX)]);
+        for i in [0, SHOWN_MAX - 1, SHOWN_MAX] {
+            assert!(registry.seen_ref("run", "p", &format!("e{i}")).is_some());
+        }
+        assert!(
+            registry.seen("run", "p").is_some(),
+            "what changes compare with stays"
+        );
+        registry.remember(
+            "run",
+            "p",
+            "d1",
+            None,
+            (SHOWN_MAX + 1..2 * SHOWN_MAX).map(said),
+        );
+        registry.remember("run", "p", "d1", None, [said(2 * SHOWN_MAX)]);
+        assert!(
+            registry.seen_ref("run", "p", "e0").is_none(),
+            "and they stay bounded"
+        );
     }
 
     #[tokio::test(start_paused = true)]

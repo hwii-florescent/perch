@@ -287,6 +287,14 @@ fn not_expected(asked: bool, answer: &Value) -> Result<(), String> {
     }
 }
 
+/// A core from before `--find`, `--full` and `--errors` reads everything and says nothing of them.
+fn not_narrowed(asked: bool, answer: &Value) -> Result<(), String> {
+    if asked && answer["narrowed"] != json!(true) {
+        return Err("this Perch is older than --find, --full and --errors, so that is the whole read, not what you asked for: update Perch".into());
+    }
+    Ok(())
+}
+
 /// The answer, or the refusal it is.
 fn read_answer(route: &str, status: u16, answer: Value) -> Result<Value, String> {
     if route.starts_with("browser") && older_than_browser(status, &answer) {
@@ -2235,6 +2243,8 @@ fn browser(args: &[String]) -> Result<(), String> {
         "browser"
     };
     let expects = body["expect"].is_object();
+    let narrows =
+        body["find"].is_string() || body["full"] == json!(true) || body["errors"] == json!(true);
     let (status, answer) = ask_status(route, body)?;
     if let Some(refusal) = browser_refusal_json(status, &answer).filter(|_| as_json) {
         println!("{refusal}");
@@ -2264,6 +2274,7 @@ fn browser(args: &[String]) -> Result<(), String> {
     } else {
         print!("{}", answer["text"].as_str().unwrap_or_default());
     }
+    not_narrowed(narrows, &answer)?;
     not_expected(expects, &answer)
 }
 
@@ -3508,6 +3519,9 @@ mod tests {
             .unwrap_err()
             .contains("older than --expect"));
         assert_eq!(not_expected(false, &json!({ "text": "Done" })), Ok(()));
+        assert!(not_narrowed(true, &json!({ "text": "all" })).is_err());
+        assert_eq!(not_narrowed(true, &json!({ "narrowed": true })), Ok(()));
+        assert_eq!(not_narrowed(false, &json!({ "text": "all" })), Ok(()));
         assert!(older_browser_verb(
             "wait",
             "say what to wait for: perch browser wait --shown".into()

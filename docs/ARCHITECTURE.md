@@ -1082,8 +1082,8 @@ isolated content world `perch-agent`, which the page can neither see nor call. A
 `browser.own-scripts.v1` (the native one) runs only the page script it ships: the core sends it the verb and the
 script's JSON call (`args.call`), never code, and it refuses `bad_request` a call that does not fit the verb; a page with no live view answers
 `page_not_shown` and no view is made for it. The script never reads cookies, storage or secret fields' values, and
-the core drops them again. A read shows about 20,000 characters and is cut and marked past that, never refused for its
-size: `complete: false`, what was left out by kind and the next command. A cut `snapshot` shows the focused control, an
+the core drops them again. A `snapshot` or `text` shows about 20,000 characters and is cut and marked past that, never
+refused for its size (`console` and `network` print all that was kept, up to 256 KiB): `complete: false`, what was left out by kind and the next command. A cut `snapshot` shows the focused control, an
 open dialog, the controls and headings, then the rest while there is room; `--find` keeps matches with their row, and
 `--full` writes the whole to `~/.perch/browser-reads/` (this user only, 24 h). Links are
 redacted, and everything is wrapped in the shared untrusted envelope (`untrusted.rs`, which computer use reuses).
