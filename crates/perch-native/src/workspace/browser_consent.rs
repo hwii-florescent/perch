@@ -748,14 +748,11 @@ impl Workspace {
             return None;
         }
         // This window's own grants first: nothing acts on its pages from here on, whatever the core hears.
+        let projects = !self.consent.projects.is_empty();
         self.consent.given.clear();
         self.consent.projects.clear();
         if !self.consent.linked {
             return Some(Err(format!("{UNREACHABLE}.")));
-        }
-        // Grants and cards come only from a core that speaks `agent.consent.v1`: with none, nothing to stop.
-        if self.consent.grants.is_empty() && self.consent.cards.is_empty() {
-            return Some(Err("No agent may use pages now.".into()));
         }
         let every: Vec<String> = self
             .consent
@@ -764,7 +761,11 @@ impl Workspace {
             .map(|g| g.session_id.clone())
             .collect();
         self.consent.stopped.extend(every);
+        // The core hears it whatever is listed here: a Project's answer, given in any window, outlives the runs that used it.
         self.send_to_core(crate::client::consent_revoke_frame(None), cx);
+        if !projects && self.consent.grants.is_empty() && self.consent.cards.is_empty() {
+            return Some(Err("No agent may use pages now.".into()));
+        }
         Some(Ok(()))
     }
 

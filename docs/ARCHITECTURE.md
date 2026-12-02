@@ -1193,7 +1193,7 @@ parked page's scripts cannot take the window's keyboard: WebKit's own switch). T
 tab is added and before the window makes the view, so a Stop while `open` waits opens nothing; one that comes before the
 page is live takes the tab out again and answers `stopped`, `sent: unknown`, as for any command that was already sent
 when the Stop came. A run opens one page at a time, so opens at once keep to the cap. `close` asks every window that has
-the page whether the person uses it there. When
+the page whether the person uses it there; a window that does not answer in time (it hangs, or went) does not keep it. When
 its tab leaves every strip the page ends, so nothing runs that the person cannot find. A page the person opened still
 gets its view when it is first shown. Off screen, the view is parked past the window's edge and not hidden, with WebKit's
 occlusion check off for it, because WebKit slows a hidden page's timers to about one a second and stops its animation
@@ -1214,7 +1214,7 @@ gives the sessions it lists in that Project the same grant (`admit`) and so chec
 card that only another window shows is answered there, and a page that only another window has asks once more there: no
 window acts on an answer it did not see the person give, whatever the core says (as for every Allow). It never covers
 an upload, another site, a site's pictures or another Project. It ends when the window that gave it goes or loses its
-link, on Stop for any run of the Project, and by "Ask again" in Settings > General > Browser (`agent.consent.revoke` with
+link, on Stop for any run of the Project or for all (also with none left), and by "Ask again" in Settings > General > Browser (`agent.consent.revoke` with
 `projectId`), with every grant it gave. Computer use asks through the same table and cards; this answer is for local pages
 only, and an app's "for this Project" answer would be another `Allowed` there, not a second store.
 

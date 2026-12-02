@@ -1,13 +1,19 @@
 ---
 phase: 10B
 title: "Pages nobody is watching"
-status: pending
+status: done
 priority: P2
 effort: "6 to 9 days"
 dependencies: [10A]
 ---
 
 # Phase 10B: Pages nobody is watching
+
+Status: done, reviewed by pi (REQUEST_CHANGES, round 3), 2026-12-02. After round 3 two of its findings were fixed and tested,
+not reviewed again: Stop for all runs reaches the core with no run left, and a page with a very long title or address still
+counts. Open: the live run with the signed app (steps under Validation). Kept on purpose, each described in ARCHITECTURE: a
+Stop pressed in another window just after the tab was added cannot unsend the page's first request; a page only another
+window has asks again there (step 4: each window checks its own answer); `close` ends a page whose window does not answer.
 
 An agent can test a local app while the person works elsewhere: its page runs as a background tab, the person allows a
 Project's local pages once, and each test can start clean. Approved in DECISIONS 2026-12-02, which changes two rules of
@@ -82,7 +88,7 @@ so too (`research-ai-use.md`, "What Perch should take").
 
 ## Validation
 
-- `cargo test -p perch-core browser_agent agent_consent`: the third answer covers local pages of that Project only, ends
+- `cargo test -p perch-core --lib -- browser_agent agent_consent`: the third answer covers local pages of that Project only, ends
   with Stop and with the window, and never an upload, another site or another Project; `close` refuses other pages;
   `--fresh` keys.
 - `cargo test -p perch-native --lib browser`: an agent's `open` makes one view without showing it; a verb on a person's

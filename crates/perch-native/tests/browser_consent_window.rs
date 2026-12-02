@@ -579,6 +579,13 @@ fn main() {
         "nothing loads once the Allow is gone"
     );
 
+    // Stop reaches the core with no run and no card left: a Project's answer there outlives them.
+    rig.hear(json!({"type": "agent.consent.grants", "grants": []}));
+    rig.sent();
+    let _ = rig.ws(|ws, window, cx| ws.run_key("agent.consent.stop", None, window, cx));
+    let stop = json!({"type": "agent.consent.revoke", "sessionId": null});
+    assert!(rig.sent().contains(&stop));
+
     let _ = std::fs::remove_dir_all(&scratch);
     println!("browser_consent_window: ok");
 }

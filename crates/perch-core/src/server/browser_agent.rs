@@ -163,11 +163,11 @@ struct Target {
 }
 
 impl Target {
-    fn of(conn: &String, window: &Window, page: &Page) -> Self {
+    fn of(conn: &str, window: &Window, page: &Page) -> Self {
         Target {
             page: page.id.clone(),
             key: page.report.key.clone(),
-            window: conn.clone(),
+            window: conn.into(),
             url: page.report.url.clone(),
             title: page.report.title.clone(),
             on_screen: page.report.on_screen,
@@ -199,15 +199,21 @@ fn window_name(conn: &str) -> String {
     conn.chars().take(8).collect()
 }
 
-/// A report a window may make: bounded fields, a workspace, and an address.
-fn acceptable(report: &BrowserPageReport) -> bool {
-    !report.key.is_empty()
+/// A report a window may make: bounded fields, a workspace, and an address. What the page itself makes too long is cut,
+/// not refused: a page that went unreported would count no more among its run's.
+fn acceptable(mut report: BrowserPageReport) -> Option<BrowserPageReport> {
+    if report.title.len() > 4096 {
+        report.title = report.title.chars().take(1000).collect();
+    }
+    if report.url.len() > 8192 {
+        report.url = format!("{}/", rules::origin(&report.url)?);
+    }
+    let fits = !report.key.is_empty()
         && report.key.len() <= 4096
         && !report.workspace_id.is_empty()
         && report.workspace_id.len() <= 200
-        && !report.url.is_empty()
-        && report.url.len() <= 8192
-        && report.title.len() <= 4096
+        && !report.url.is_empty();
+    fits.then_some(report)
 }
 
 impl Registry {
@@ -238,7 +244,7 @@ impl Registry {
     ) {
         let pages: Vec<Page> = pages
             .into_iter()
-            .filter(acceptable)
+            .filter_map(acceptable)
             .take(rules::MAX_PAGES)
             .map(|mut report| {
                 // A title is page content: an address in it is redacted like any other.
@@ -468,7 +474,7 @@ impl Registry {
     /// The page with `key` in every window that has it.
     fn everywhere(&self, key: &str) -> Vec<Target> {
         let inner = self.0.lock().unwrap();
-        let of = |(conn, window): (_, &Window)| {
+        let of = |(conn, window): (&String, &Window)| {
             let page = window.pages.iter().find(|p| p.report.key == key)?;
             Some(Target::of(conn, window, page))
         };
@@ -3455,6 +3461,22 @@ mod tests {
             rules::is_fresh_key(&key) && rules::is_agent_key(&key, "w1"),
             "{key}"
         );
+    }
+
+    #[test]
+    fn a_page_with_a_very_long_title_or_address_still_counts() {
+        let registry = Registry::default();
+        let (out, _sent) = crate::ws_outbox::channel();
+        let key = "w1\n\0browser\nblank:agent-0a1b2c3d";
+        let long = format!("http://localhost:3000/?q={}", "a".repeat(9000));
+        let mut page = report(key, "w1", &long, true, None);
+        page.title = "é".repeat(4096);
+        registry.report("A", &out, vec![page]);
+        let target = registry
+            .target("w1", Some(&rules::page_id(key)), false)
+            .unwrap();
+        assert_eq!(target.url, "http://localhost:3000/");
+        assert_eq!(target.title.chars().count(), 1000);
     }
 
     #[tokio::test(start_paused = true)]

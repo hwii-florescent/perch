@@ -114,7 +114,7 @@ These approved decisions or contracts would change. Each needs the owner's yes b
 ## Consent model
 
 The core decides; phase 2 holds the detail. A grant belongs to one agent run (the token's incarnation) and ends when
-the run ends. One exception is approved and not built yet (phase 10B): the card's third answer allows a Project's local
+the run ends. One exception (phase 10B): the card's third answer allows a Project's local
 pages to every run of that Project until Perch quits. "Loopback" means `localhost`, `*.localhost`, `127.0.0.0/8` and `::1`.
 
 | What the agent does | Loopback page of its own workspace | Any other origin |
@@ -183,7 +183,7 @@ agent, with Stop, which revokes that run's grants at once.
 | 8 | [Everyday browser and profiles](phase-08-everyday-browser-and-profiles.md) | 24h | 2 for profiles; slices otherwise independent | D7 | done |
 | 9 | [Docs and decisions](phase-09-docs-and-decisions.md) | 4h | each phase | none | pending |
 | 10A | [Waits, small reads and one error shape](phase-10a-waits-small-reads-errors.md) | 5 to 7 days | 2, 3 | none | done (2026-12-02) |
-| 10B | [Pages nobody is watching](phase-10b-background-pages.md) | 6 to 9 days | 10A | none | pending |
+| 10B | [Pages nobody is watching](phase-10b-background-pages.md) | 6 to 9 days | 10A | none | done (2026-12-02) |
 | 10C | [Real input and dialogs](phase-10c-real-input-and-dialogs.md) | 1 day, then 5 to 7 | 10A | its own spike | pending |
 | 10D | [Local pages: requests, frames and styles](phase-10d-requests-frames-styles.md) | 5 to 7 days | 10A; 10B for tabs | none | pending |
 
