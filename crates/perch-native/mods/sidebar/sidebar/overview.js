@@ -36,8 +36,16 @@ const HEADER_REVEAL = "opacity-0 group-hover/oh:opacity-100 focus-visible:opacit
 const urgentOf = (sessions, reachable) => reachable ? ["needs", "done", "working"].find((key) => sessions.some((session) => session.section === key)) : undefined;
 /** Why a bot that may be running is not started (the core's `UNKNOWN_START`). */
 const UNKNOWN_BOT = "Perch cannot tell whether this bot is running. Open its session, or stop it there, before starting it again.";
-/** The row of a bot that has no session: its id is the bot's, and it opens none. */
-const rowWithoutSession = (bot) => ({ id: `bot:${bot.id}`, title: bot.name, bot: bot.name, hostId: "local", cwd: "", createdAt: 0, status: "", state: "idle", section: "idle", blocked: false, unseen: false, active: false });
+const ROWS = new Map();
+/** The row of a bot that has no session: its id is the bot's, and it opens none. The same object each time, as a
+ * session's is, so the memoised row is not drawn again. */
+function rowWithoutSession(bot) {
+    const id = `bot:${bot.id}`;
+    let row = ROWS.get(id);
+    if (row?.title !== bot.name)
+        ROWS.set(id, row = { id, title: bot.name, bot: bot.name, hostId: "local", cwd: "", createdAt: 0, status: "", state: "idle", section: "idle", blocked: false, unseen: false, active: false });
+    return row;
+}
 /** Folded projects and sections, and folded sessions (a lead hiding its sub-sessions), each a list of ids kept per device. */
 const COLLAPSED_KEY = "perch.sidebar.collapsedProjects";
 const FOLDED_SESSIONS_KEY = "perch.sidebar.foldedSessions";
@@ -291,7 +299,9 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             listed.push(session.id);
         // Folded away, a lead still says what needs you among its sub-sessions.
         const sections = Object.keys(SECTION_WORDS);
-        const hidden = folded ? sections.slice(0, sections.indexOf(session.section) + 1).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
+        // Its own state is said instead when that is more urgent, where its row says one (a plain terminal's does not).
+        const until = session.provider === "terminal" && !isBot(session) ? sections.length : sections.indexOf(session.section) + 1;
+        const hidden = folded ? sections.slice(0, until).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
         const says = fixed ? botSays(session, savedOf.get(session.id)) : {};
         return (_jsx(SessionRow, {
             session: session,
@@ -1394,16 +1404,19 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
                             open: !folded,
                             size: 10
                         })
-                    }), _jsx("div", {
+                    }), _jsxs("div", {
                         role: "presentation",
                         className: "flex flex-1 cursor-pointer items-center justify-end gap-1 px-1 whitespace-nowrap",
                         onClick: (event) => { event.stopPropagation(); pick(event); },
-                        children: hiddenKey ? _jsx(Rollup, {
-                            count: hiddenCount,
-                            section: hiddenKey,
-                            testId: `session-rollup-${session.id}`,
-                            className: wordClass
-                        }) : badge
+                        children: [
+                            (word || !hiddenKey) && badge,
+                            hiddenKey && _jsx(Rollup, {
+                                count: hiddenCount,
+                                section: hiddenKey,
+                                testId: `session-rollup-${session.id}`,
+                                className: wordClass
+                            })
+                        ]
                     })] }),
             _jsx("span", {
                 className: cn(END_SLOT, variant === "status" && "static"),

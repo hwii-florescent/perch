@@ -26,6 +26,7 @@ const project = (id: string, over = {}) => ({ id, hostId: "local", name: id, pat
 const session = (id: string, over: Partial<SessionSummary> = {}) =>
   ({ id, title: `${id} chat`, hostId: "local", workspaceId: "w", projectId: "work", cwd: "/work", cliProviderId: "claude", createdAt: 1, status: "idle", ...over }) as SessionSummary;
 const lead = (id: string, over: Partial<SessionSummary> = {}) => session(id, { projectId: "bots", workspaceId: `home-${id}`, cwd: `/bots/${id}`, botName: id, ...over });
+const quick = { projectId: "chats", workspaceId: "cw", cwd: "/chats" };
 const bot = (name: string, over: Partial<SavedBotInfo> = {}): SavedBotInfo => ({ id: `b-${name}`, name, state: "running", sessionId: name, subSessions: 0, ...over });
 
 function mount(compact = false) {
@@ -80,6 +81,15 @@ it("a row says the first that holds: what needs you, a state that is not running
   // Folded, what its jobs do is not said in place of what it needs itself.
   t.click("session-fold-asks");
   expect([t.q("session-state-asks")?.textContent, t.q("session-rollup-asks")]).toEqual(["Needs you", null]);
+  // Nor does what a job does hide that its bot is not known to run.
+  given.nav = { savedBots: [bot("asks"), bot("lost", { state: "unknown" })] };
+  act(() => usePerchStore.setState((s) => ({ sessions: [...s.sessions, session("busy", { parentSessionId: "lost", status: "running" })] })));
+  t.click("session-fold-lost");
+  expect([t.q("session-state-lost")?.textContent, t.q("session-rollup-lost")?.textContent]).toEqual(["Unknown", "Working"]);
+  // A plain terminal's row says no state of its own, so folded it says all of its sub-sessions'.
+  act(() => usePerchStore.setState((s) => ({ sessions: [...s.sessions, session("shell", { ...quick, cliProviderId: "terminal", unseen: true }), session("kid", { ...quick, parentSessionId: "shell", status: "running" })] })));
+  t.click("session-fold-shell");
+  expect([t.q("session-state-shell"), t.q("session-rollup-shell")?.textContent]).toEqual([null, "Working"]);
   // Nothing is said of a computer that cannot be reached.
   act(() => usePerchStore.setState({ connected: false }));
   given.nav = { reachable: false, savedBots: [bot("off", { state: undefined })] };
@@ -135,7 +145,7 @@ it("without bots there is no group, and the header is above the list; with them 
 });
 
 it.each([false, true])("Bots, Projects and Quickchat each fold, stay folded and say the most urgent state inside (phone: %s)", (compact) => {
-  usePerchStore.setState({ sessions: [session("own", { unseen: true }), lead("asks", { blocked: true }), session("job", { parentSessionId: "asks" }), session("quick", { projectId: "chats", workspaceId: "cw", cwd: "/chats", status: "running" })] });
+  usePerchStore.setState({ sessions: [session("own", { unseen: true }), lead("asks", { blocked: true }), session("job", { parentSessionId: "asks" }), session("quick", { ...quick, status: "running" })] });
   given.nav = { savedBots: [bot("asks"), bot("never", { state: "stopped", sessionId: undefined })] };
   const first = mount(compact);
   for (const section of ["bots", "projects", "chats"]) first.click(`workspace-${section}-collapse`);
