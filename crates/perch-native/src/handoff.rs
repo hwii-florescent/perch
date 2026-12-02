@@ -1,7 +1,7 @@
 //! Links in and out of the window. `perch://open?place=…&session=…` (the scheme the app registers,
 //! `scripts/reinstall-desktop-native.sh`) is read with [`parse_link`], in the grammar of
 //! `crates/perch-desktop/src/open_url.rs` and `packages/web/src/openRequest.ts`, and the window acts on
-//! it in `workspace/links.rs`. [`open_link`] and [`open_path`] hand an https link or a file to the
+//! it in `workspace/links.rs`. [`open_link`] and [`open_path`] hand an http(s) link or a file to the
 //! system, and only a click calls them.
 //!
 //! The window sends no `perch://` link of its own: it receives them itself, so an "Open in Perch"

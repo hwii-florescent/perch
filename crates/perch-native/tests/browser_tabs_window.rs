@@ -510,6 +510,8 @@ fn a_web_link_opens_where_settings_say() {
     );
     link(&mut rig, "https://example.com/b", true, false);
     link(&mut rig, "https://example.com/c", false, true);
+    // Shift wins over Cmd: with both held, the place Settings do not say (here the system's).
+    link(&mut rig, "https://example.com/h", true, true);
     for (url, keys) in [
         ("https://example.com/d", json!({"meta": true})),
         ("https://example.com/e", json!({"ctrl": true})),
@@ -544,7 +546,7 @@ fn a_web_link_opens_where_settings_say() {
     }
     assert_eq!(
         *opened.borrow(),
-        ["b", "c", "d", "e", "f"]
+        ["b", "c", "h", "d", "e", "f"]
             .map(|p| web(&format!("https://example.com/{p}")))
             .into_iter()
             .chain([web("http://localhost:3000/")])
@@ -574,6 +576,12 @@ fn a_web_link_opens_where_settings_say() {
     assert_eq!(
         rig.shown(),
         ["w1\nnotes.md", "w1\n\0browser\nhttps://example.com/a"]
+    );
+    // Shift wins over Cmd: with both held, the place Settings do not say (here Perch's).
+    link(&mut rig, "https://example.com/b", true, true);
+    assert_eq!(
+        rig.shown(),
+        ["w1\nnotes.md", "w1\n\0browser\nhttps://example.com/b"]
     );
     opened.borrow_mut().clear();
 

@@ -2330,7 +2330,7 @@ declare module "@perch/sdk" {
       refresh(): void;
       setEnabled(agentId: string, enabled: boolean): void;
       setDefault(agentId: string): void;
-      /** Opens an https link outside Perch. */
+      /** Opens an http(s) link outside Perch. */
       openExternal(url: string): void;
     };
   }
