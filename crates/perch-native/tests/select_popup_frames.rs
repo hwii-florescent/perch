@@ -23,6 +23,8 @@ const EDGE: f32 = 8.;
 const PADDING: f32 = 0.9 * 16.;
 /// The app's scrollbar (`--scrollbar-size`), beside the rows of a list that scrolls, as on the web.
 const SCROLLBAR: f32 = 6.;
+/// The stock select cuts its list here (`Math.min(room, 320)`), so a list of more rows scrolls.
+const MAX_HEIGHT: f32 = 320.;
 
 /// A user mods folder whose review is the stock one with the dropdown's list named for the probe (`alsoNamed`).
 fn review_mods(scratch: &Path) -> PathBuf {
@@ -58,7 +60,7 @@ fn check(
     state: &str,
     mods: &Path,
     window_width: f32,
-    scrolls: bool,
+    scrolls: Option<bool>,
     out: &Path,
 ) {
     parity_screens::collect_frames();
@@ -100,8 +102,35 @@ fn check(
         })
         .map(|(_, r)| right(&r.bounds))
         .fold(f32::MIN, f32::max);
+    // The list scrolls when its rows (and the menu's inset above and below them) are taller than it: the Compare list's
+    // seven rows now carry a description each and come to 320.5 px, past the 320 px the list is cut at. `Some` is a list
+    // that must (or must not) scroll; `None` takes what its rows need, which this reads from their own boxes.
+    let rows = last
+        .iter()
+        .filter(|(name, _)| name.starts_with("select-option:"));
+    let top = rows
+        .clone()
+        .map(|(_, r)| f32::from(r.bounds.origin.y))
+        .fold(f32::MAX, f32::min);
+    let bottom = rows
+        .map(|(_, r)| f32::from(r.bounds.origin.y + r.bounds.size.height))
+        .fold(f32::MIN, f32::max);
+    let inset = top - f32::from(settled.origin.y);
+    let needs = (bottom - top) + 2. * inset > f32::from(settled.size.height) + 0.01;
+    // Every window here leaves room for the cap: a list never passes it, and one that scrolls is exactly as tall.
+    let height = f32::from(settled.size.height);
+    assert!(
+        height <= MAX_HEIGHT + 0.01 && (!needs || height >= MAX_HEIGHT - 0.01),
+        "{state}: the list is cut at {MAX_HEIGHT} px, not {settled:?}"
+    );
+    if let Some(expected) = scrolls {
+        assert_eq!(
+            needs, expected,
+            "{state}: the list scrolls only when its rows need it"
+        );
+    }
     let room = right(&settled) - content;
-    let want = PADDING + if scrolls { SCROLLBAR } else { 0. };
+    let want = PADDING + if needs { SCROLLBAR } else { 0. };
     assert!(
         (room - want).abs() <= 1.5,
         "{state}: the list ends a row padding after its widest content, not {room} px after it"
@@ -126,7 +155,7 @@ fn main() {
     let demo = parity_screens::select_demo_mods();
     let select = parity_screens::ScreenFixture::load("select");
     for state in ["open", "right-edge"] {
-        check(&mut cx, &select, state, &demo, 1280., false, &out);
+        check(&mut cx, &select, state, &demo, 1280., Some(false), &out);
     }
     let _ = std::fs::remove_dir_all(&demo);
 
@@ -155,9 +184,9 @@ fn main() {
         .with("drawer-420", "files-drawer", json!({ "props": { "review": many }, "steps": files, "window": { "width": 420, "height": 720 } }))
         .with("tab-900", "target-tab", json!({ "steps": target }));
     for (state, width, scrolls) in [
-        ("files-tab", 900., true),
-        ("files-drawer", 420., true),
-        ("target-tab", 900., false),
+        ("files-tab", 900., Some(true)),
+        ("files-drawer", 420., Some(true)),
+        ("target-tab", 900., None),
     ] {
         check(&mut cx, &review, state, &mods, width, scrolls, &out);
     }
