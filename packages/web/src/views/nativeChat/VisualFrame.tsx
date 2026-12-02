@@ -117,7 +117,7 @@ export function VisualFrame({ visual, fit = true }: { visual: OpenVisual; fit?: 
       used.current = true;
       focusedAt.current = 0;
       frame.blur();
-      openTerminalLink({ metaKey: false, ctrlKey: false }, message.href, undefined);
+      openTerminalLink({ metaKey: false, ctrlKey: false, shiftKey: false }, message.href, undefined);
     };
     window.addEventListener("blur", onBlur);
     window.addEventListener("message", onMessage);
