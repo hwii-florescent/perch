@@ -3,7 +3,7 @@
 //! in place of a toolbar status (DECISIONS 2026-11-21, chat redesign). Ready says nothing (the send button already
 //! does); unknown is never shown as ready: connecting, reconnecting and exit each have their words, and losing the
 //! connection or the CLI is an alert.
-/** Why a stopped bot's chat has no CLI to connect to, and how to start one (the Terminal's refusal says the same). */
+/** Why a stopped bot's chat has no CLI to connect to, and how to start one (the Terminal's refusal gives the same two ways). */
 export const BOT_STOPPED = "This bot is stopped. Start it from its menu in the sidebar or in Settings > Bots.";
 export function nowLine(state) {
     if (!state.connected)

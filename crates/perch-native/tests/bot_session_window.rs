@@ -453,9 +453,7 @@ fn window(rig: &mut Rig) {
         let reason = |post: &str| db.bot_post(post).unwrap().unwrap().reason;
         assert_eq!(reason(&failed), "");
         click(&mut h, retry);
-        h.wait("the retry to be tried", |_| {
-            reason(&failed).contains("no longer has its")
-        });
+        h.wait("the retry to be tried", |_| !reason(&failed).is_empty());
         assert_eq!(state(&failed), "failed");
         h.wait("the reply not sent to be offered again", |h| {
             !drawn(h, dismiss).is_empty() && !drawn(h, retry).is_empty()

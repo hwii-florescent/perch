@@ -1,9 +1,9 @@
+import { BOT_STOPPED } from "./nowLine";
+
 /** What the native chat composer's one round button offers, after Orca's
  * `native-chat-composer-send-state.ts`: Stop takes Send's place while the agent
  * works and the draft is empty; a typed draft still sends (the provider queues it). */
 export type ComposerAction = "send" | "queue" | "steer" | "stop" | "sending" | "stopping";
-
-import { BOT_STOPPED } from "./nowLine";
 
 export interface SendStateInput {
   draft: string;
