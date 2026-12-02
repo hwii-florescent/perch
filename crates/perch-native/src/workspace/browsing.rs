@@ -1045,7 +1045,7 @@ impl Workspace {
             }
             "browser.addressKey" => {
                 let prefs = self.read_prefs(cx);
-                pages.borrow_mut().prefs = prefs;
+                pages.borrow_mut().set_prefs(prefs);
                 let done = pages
                     .borrow_mut()
                     .address_key(&key, text("name").unwrap_or(""));
@@ -1127,7 +1127,7 @@ impl Workspace {
     fn address_lookups(&mut self, pages: &Shared, key: &str, cx: &mut Context<Self>) {
         let prefs = self.read_prefs(cx);
         let wants_suggestions = prefs.suggestions;
-        pages.borrow_mut().prefs = prefs;
+        pages.borrow_mut().set_prefs(prefs);
         let Some(typed) = pages.borrow().typed(key) else {
             self.browsing.suggest = None;
             return;

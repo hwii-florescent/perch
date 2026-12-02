@@ -368,15 +368,19 @@ pub async fn browser_show(
     profile: Option<String>,
 ) -> Result<(), String> {
     let label = label(&id)?;
-    crate::everyday::note_workspace(&label, workspace);
     let store = crate::everyday::store(profile.as_deref());
     // One store change at a time (a profile's removal closes its pages too), held while the view is made; the new
-    // store is noted once the old view has gone.
+    // store is noted once the old view has gone, and the old one again when it did not go.
     let _changing = crate::everyday::STORE_CHANGES.lock().await;
-    if crate::everyday::store_moved(&label, store) {
-        crate::everyday::close_and_wait(&app, &label).await?;
+    if let Some(was) = crate::everyday::store_of(&label).filter(|was| *was != store) {
+        if let Err(error) = crate::everyday::close_and_wait(&app, &label).await {
+            crate::everyday::note_store(&label, was);
+            return Err(error);
+        }
     }
     crate::everyday::note_store(&label, store);
+    // After the close, which forgets what was heard of the old view.
+    crate::everyday::note_workspace(&label, workspace);
     let (position, size) = (LogicalPosition::new(x, y), LogicalSize::new(width, height));
     if let Some(view) = app.get_webview(&label) {
         view.set_position(position).map_err(|e| e.to_string())?;
@@ -562,6 +566,7 @@ pub async fn browser_focus(
 /// Hide the page (its tab is not on screen, or something is drawn over it); it keeps its state.
 #[tauri::command]
 pub async fn browser_hide(app: AppHandle, id: String) -> Result<(), String> {
+    let _changing = crate::everyday::STORE_CHANGES.lock().await;
     match app.get_webview(&label(&id)?) {
         Some(view) => {
             #[cfg(target_os = "macos")]
@@ -575,6 +580,8 @@ pub async fn browser_hide(app: AppHandle, id: String) -> Result<(), String> {
 /// Destroy the page (its tab was closed).
 #[tauri::command]
 pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
+    // After a show waiting for a store change, never before it.
+    let _changing = crate::everyday::STORE_CHANGES.lock().await;
     match app.get_webview(&label(&id)?) {
         Some(view) => close_view(&app, &view).await,
         None => Ok(()),

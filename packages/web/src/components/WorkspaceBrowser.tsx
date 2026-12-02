@@ -105,7 +105,8 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   const madeProfiles = usePerchStore((s) => s.settings?.browserProfiles);
   const chosen = useBrowserPages((s) => s.pages[tabId]?.profile ?? "");
   const profile = chosen && (!Array.isArray(madeProfiles) || madeProfiles.some((p) => p.id === chosen)) ? chosen : "";
-  const [named, setNamed] = useState(false);
+  // Whether the app has named stores (macOS 14 and later); unknown until its first status.
+  const [named, setNamed] = useState<boolean | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const presentation = useRef({ settingsOpen, zoom, viewport, profile });
   presentation.current = { settingsOpen, zoom, viewport, profile };
@@ -368,7 +369,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
           open: profileOpen,
           options: [{ id: "", name: "Default" }, ...(named ? madeProfiles ?? [] : [])],
           locked: false,
-          named,
+          named: named !== false,
           canClear: profile !== "",
           onToggle: () => setProfileOpen((open) => !open),
           onPick: (next: string) => useBrowserPages.getState().setProfile(tabId, next),

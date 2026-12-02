@@ -25,7 +25,7 @@
 //!   keeps its profile between launches; one on a profile no longer listed goes back to Default.
 
 pub use super::shelf::{Download, DownloadNews, DownloadState};
-use super::{navigable, Action, Browsers, Frame, Page, PageEvent, PageMeta};
+use super::{navigable, Action, Browsers, Frame, Page, PageEvent, PageMeta, Prefs};
 pub use perch_core::browser_agent::Viewport;
 use perch_core::browser_agent::AGENT_TAB;
 use perch_core::settings::{browser_store, BrowserProfile, AGENT_PROFILE};
@@ -275,7 +275,6 @@ impl Browsers {
         }
     }
 
-    /// Give page `key` a viewport (the toolbar's or an agent's); the toolbar's row shows it.
     /// An agent's viewport for page `key`, set when the page's script answers `request` (`agent_answered`).
     pub fn ask_viewport(&mut self, key: &str, request: &str, viewport: Viewport) {
         if let Some(page) = self.pages.get_mut(key) {
@@ -298,6 +297,7 @@ impl Browsers {
         }
     }
 
+    /// Give page `key` a viewport (the toolbar's or an agent's); the toolbar's row shows it.
     pub fn set_viewport(&mut self, key: &str, viewport: Viewport) {
         if let Some(page) = self.pages.get_mut(key) {
             page.everyday.viewport = viewport;
@@ -446,6 +446,14 @@ impl Browsers {
                 }
             }
         }
+    }
+
+    /// The person's browser settings, keeping the profiles [`Self::set_profiles`] knows (it tells a removed one by them).
+    pub fn set_prefs(&mut self, prefs: Prefs) {
+        self.prefs = Prefs {
+            profiles: self.prefs.profiles.take(),
+            ..prefs
+        };
     }
 
     /// The profiles the person made (`browserProfiles`), when the core keeps them; None changes nothing. A page on a
@@ -958,6 +966,8 @@ mod tests {
         );
         calls.borrow_mut().named = true;
         assert!(b.set_profile(&agent, "").is_err());
+        // Settings read again (the address field's keys) keep the profiles, so a removal still finds its store.
+        b.set_prefs(Prefs::default());
         // A profile removed: its pages go back to Default, and its store goes once they have left it.
         b.set_profiles(Some(Vec::new()));
         let log = take(&calls);

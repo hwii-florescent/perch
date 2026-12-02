@@ -72,10 +72,10 @@ pub fn store(profile: Option<&str>) -> Option<[u8; 16]> {
 /// while a removal waits for that label's old view to go.
 pub static STORE_CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Whether page `label`'s view is in another store than `store` (it must be made again).
-pub fn store_moved(label: &str, store: Option<[u8; 16]>) -> bool {
+/// The store page `label`'s view was made in, when it has one.
+pub fn store_of(label: &str) -> Option<Option<[u8; 16]>> {
     let stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
-    (stores.as_ref().and_then(|s| s.get(label))).is_some_and(|was| *was != store)
+    stores.as_ref().and_then(|s| s.get(label).copied())
 }
 
 /// Page `label` is in `store` from now on.

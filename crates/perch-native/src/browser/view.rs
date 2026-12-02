@@ -232,7 +232,8 @@ fn build(
     profile: &str,
 ) -> Option<WryPage> {
     let name: super::webkit::Name = Rc::new(RefCell::new(key.into()));
-    // A page an agent opened keeps nothing of the person's: a non-persistent WebKit data store, no logins.
+    // A page an agent opened keeps nothing of the person's: it is on Agent, the agents' own store (macOS 14 and later:
+    // one named store that every agent's page shares and keeps between launches; before: a non-persistent one each).
     let agent_page = key.contains(&format!(
         "\n\0browser\n{}",
         perch_core::browser_agent::AGENT_TAB
