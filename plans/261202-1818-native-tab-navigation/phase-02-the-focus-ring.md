@@ -36,6 +36,8 @@ screens set with `focus-visible:[outline...]` utilities. Owner decision 2 (recom
 - Modify `crates/perch-native/mods-runtime/react/test/gpui.test.mjs` and `.../test/css.test.mjs` (or a new
   `test/outline.test.mjs`).
 - Do not touch `packages/web/src/styles/*`.
+- Regenerated: run `npm run build:mods-runtime` after the changes and before the tests, and commit what it writes
+  under `crates/perch-native/mods/`. `node crates/perch-native/mods-runtime/react/build.mjs --check` must pass.
 
 ## Steps
 
@@ -71,7 +73,7 @@ screens set with `focus-visible:[outline...]` utilities. Owner decision 2 (recom
 
 ## Acceptance
 
-- `npm run test:mods-runtime` passes.
+- `npm run build:mods-runtime`, then `npm run test:mods-runtime`, pass.
 - `cargo test -p perch-native --test mods_render --test mods_responsive --test mods_chrome_capture` pass, with no new
   script renders on hover.
 - The describe report for the sidebar no longer lists `outline` as unsupported.

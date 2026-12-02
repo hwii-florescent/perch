@@ -3,7 +3,7 @@ title: "Keyboard navigation in the native stock screens"
 description: "Tab and Shift-Tab move a visible focus between the controls of every stock screen the native engine draws, Space and Return press them, and the keyboard can reach and leave each screen."
 status: pending
 priority: P2
-effort: 4.5-6.5d
+effort: 6-8d
 branch: plan-keyboard-navigation-for-native-screens
 tags: [feature, native, frontend, accessibility]
 blockedBy: []
@@ -21,7 +21,7 @@ created: 2026-12-02
 
 ```text
 TODAY (native)                               PROPOSED (native = web in Chrome)
-Tab in the sidebar: nothing happens.         F6 puts the keyboard on the sidebar's first control.
+Tab in the sidebar: nothing happens.         F6 / Shift-F6 move the keyboard between parts.   
 Buttons never take the keyboard.             Tab / Shift-Tab walk the controls in the web's order.
 No focus ring: the engine has no outline.    The focused control shows the web's 2px accent ring.
 Return or Space on a button: nothing.        Return or Space presses it; "Bots" folds.
@@ -37,11 +37,13 @@ Return or Space on a button: nothing.        Return or Space presses it; "Bots" 
   or Return presses a button. Bots, Projects and Quickchat fold from the keyboard (bots-sidebar acceptance 6).
 - **Constraints.**
   - Stock screens stay unforked: their source is `packages/web/src/stock-ui/<id>`. The work lives in the shared runtime
-    (`crates/perch-native/mods-runtime/react`, `crates/perch-native/mods/react-runtime/screen.js`) and in Rust.
+    (`crates/perch-native/mods-runtime/react`, `crates/perch-native/mods/react-runtime/screen.js`) and in Rust. The
+    one source change is a bug the new keys make reachable on both clients: a dialog whose document listener acts on
+    Enter whatever has the focus (`confirm`, and any like it; phase 1 step 7).
   - Script budgets (`crates/perch-native/AGENTS.md`): `render()` 50 ms, a handler 500 ms. A Tab press costs one
     handler call and one describe of what changed. Pointer moves still run no script.
-  - A terminal, editor or browser page that has the keyboard keeps Tab and every other key, as xterm.js, the web
-    editor and a browser page do on the web.
+  - A terminal, editor or browser page that has the keyboard keeps Tab, as xterm.js, the web editor and a browser
+    page do on the web. The window's own shortcuts still run first, as today; F6 becomes one of them (decision 4).
   - A click does not move the keyboard to a button. That is today's rule (`renderer.mjs` `pressFocus`), and WebKit
     behaves the same way, so a click on the sidebar leaves typing in the terminal.
   - No new dependency. No GPUI pin move. No protocol change.
@@ -53,30 +55,46 @@ Return or Space on a button: nothing.        Return or Space presses it; "Bots" 
     presentation strip; Escape and the row's own button cover them.
   - A setting UI for keyboard navigation (see decision 1).
 - **Acceptance.**
-  1. In a headless window, F6 puts the keyboard on the sidebar. Tab steps through its controls in the same order the
-     web's sidebar gives in jsdom with `user-event` (one shared fixture). Return on "Bots" folds the bots, and Space
-     unfolds them. The fold is saved in `.sidebar.json`, as a click saves it.
-  2. In Settings, Tab and Shift-Tab wrap inside the dialog, and Space on a switch changes that setting.
-  3. Exactly one element shows the ring: the focused one, after a key put the focus there. A click shows no ring.
-  4. With a terminal focused, Tab writes `\t` to its PTY. With the editor focused, Tab is the editor's. Neither moves
-     the focus.
-  5. A Tab press in a 40-session sidebar costs no more than 16 ms of script time (release, `screen_engine_measure`).
-     `tests/mods_responsive.rs` still sees zero script renders on hover.
-  6. `npm run build`, `npm test`, `npm run test:mods-runtime`, `cargo test -p perch-native`, `cargo fmt --check`,
+  1. In a headless window, F6 brings the keyboard to the sidebar. Tab steps through its controls in the order the web
+     reference gives in WebKit with Option-Tab (the parity gate compares the two for seven screens). Return on "Bots"
+     folds the bots, and Space unfolds them. The fold is saved in `.sidebar.json`, as a click saves it. The same works
+     for Projects and Quickchat.
+  2. In Settings, the first Tab reaches its first control, Tab and Shift-Tab wrap inside the dialog, and Space on a
+     switch changes that setting. Return on a confirm dialog's focused Cancel cancels.
+  3. Exactly one element shows the ring, drawn on its bounds in the accent colour: the focused one, after a key put
+     the focus there. A click shows no ring and hides one that was showing.
+  4. With a terminal focused, Tab reaches the program as code 9. With the editor or a browser page focused, Tab is
+     theirs. None of them loses the focus.
+  5. A Tab press in a 44-session sidebar or a many-file Review costs one describe and no more than 16 ms of script time,
+     from the key to the settled frame (release, `screen_engine_measure`). `tests/mods_responsive.rs` still sees zero
+     script renders on hover.
+  6. `npm run build:mods-runtime` (with `build.mjs --check` clean), `npm run build`, `npm test`, `npm run test:mods-runtime`, `cargo test -p perch-native`, `cargo fmt --check`,
      `cargo clippy --workspace --all-targets` and `node e2e/native-parity/compare.mjs` pass, with no new warnings.
 
 ## Phases
 
 | # | Phase | Effort | Depends on |
 |---|-------|--------|------------|
-| 1 | [Tab order and key presses in the runtime](phase-01-tab-order-and-activation-in-the-runtime.md) | 1-1.5d | - |
+| 1 | [Tab order and key presses in the runtime](phase-01-tab-order-and-activation-in-the-runtime.md) | 1.5-2d | - |
 | 2 | [The focus ring](phase-02-the-focus-ring.md) | 0.5-1d | 1 |
-| 3 | [The keyboard reaches and leaves each screen](phase-03-the-keyboard-reaches-and-leaves-each-screen.md) | 1.5-2d | 1 |
-| 4 | [Parity, window and budget tests](phase-04-parity-window-and-budget-tests.md) | 1-1.5d | 1, 2, 3 |
+| 3 | [The keyboard reaches and leaves each screen](phase-03-the-keyboard-reaches-and-leaves-each-screen.md) | 2-2.5d | 1 |
+| 4 | [Parity, window and budget tests](phase-04-parity-window-and-budget-tests.md) | 1.5-2d | 1, 2, 3 |
 | 5 | [Docs and the owner's check](phase-05-docs-and-owner-check.md) | 0.5d | 4 |
 
-Phases 2 and 3 touch different files and can be built in parallel after phase 1. Each phase follows
-`/Users/hwiii/Github/perch/plans/261130-2203-phase-build-wave-1/common.md` (checks, review gate, report).
+Phases 2 and 3 can be built in parallel after phase 1. Both regenerate the runtime bundle, so the second to merge
+reruns `npm run build:mods-runtime` after merging.
+
+## Build rules for every phase
+
+- Follow `/Users/hwiii/Github/perch/plans/261130-2203-phase-build-wave-1/common.md` (skills, checks, review gate,
+  report). It lives in the main checkout, not in this branch, and every worktree on this computer can read it.
+- After any change under `crates/perch-native/mods-runtime/react/`, `crates/perch-native/mods/react-runtime/` or
+  `packages/web/src/stock-ui/`, run `npm run build:mods-runtime` before any test. Commit the files it writes under
+  `crates/perch-native/mods/`, and never edit them by hand. `node crates/perch-native/mods-runtime/react/build.mjs
+  --check` must pass. The runtime tests load that bundle, and the binary embeds it (`src/mods.rs`).
+- Headless only. Keys go through `dispatch_keystroke`. Anything that starts a core or a daemon runs under
+  `tests/common/mod.rs` `run`, which isolates `PERCH_DB`, `PERCH_HOSTS`, `PERCHD_DIR`, `PERCH_SETTINGS` and `HOME` and
+  stops them. No probe activates a window or posts input on the owner's screen.
 
 ## How it works
 
@@ -129,15 +147,17 @@ answer differs is named.
    focused pane** (its terminal, editor or chat). This is native-only: the web has no such key, and leaving it out
    makes F6 or a click the only way back. The key applies only when the source did not take Escape and the focused
    element is not a text field. Phase 3.
-6. **Pane header and status bar.** These screens never take the keyboard today, but on the web they are in the Tab
-   order. **Recommendation: include them** (`keyboard: "in-flow"`, the same hold rule as the sidebar). The toast
+6. **Pane header, status bar, agent control, Start and Project Home.** These screens never take the keyboard today,
+   but on the web they are in the Tab order. **Recommendation: include them** (`keyboard: "in-flow"`, the same hold
+   rule as the sidebar). The toast
    stack and the tab-drag ghost stay out: notifications never take the keyboard (existing decision). Phase 3.
 7. **VoiceOver.** **Recommendation: a separate plan after this one ships** (see below).
 
 ## VoiceOver
 
-- **What this plan gives.** A person who uses the keyboard without a screen reader, including people who use Full
-  Keyboard Access, can reach and press every control, and can see where the focus is.
+- **What this plan gives.** A person who uses Tab, Return and Space can reach and press every control, and can see
+  where the focus is. macOS's Full Keyboard Access (an accessibility feature with its own focus) reads the
+  accessibility tree, so it gains nothing from this plan.
 - **What it leaves out.** VoiceOver will still not read the stock screens. The pinned GPUI builds an AccessKit tree
   (`vendor/gpui-pre/src/window/a11y.rs`), and gpui-kit accepts `role` on an element
   (`vendor/gpui-kit/crates/shell/src/materialize.rs:3977`). But `gpui.mjs` sends no role, label or state, and the
@@ -162,6 +182,12 @@ answer differs is named.
   `focus-visible:opacity-100` styles. Buttons with `visibility: hidden` or `display: none` are skipped.
 - **Overlay ring and layout.** The ring is an absolutely positioned child with no listeners, so it neither takes
   presses nor moves the layout. An `overflow: hidden` ancestor clips it, as the web's inset outline expects.
+
+- **A queued move after the person moved on.** An F6 request that is still pending when the person clicks a terminal
+  or opens a dialog must not pull the keyboard back. Phase 3 clears the request on those events, and the screen
+  checks it again before acting. A test covers this.
+- **A key that confirms the wrong thing.** A dialog that confirms on Enter whatever has the focus becomes dangerous
+  once Tab can focus Cancel. Phase 1 fixes these at their source for both clients, and phase 4 tests the close guard.
 
 ## Rollback
 

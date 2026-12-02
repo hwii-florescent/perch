@@ -29,16 +29,19 @@ app, because a person's pass on a lit screen is required before UI work is calle
 - `docs/TESTING.md` "Native client": add `keyboard_nav_window`, `tab_press` and the `tabOrder` parity gate.
 - `docs/MOD-SDK.md`: a user mod's screen gets Tab, the ring and Return/Space from the runtime. Name the two new
   commands where window commands are listed.
-- `docs/ROADMAP.md`: mark keyboard navigation for native as done, and add VoiceOver (decision 7) as the follow-up.
+- `docs/ROADMAP.md`: add VoiceOver (decision 7) as the follow-up. Mark keyboard navigation for native as done only
+  after the owner's pass in step 3 is recorded; until then it reads "built, waiting for the owner's check".
 
 ## Steps
 
 1. Write the docs above. Check each claim against the code as merged (file and line), and keep them short.
 2. Run `npm run build` and `npm test` (no web source changed, but the export check runs), `cargo fmt --check`,
    `cargo clippy --workspace --all-targets`, `cargo test -p perch-native` and `npm run test:mods-runtime`.
-3. Do not reinstall the app. After review, the lead rebuilds and relaunches `/Applications/perch.app` (root
-   `AGENTS.md`). Put the owner's check in the report for the lead to pass on:
-   - With a terminal focused, press F6. The sidebar's first control shows the accent ring.
+3. Do not reinstall the app or run it yourself. After review, the lead rebuilds and relaunches `/Applications/perch.app`
+   with `PERCH_SKIP_RELAY=1` (root `AGENTS.md`, `docs/NATIVE.md`); that installer opens the app without taking
+   focus. The owner then runs this check by hand, and the lead records the result in `docs/ROADMAP.md` and this plan:
+   - With a terminal focused, press F6 until the sidebar's first control shows the accent ring (the order is drawer,
+     status bar, sidebar; Shift-F6 goes the other way).
    - Press Tab until "Bots" has the ring, then Return. Bots folds. Press Space, and it unfolds. Do the same for
      Projects and Quickchat.
    - Keep pressing Tab. The focus moves on to the tab strip and the pane header. In the terminal, Tab completes in the
@@ -49,4 +52,5 @@ app, because a person's pass on a lit screen is required before UI work is calle
 ## Acceptance
 
 - Every check in step 2 passes. Docs make no claim the code does not back.
+- The plan stays "built, waiting for the owner's check" until the owner's pass is recorded.
 - The plan's acceptance items 1-6 are each named with the test that proves them in the phase report.
