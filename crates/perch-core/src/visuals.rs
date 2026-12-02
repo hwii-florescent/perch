@@ -116,7 +116,8 @@ post({perch:\"link\",href:u.href})},true)})();</script>",
 );
 
 /// Perch's libraries a page may name, `<script src="perch:<name>"></script>`, each put in its place when the page is
-/// served: Chart.js, Mermaid and KaTeX (with its auto-render and its stylesheet, fonts inline). Versions and licences:
+/// served: Chart.js, Mermaid (its tiny build: no mindmap or architecture diagrams, no math in labels, so a page that
+/// uses it stays within the memory budget) and KaTeX (with its auto-render and its stylesheet, fonts inline). Versions and licences:
 /// `assets/visual-libs/` (`scripts/vendor-visual-libs.mjs` refreshes them).
 pub const LIBRARIES: [&str; 3] = ["chart.js", "mermaid.js", "katex.js"];
 
@@ -1114,7 +1115,7 @@ mod tests {
         assert_eq!(sniff(banner.as_bytes()).unwrap().kind, "html");
     }
 
-    /// A page names Mermaid (5.8 MB) ten thousand times within its 512 KiB: it is served the library once.
+    /// A page names Mermaid (3 MB) ten thousand times within its 512 KiB: it is served the library once.
     #[test]
     fn a_library_named_again_and_again_is_served_once() {
         let page = format!(

@@ -270,7 +270,8 @@ Terminal-specific contracts:
   that ran it does); until then it is drawn at the end. `GET visual?id=` (a person's token, never an
   agent's) serves the copy only while its hash matches, with the workspace-file headers (sandbox
   CSP, `nosniff`, same-origin CORP, `no-store`). A page (kind `html`: at most 512 KiB of UTF-8 that names no
-  script but Perch's libraries, `<script src="perch:chart.js|mermaid.js|katex.js">`, and no stylesheet but `data:`) is
+  script but Perch's libraries, `<script src="perch:chart.js|mermaid.js|katex.js">` (Mermaid's tiny build: no mindmap or
+  architecture diagrams, no math in labels), and no stylesheet but `data:`) is
   served with its own single policy, `visuals::HTML_CSP` (scripts in an opaque-origin sandbox, no network), each
   library inlined once, and a bootstrap before any byte of the page: the same policy as a `<meta>`, the theme's
   colours as CSS variables, and a script that reports the page's height and asks for a pressed web link. It is also

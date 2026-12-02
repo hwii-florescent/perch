@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Refreshes the chart, diagram and math libraries Perch puts into an agent's HTML page (`perch:<name>` in
 // crates/perch-core/src/visuals.rs; DECISIONS 2026-12-01: pages have no network, so Perch ships what they may use).
+// Mermaid is its official tiny build (DECISIONS 2026-12-01: no mindmap or architecture diagrams and no math in
+// labels), which keeps a page that uses it within the memory budget.
 // Pinned versions, fetched with `npm pack` into a scratch folder; KaTeX's fonts are inlined as data: URLs, because a
 // page may load fonts only from data:. Each is kept gzipped (`<name>.gz`; the core inflates it once, when a page first
 // asks). Run: node scripts/vendor-visual-libs.mjs, then review the sizes it prints.
@@ -10,7 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 
-const VERSIONS = { "chart.js": "4.6.2", mermaid: "12.4.0", katex: "0.19.1" };
+const VERSIONS = { "chart.js": "4.6.2", "@mermaid-js/tiny": "12.4.1", katex: "0.19.1" };
 const out = path.resolve(import.meta.dirname, "../crates/perch-core/assets/visual-libs");
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "perch-visual-libs-"));
 try {
@@ -18,12 +20,12 @@ try {
     const spec = `${name}@${VERSIONS[name]}`;
     const tarball = execFileSync("npm", ["pack", spec, "--silent"], { cwd: work, encoding: "utf8" }).trim().split("\n").pop();
     const into = path.join(work, name);
-    fs.mkdirSync(into);
+    fs.mkdirSync(into, { recursive: true });
     execFileSync("tar", ["-xzf", path.join(work, tarball), "-C", into]);
     return path.join(into, "package");
   };
   const chart = unpack("chart.js");
-  const mermaid = unpack("mermaid");
+  const mermaid = unpack("@mermaid-js/tiny");
   const katex = unpack("katex");
   const built = "di" + "st";
   const read = (dir, file) => fs.readFileSync(path.join(dir, built, file), "utf8");
@@ -34,7 +36,7 @@ try {
   if (/url\((?!data:)/.test(css)) throw new Error("katex.min.css still names a file");
   const files = {
     "chart.js": read(chart, "chart.umd.min.js"),
-    "mermaid.js": read(mermaid, "mermaid.min.js"),
+    "mermaid.js": read(mermaid, "mermaid.tiny.js"),
     "katex.js": `${read(katex, "katex.min.js")}\n${read(katex, "contrib/auto-render.min.js")}`,
     "katex.css": css,
   };
@@ -47,9 +49,11 @@ try {
   }
   const licence = (dir, name) => {
     const file = fs.readdirSync(dir).find((entry) => /^licen[cs]e/i.test(entry));
-    return `## ${name} ${VERSIONS[name]}\n\n${fs.readFileSync(path.join(dir, file), "utf8").trim()}\n`;
+    const notices = path.join(dir, "THIRD_PARTY_NOTICES");
+    const more = fs.existsSync(notices) ? `\n${fs.readFileSync(notices, "utf8").trim()}\n` : "";
+    return `## ${name} ${VERSIONS[name]}\n\n${fs.readFileSync(path.join(dir, file), "utf8").trim()}\n${more}`;
   };
-  fs.writeFileSync(path.join(out, "LICENSES.md"), `# Licences of the libraries Perch puts into HTML pages\n\nWritten by scripts/vendor-visual-libs.mjs.\n\n${[licence(chart, "chart.js"), licence(mermaid, "mermaid"), licence(katex, "katex")].join("\n")}`);
+  fs.writeFileSync(path.join(out, "LICENSES.md"), `# Licences of the libraries Perch puts into HTML pages\n\nWritten by scripts/vendor-visual-libs.mjs.\n\n${[licence(chart, "chart.js"), licence(mermaid, "@mermaid-js/tiny"), licence(katex, "katex")].join("\n")}`);
   fs.writeFileSync(path.join(out, "VERSIONS"), Object.entries(VERSIONS).map(([name, version]) => `${name} ${version}`).join("\n") + "\n");
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
