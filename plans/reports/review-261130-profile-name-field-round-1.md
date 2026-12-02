@@ -1,0 +1,9 @@
+The fix addresses the profile field, but the shared rule also rewrites flex bases in rows whose width is already determined.
+
+1. **Important — `crates/perch-native/mods-runtime/react/gpui.mjs:912`.** The width guard excludes only numbers, so a `w-full` row inside a 300 px `items-end` column is treated as shrink-to-fit even though its width resolves to 300 px. With two `flex-1 min-w-0` children whose content widths are 180 px and 20 px, the browser allocates 150 px each; switching both bases to `auto` instead allocates 230 px and 70 px. I confirmed that the stock Start screen’s full-width folder picker (`packages/web/src/stock-ui/start/card.tsx:12`) changes its label basis from `0` to `auto`. I did not verify a visible change in that picker.
+
+2. **Important — `crates/perch-native/mods-runtime/react/gpui.mjs:911–919`.** The wrapping guard only prevents a row from starting the override; it does not stop an inherited override. Put an auto-width inner column under `items-end`, give it a 300 px-wide child, and add a stretched `flex-wrap` row with two `flex-1 min-w-0` children whose preferred widths are 240 px and 120 px. The browser fits both on one line with zero bases. The branch rewrites both to `auto`, making the second child wrap. The existing unit test covers only a directly nested wrapping row.
+
+Direct default stretch, explicit `self-stretch`, and absolute rows constrained by both horizontal insets kept their bases in read-only probes. The Node suite had 18 passes and 26 skips due to missing web references. The new regression test passed on HEAD and failed at `gpui.test.mjs:296` with `main`’s implementation loaded in memory. The native test’s 120 px threshold would reject the reported 18–36 px pill, but I did not run it because it writes capture files.
+
+VERDICT: REQUEST_CHANGES
