@@ -308,8 +308,9 @@ Agent scripts run, so the defence is where they run, not what they contain.
   constructors out of the window for good, and removes every frame, object or embed the page adds (in its document or
   in a shadow root it attaches) before it loads, since a `srcdoc` frame is a fresh window with constructors of its own;
   the parsers that would attach a shadow root it cannot see (`document.write`, `setHTMLUnsafe`, `parseHTMLUnsafe`,
-  `setHTML`) are gone, and so is `URL.createObjectURL` (no library uses it), so a page cannot make a `blob:` address, and the core unspells `shadowrootmode`, `preconnect` and `dns-prefetch` in the page's text
-  (an attribute name has no character references, so no declarative shadow root is left). DNS prefetching is off
+  `setHTML`) are gone, and so is `URL.createObjectURL` (no library uses it), so a page cannot make a `blob:` address, and the core puts an invisible mark (U+200C) inside `shadowrootmode`, `preconnect` and `dns-prefetch` in the
+  page's text (an attribute name has no character references, so no declarative shadow root is left; a script's names
+  may hold the mark, so `const shadowRootMode` still runs). DNS prefetching is off
   (`x-dns-prefetch-control`). `webrtc 'block'` is in the policy too, though neither engine knows it yet (both log
   "Unrecognized Content-Security-Policy directive").
 - Web and phone (`VisualFrame.tsx`): the chat shows a card; Open shows the page in a document with no script whose
@@ -317,7 +318,9 @@ Agent scripts run, so the defence is where they run, not what they contain.
   route of every page is not in it), or, through the relay (which carries `visual?id=`), the `blob:` copy it made of
   `visual?id=&page=1`, framed only when it starts as the core builds a page (doctype, then the policy's `<meta>`:
   `PAGE_START`, which a core test reads from `VisualFrame.tsx`), in an `<iframe sandbox="allow-scripts">` with
-  `referrerpolicy="no-referrer"`. A policy cannot name one `blob:` address, so the relay's framing document admits the
+  `referrerpolicy="no-referrer"`. That frame starts empty and the app itself takes it to the copy: Chromium gives a
+  copy the framing document loads that document's policy, under which no script of the page ran (found and fixed on
+  2026-12-01; WebKit ran them). A policy cannot name one `blob:` address, so the relay's framing document admits the
   scheme; the page has none to go to (it cannot make one, and going to its own is a second load, which retires it). The
   page has an opaque origin; a navigation of its own, to Perch or elsewhere, is
   refused by the framing document's `frame-src` before any request, and the frame is then retired (reloading itself is
@@ -325,14 +328,16 @@ Agent scripts run, so the defence is where they run, not what they contain.
   an https link to another host (checked again here, not only in the bootstrap), opened through `openTerminalLink`
   only within 5 s of a press in the frame: the app's window losing the focus to the frame with the pointer over it (a
   touch screen has no pointer; focus by Tab is not a press). One press opens one link. A visual tab kept from an
-  earlier window shows the card's Open until pressed again, so a page that hangs does not run at launch.
+  earlier window shows the card's Open until pressed again, so a page that hangs does not run at launch. An open
+  page's frame takes the app's colour scheme when the theme changes; WebKit gives it to the page's
+  `prefers-color-scheme`, while Chromium gives a frame the browser's own scheme (a known gap on Chromium clients).
 - Native (`browser/visual.rs`): a WebKit view of its own with a non-persistent data store and the `perch-visual:`
   scheme, which serves only the view's framing document (no script, `frame-src perch-visual:`) and its page; the
   page is framed with `sandbox="allow-scripts"` because WebKit does not apply a policy's `sandbox` to a view's own
   document (the harness found the origin was `perch-visual://page` without the frame). Each of the two loads once;
   every other navigation, popups and downloads are refused. Before the page loads, the view's peer connections, media
   capture, connection hints (WebKit's `LinkPreconnect`) and DNS prefetching are off; a WebKit that will not turn peer
-  connections or hints off gets no page. The scheme serves only bytes that start as the core builds a page. The
+  connections or hints off gets no page, and its tab says "This page could not be shown." The scheme serves only bytes that start as the core builds a page. The
   bootstrap's channel (`window.ipc`) is read as data: a size, unused in a tab, and an https link to another host,
   opened once per press within 5 s of it in the view (the window's mouse monitor). The view is made when its tab is
   first drawn, hidden while its place is too small to show, and dropped when it closes; a tab kept from an earlier run
@@ -371,7 +376,8 @@ Agent scripts run, so the defence is where they run, not what they contain.
   Relay, "a picture an agent opens as a page through the relay runs nothing" (Chromium and WebKit; a real core, the
   relay Worker under `wrangler dev`, a paired phone): the agent's shell opens a page and then an SVG with a script
   with `perch mod do visual.open` (no press); the phone frames the page's relayed copy, shows "This page is no longer
-  available" for the SVG, and its script reaches nothing. With both the core's page-only answer and the phone's
+  available" for the SVG, and its script reaches nothing, while the page's own script runs (names with Perch's mark,
+  and text that is not ASCII). With both the core's page-only answer and the phone's
   `PAGE_START` check removed, the test fails.
   Native, `crates/perch-native/tests/visual_view.rs` (`PERCH_WEBKIT_PROBE=1`, hidden window, nothing posted): the same
   tries and `location.reload()` reach a loopback server zero times, nothing worked, `self.origin` is `null`, the data
