@@ -7,6 +7,21 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-01 — Links, the Agent profile and computer use for agents (owner)
+
+- **Links open in Perch.** A click on a web link opens it in Perch's browser; Cmd-click opens it in the system's
+  browser, in terminals, chat and every screen alike. This is the default of Settings > General > Browser.
+- **Every agent's page shares one Agent profile** (macOS 14 and later), which keeps its logins between launches. The
+  person's Default profile is never an agent's, and each action still needs the person's Allow for its site.
+- **Computer use takes what agent tools do well** (`plans/261130-2136-computer-use/research-ai-use.md`): a small
+  first read that shows controls first and says what it left out; an action that waits for its result in the same
+  call; several known steps in one call (`perch computer do`); one shape for every failure (was anything sent, is a
+  retry safe, the next read-only command); and a check that a reference still names the same control before acting.
+- A snapshot of a very large window shows a short, marked part instead of refusing. `do` and `menu` (a menu-bar
+  command by name) join the verbs. Plain keys that pass a test first (Return, Tab, the arrows and similar) may go
+  to a background app under Look and act; other keys keep the foreground card. If typing cannot choose from a
+  standard pop-up, `choose` may open its menu under the foreground card.
+
 ## 2026-12-01 — Two apps: native desktop and native mobile (owner)
 
 Perch will end up as two apps: the native desktop app (`crates/perch-native`) and a native mobile app. The Tauri
