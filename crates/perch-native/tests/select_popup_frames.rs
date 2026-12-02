@@ -23,6 +23,8 @@ const EDGE: f32 = 8.;
 const PADDING: f32 = 0.9 * 16.;
 /// The app's scrollbar (`--scrollbar-size`), beside the rows of a list that scrolls, as on the web.
 const SCROLLBAR: f32 = 6.;
+/// The stock select cuts its list here (`Math.min(room, 320)`), so a list of more rows scrolls.
+const MAX_HEIGHT: f32 = 320.;
 
 /// A user mods folder whose review is the stock one with the dropdown's list named for the probe (`alsoNamed`).
 fn review_mods(scratch: &Path) -> PathBuf {
@@ -113,6 +115,10 @@ fn check(
     let bottom = rows
         .map(|(_, r)| f32::from(r.bounds.origin.y + r.bounds.size.height))
         .fold(f32::MIN, f32::max);
+    assert!(
+        f32::from(settled.size.height) <= MAX_HEIGHT + 0.5,
+        "{state}: the list is cut at {MAX_HEIGHT} px, not {settled:?}"
+    );
     let inset = top - f32::from(settled.origin.y);
     let needs = (bottom - top) + 2. * inset > f32::from(settled.size.height) + 0.01;
     if let Some(expected) = scrolls {
