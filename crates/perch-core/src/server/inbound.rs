@@ -20,7 +20,7 @@ pub(super) struct ActOn {
 }
 
 /// Tell every client showing this session that its mode or its held messages changed.
-fn announce(app: &AppState, session_id: &str) {
+pub(super) fn announce(app: &AppState, session_id: &str) {
     let _ = app
         .hub
         .hub_events_tx
@@ -90,6 +90,7 @@ pub(super) fn handle_get(
                 Some("that session is not on this computer".to_string()),
             )
         };
+        let stopped = local && bots && super::bots::leads_a_stopped(&state.app, &session_id);
         let _ = state.out_tx.send(ServerMessage::InboundState {
             request_id,
             session_id,
@@ -97,6 +98,7 @@ pub(super) fn handle_get(
             held,
             error,
             posts,
+            stopped,
         });
     });
 }
@@ -132,7 +134,12 @@ fn act(
             .map_err(|error| error.to_string());
     }
     // Delivering or discarding is a decision about text that would be typed into the session, so it
-    // needs the chat's input lease, as typing in it does.
+    // needs the chat's input lease, as typing in it does. A bot's post types nothing: while the bot is
+    // stopped, when no view can hold that lease, it is answered without one.
+    let on_post = matches!(
+        action,
+        "post" | "discard_post" | "retry_post" | "deliver_again" | "dismiss_post"
+    );
     let provider = row
         .cli_provider_id
         .clone()
@@ -140,14 +147,12 @@ fn act(
     let key = key_of(app, session_id, &provider).map_err(|(_, error)| error)?;
     if !generation
         .is_some_and(|generation| super::crew_actions::holds_input_lease(state, &key, generation))
+        && !(on_post && super::bots::leads_a_stopped(app, session_id))
     {
         return Err("Take control of this chat before answering a held message".into());
     }
     // A bot's post: the outbox's Post (as edited) and Discard, and Retry.
-    if matches!(
-        action,
-        "post" | "discard_post" | "retry_post" | "deliver_again" | "dismiss_post"
-    ) {
+    if on_post {
         let post = on.post_id.as_deref().ok_or("say which post")?;
         return super::bot_engine::act_for_lead(app, session_id, post, action, on.text.as_deref());
     }

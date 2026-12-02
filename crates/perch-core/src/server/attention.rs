@@ -18,11 +18,16 @@
 //! - **exited** (Recent updates): the agent process ended unseen, or was
 //!   found gone at boot while it had been working (`unconfirmed`).
 //!
+//! - **bot** (Needs You): what waits for the person at a bot (jobs to approve, replies to post, replies
+//!   not sent, messages that may not have arrived). Worked out from the rows with every snapshot and
+//!   never stored, so it is gone with the last of them. Source problems, refused senders and failed
+//!   scheduled runs are not counted.
+//!
 //! Every change broadcasts one bounded `attention.snapshot`.
 
 use super::*;
 use crate::agent_fleet::{AgentKey, AgentState, AgentTransition};
-use crate::db::AttentionAdmit;
+use crate::db::{AttentionAdmit, BotWaiting};
 use crate::protocol::AttentionEvent;
 
 fn now() -> i64 {
@@ -84,9 +89,35 @@ fn record(
     );
 }
 
+/// What waits at one bot, as its row says it: "2 jobs to approve, 1 reply to post".
+fn bot_summary(waiting: &BotWaiting) -> String {
+    let say = |count: u32, one: &str, many: &str| {
+        (count > 0).then(|| format!("{count} {}", if count == 1 { one } else { many }))
+    };
+    [
+        say(waiting.jobs, "job to approve", "jobs to approve"),
+        say(waiting.held, "reply to post", "replies to post"),
+        say(waiting.failed, "reply not sent", "replies not sent"),
+        say(
+            waiting.unconfirmed,
+            "reply may not have been sent",
+            "replies may not have been sent",
+        ),
+        say(
+            waiting.unresolved,
+            "message may not have arrived",
+            "messages may not have arrived",
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 /// Snapshot of the current list for every connection.
 pub(super) fn snapshot(app: &AppState) -> ServerMessage {
-    let events = app
+    let mut events: Vec<AttentionEvent> = app
         .db
         .list_attention(now())
         .unwrap_or_default()
@@ -108,6 +139,35 @@ pub(super) fn snapshot(app: &AppState) -> ServerMessage {
             changed_paths: row.changed_paths,
         })
         .collect();
+    let waiting = app.db.bots_waiting().unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read what waits at the bots");
+        Vec::new()
+    });
+    for bot in waiting {
+        // A question or a failure of its agent is what its row says first.
+        if events.iter().any(|event| {
+            event.session_id == bot.session_id
+                && (event.requires_action || event.kind == "question")
+        }) {
+            continue;
+        }
+        events.push(AttentionEvent {
+            summary: bot_summary(&bot),
+            id: format!("bot:{}", bot.bot_id),
+            session_id: bot.session_id,
+            workspace_id: bot.workspace_id,
+            project_id: bot.project_id,
+            agent_id: bot.agent_id,
+            kind: "bot".into(),
+            requires_action: true,
+            certainty: "verified".into(),
+            occurred_at: bot.since,
+            count: 1,
+            read: true,
+            changed_path_count: None,
+            changed_paths: Vec::new(),
+        });
+    }
     ServerMessage::AttentionSnapshot { events }
 }
 

@@ -1743,7 +1743,8 @@ export interface SuggestionActMessage {
   action: string;
   cardId: string;
   suggestionId?: string;
-  generation: number;
+  /** None from a view that holds no lease: `dismiss` for a stopped bot's session needs none. */
+  generation?: number;
   agent?: string;
   model?: string;
   /** The reasoning effort chosen in Options; empty means the agent's own default. */
@@ -1889,6 +1890,9 @@ export interface InboundStateMessage {
   held: HeldMessage[];
   error?: string;
   posts?: BotPost[];
+  /** The session leads a bot that is stopped: its posts are answered and its suggested tasks dismissed without the
+   * input lease, which no view can hold then. */
+  stopped?: boolean;
 }
 
 /** Reply to `inbound.act`. `outcome`: `done` or `refused` (nothing changed; `reason` says why); `count` is
@@ -3552,7 +3556,8 @@ export interface SessionUpdatedMessage {
 
 /** One durable attention event (`server/attention.rs`). `kind`: `question`
  * (Needs You until answered), `failed` (Needs You until the next turn),
- * `finished` / `exited` (Recent updates). `certainty`: `verified`,
+ * `finished` / `exited` (Recent updates), `bot` (Needs You while anything waits for the person at a bot;
+ * `summary` says what, and it is never stored). `certainty`: `verified`,
  * `heuristic` (title/output guess) or `unconfirmed` (evidence predates a
  * restart). Read is not resolved. */
 export interface AttentionEvent {

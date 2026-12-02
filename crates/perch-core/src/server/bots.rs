@@ -15,8 +15,27 @@ use super::*;
 use crate::db::BotRow;
 use crate::protocol::{BotDraft, BotInfo, BotSecretSlot};
 
+/// Whether `session_id` leads a bot that is stopped. No view can hold the input of an agent that does not
+/// run, so what types nothing into it (answering a post, dismissing a task) then needs no input lease. An
+/// unknown state is not stopped. Blocking.
+pub(super) fn leads_a_stopped(app: &AppState, session_id: &str) -> bool {
+    matches!(app.db.bot_for_lead(session_id), Ok(Some(bot)) if state_of(app, &bot) == "stopped")
+}
+
 /// Tell every client showing bots that they changed.
 pub(super) fn announce(app: &AppState) {
+    // A bot's new session, or its deletion, changes what waits for the person.
+    attention::broadcast(app);
+    // Whether its posts are answered without the input lease goes with its state (`leads_a_stopped`).
+    for lead in app
+        .db
+        .bots()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|bot| bot.lead_session_id)
+    {
+        super::inbound::announce(app, &lead);
+    }
     let _ = app
         .hub
         .hub_events_tx
@@ -1656,6 +1675,194 @@ pub(crate) mod tests {
             .await;
         let listed = core.ask(get("listed", None), "inbound.state").await;
         assert_eq!(listed["posts"][0]["text"], "the reply", "{listed}");
+        let _ = std::fs::remove_dir_all(&core.root);
+    }
+
+    /// What waits at one bot is one Needs you item under its session, made from the rows: it counts, it goes
+    /// with the last of them, and what no one is asked to answer (a refused sender's note) is not in it. While
+    /// the bot is stopped the person answers its posts and dismisses its tasks with no input lease; running, they
+    /// need it, and starting a task always does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_waits_at_a_bot_is_one_item_and_is_answered_while_it_is_stopped() {
+        let mut core = core().await;
+        let saved = core
+            .save(json!({"name": "Triage", "projectId": core.project, "agent": "claude"}))
+            .await;
+        let id = saved["saved"].as_str().unwrap().to_string();
+        core.db
+            .create_session_in_workspace("lead", &core.workspace, &core.nest.to_string_lossy())
+            .unwrap();
+        core.db.set_cli_provider("lead", "claude").unwrap();
+        core.db.set_bot_lead(&id, Some("lead")).unwrap();
+        let app = super::super::booted_state(core.address);
+        let item = || {
+            let ServerMessage::AttentionSnapshot { events } =
+                super::super::attention::snapshot(&app)
+            else {
+                panic!("a snapshot");
+            };
+            let mut mine = events.into_iter().filter(|event| event.kind == "bot");
+            let item = mine.next();
+            assert!(mine.next().is_none(), "one item for a bot");
+            item
+        };
+        assert!(item().is_none(), "nothing waits");
+
+        let event = crate::bots::source::Event {
+            link: None,
+            event_id: "e".into(),
+            thread_id: "t".into(),
+            sender_id: "42".into(),
+            sender_name: "Ana".into(),
+            text: "hi".into(),
+        };
+        core.db
+            .record_bot_events(&id, "fake", &[event], None)
+            .unwrap();
+        let event = core.db.bot_events_in_state(&id, "new").unwrap().remove(0);
+        let post = |kind: &str, state: &str| {
+            core.db
+                .add_bot_post(&crate::db::NewBotPost {
+                    bot_id: &id,
+                    event: &event,
+                    kind,
+                    text: "the reply",
+                    file: None,
+                    state,
+                    reason: "",
+                })
+                .unwrap()
+                .id
+        };
+        post("refusal", "failed");
+        post("reply", "posted");
+        assert!(item().is_none(), "nothing of these asks for the person");
+        let waiting: Vec<String> = [
+            ("reply", "held"),
+            ("reply", "held"),
+            ("reply", "failed"),
+            ("reply", "unconfirmed"),
+            ("delivery", "unresolved"),
+        ]
+        .into_iter()
+        .map(|(kind, state)| post(kind, state))
+        .collect();
+        let task = crate::suggestions::Suggested {
+            task: "fix it".into(),
+            name: None,
+            agent: "claude".into(),
+            model: None,
+            effort: None,
+            worktree: false,
+            quiet_after: None,
+            project: None,
+        };
+        let crate::db::Added::New(cards) = core.db.add_suggestions("lead", "k", &[task]).unwrap()
+        else {
+            panic!("a new card");
+        };
+        let shown = item().unwrap();
+        assert_eq!(
+            (
+                shown.id.as_str(),
+                shown.session_id.as_str(),
+                shown.requires_action
+            ),
+            (format!("bot:{id}").as_str(), "lead", true)
+        );
+        assert_eq!(
+            shown.summary,
+            "1 job to approve, 2 replies to post, 1 reply not sent, 1 reply may not have been sent, \
+             1 message may not have arrived"
+        );
+        // A question of its agent is what the row says; the bot's item is back when it is answered.
+        core.db
+            .open_attention_question("lead", "claude", "verified", shown.occurred_at)
+            .unwrap();
+        assert!(item().is_none(), "the question comes first");
+        core.db
+            .resolve_attention("lead", "question", shown.occurred_at)
+            .unwrap();
+        assert!(item().is_some());
+
+        let answer = |action: &str, post: &str| {
+            json!({"type": "inbound.act", "requestId": format!("{action}{post}"), "sessionId": "lead",
+                "action": action, "postId": post})
+        };
+        let on_task = |action: &str| {
+            json!({"type": "suggestion.act", "requestId": action, "sessionId": "lead", "action": action,
+                "cardId": cards[0].card_id, "suggestionId": cards[0].id})
+        };
+        let get =
+            json!({"type": "inbound.get", "requestId": "get", "sessionId": "lead", "bots": true});
+        // Running, with no view of this connection holding its input: nothing is answered.
+        let terminal = crate::agent_runtime::terminal_key(&key_of(&app, "lead", "claude").unwrap());
+        crate::daemon::client()
+            .unwrap()
+            .create(
+                &terminal,
+                vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+                None,
+                vec![],
+                80,
+                24,
+            )
+            .unwrap();
+        let state = core.ask(get.clone(), "inbound.state").await;
+        assert_eq!(state["stopped"], Value::Null, "{state}");
+        let refused = core
+            .ask(answer("discard_post", &waiting[0]), "inbound.act.result")
+            .await;
+        assert_eq!(refused["outcome"], "refused", "{refused}");
+        let refused = core.ask(on_task("dismiss"), "suggestion.act.result").await;
+        assert_eq!(refused["outcome"], "refused", "{refused}");
+
+        crate::daemon::terminate(&terminal);
+        wait_until("the agent to be gone", || {
+            crate::daemon::session_state(&terminal) == crate::daemon::RuntimeState::Exited
+        });
+        let state = core.ask(get, "inbound.state").await;
+        assert_eq!(state["stopped"], true, "{state}");
+        // What would type into the agent, or start one, still needs its input.
+        let refused = core
+            .ask(
+                json!({"type": "inbound.act", "requestId": "all", "sessionId": "lead", "action": "deliver_all"}),
+                "inbound.act.result",
+            )
+            .await;
+        assert!(
+            refused["reason"].as_str().unwrap().contains("Take control"),
+            "{refused}"
+        );
+        let refused = core.ask(on_task("start"), "suggestion.act.result").await;
+        assert!(
+            refused["reason"].as_str().unwrap().contains("Take control"),
+            "{refused}"
+        );
+
+        let mut news = app.hub.hub_events_tx.subscribe();
+        for (n, post) in waiting.iter().enumerate() {
+            let action = if n < 2 {
+                "discard_post"
+            } else {
+                "dismiss_post"
+            };
+            let done = core.ask(answer(action, post), "inbound.act.result").await;
+            assert_eq!(done["outcome"], "done", "{done}");
+        }
+        assert_eq!(item().unwrap().summary, "1 job to approve");
+        let done = core.ask(on_task("dismiss"), "suggestion.act.result").await;
+        assert_eq!(done["outcome"], "dismissed", "{done}");
+        assert!(item().is_none(), "the last of it is answered");
+        // Every answer was told, the last with the item gone.
+        let mut told = Vec::new();
+        while let Ok(message) = news.try_recv() {
+            if let ServerMessage::AttentionSnapshot { events } = &*message {
+                told.push(events.iter().filter(|event| event.kind == "bot").count());
+            }
+        }
+        assert!(told.len() > waiting.len(), "{told:?}");
+        assert_eq!(told.last(), Some(&0), "{told:?}");
         let _ = std::fs::remove_dir_all(&core.root);
     }
 

@@ -33,6 +33,8 @@ fn clip(text: &str, max: usize) -> String {
 
 /// Tell every client showing this chat that its cards changed.
 pub(super) fn announce(app: &AppState, lead_session_id: &str) {
+    // A bot's waiting tasks are what its row says.
+    attention::broadcast(app);
     let _ = app
         .hub
         .hub_events_tx
@@ -712,7 +714,7 @@ pub(super) fn handle_act(
     action: String,
     card_id: String,
     suggestion_id: Option<String>,
-    generation: u64,
+    generation: Option<u64>,
     agent: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -744,8 +746,17 @@ pub(super) fn handle_act(
         let Ok(lead_key) = key_of(&state.app, &session_id, &provider) else {
             return refuse("that chat no longer exists");
         };
-        if !super::crew_actions::holds_input_lease(&state, &lead_key, generation) {
-            return refuse("Take control of this chat before answering a suggestion");
+        if !generation.is_some_and(|generation| {
+            super::crew_actions::holds_input_lease(&state, &lead_key, generation)
+        }) {
+            let (app, lead) = (state.app.clone(), session_id.clone());
+            let stopped = action == "dismiss"
+                && tokio::task::spawn_blocking(move || super::bots::leads_a_stopped(&app, &lead))
+                    .await
+                    .unwrap_or(false);
+            if !stopped {
+                return refuse("Take control of this chat before answering a suggestion");
+            }
         }
         let acted = act(
             &state.app,

@@ -1819,7 +1819,14 @@ fn spawn_agent_turn_state_task(state: AppState, mut open_turns: attention::OpenT
                     for step in 1..=60u64 {
                         let (app, key) = (app.clone(), key.clone());
                         let after = tokio::task::spawn_blocking(move || {
-                            sub_sessions::promote_after_exit(&app, &key, sequence)
+                            let after = sub_sessions::promote_after_exit(&app, &key, sequence);
+                            // A bot that stopped by itself is told as one a person stopped.
+                            if after == sub_sessions::AfterExit::Promoted
+                                && bots::leads_a_stopped(&app, &key.session_id)
+                            {
+                                bots::announce(&app);
+                            }
+                            after
                         })
                         .await;
                         if !matches!(after, Ok(sub_sessions::AfterExit::Wait)) {

@@ -698,7 +698,13 @@ pub(super) fn act(
             "deliver_again" if db.redeliver_bot_event(post_id).map_err(failed)? => Ok(None),
             "dismiss_post"
                 if db
-                    .move_bot_post(post_id, &["unresolved"], "dismissed", "", None)
+                    .move_bot_post(
+                        post_id,
+                        &["unresolved", "failed", "unconfirmed"],
+                        "dismissed",
+                        "",
+                        None,
+                    )
                     .map_err(failed)? =>
             {
                 Ok(None)
@@ -1092,15 +1098,11 @@ pub(super) fn source_problems(
         .collect()
 }
 
-/// Tell the bot's chat that its posts changed.
+/// Tell the bot's chat that its posts changed, and its row what waits there now.
 fn announce(app: &AppState, bot: &BotRow) {
+    attention::broadcast(app);
     if let Some(lead) = &bot.lead_session_id {
-        let _ = app
-            .hub
-            .hub_events_tx
-            .send(Arc::new(ServerMessage::InboundChanged {
-                session_id: lead.clone(),
-            }));
+        super::inbound::announce(app, lead);
     }
 }
 
