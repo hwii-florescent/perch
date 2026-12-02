@@ -162,3 +162,18 @@ it("free text accepts any value; Enter reaches the caller unless an arrow picked
   expect(submit).toHaveBeenCalledTimes(2); // accepting a suggestion does not also submit
   expect(input.value).toBe("c");
 });
+
+it("keeps the scrollbar's gutter in the width of a list that scrolls, and only of that one", async () => {
+  // jsdom lays nothing out: give the list the heights of one cut at its cap, then one that fits.
+  const heights = { scrollHeight: 400, clientHeight: 320 };
+  const spies = (["scrollHeight", "clientHeight"] as const).map((name) => vi.spyOn(HTMLElement.prototype, name, "get").mockImplementation(() => heights[name]));
+  act(() => root.render(<Harness />));
+  const trigger = host.querySelector<HTMLElement>('[data-testid="pick"]')!;
+  await openDropdown(trigger);
+  expect(listbox()!.getAttribute("style")).toContain("scrollbar-gutter: stable");
+  await key(trigger, "Escape");
+  heights.scrollHeight = 320;
+  await openDropdown(trigger);
+  expect(listbox()!.getAttribute("style")).not.toContain("scrollbar-gutter");
+  spies.forEach((spy) => spy.mockRestore());
+});
