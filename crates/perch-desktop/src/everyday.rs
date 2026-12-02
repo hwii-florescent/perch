@@ -86,14 +86,22 @@ pub fn note_store(label: &str, store: Option<[u8; 16]>) {
         .insert(label.to_string(), store);
 }
 
-/// Close page `label` and wait (up to 2 s) until Tauri no longer knows it, so a view of the same label can be made.
+/// Close page `label` as its tab's close does (its popups too) and wait (up to 2 s) until Tauri no longer knows it or
+/// them, so a view of the same label can be made and their store let go.
 pub async fn close_and_wait(app: &AppHandle, label: &str) -> Result<(), String> {
     let Some(view) = app.get_webview(label) else {
         return Ok(());
     };
-    view.close().map_err(|e| e.to_string())?;
+    let popups: Vec<String> = openers(|openers| {
+        (openers.iter())
+            .filter(|(_, opener)| opener.as_str() == label)
+            .map(|(popup, _)| popup.clone())
+            .collect()
+    });
+    crate::browser::close_view(app, &view).await?;
     for _ in 0..40 {
-        if app.get_webview(label).is_none() {
+        let gone = |popup: &String| app.get_webview_window(popup).is_none();
+        if app.get_webview(label).is_none() && popups.iter().all(gone) {
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -101,32 +109,38 @@ pub async fn close_and_wait(app: &AppHandle, label: &str) -> Result<(), String> 
     Err("the page's old profile did not close in time".into())
 }
 
-/// Clear every cookie and all site data of tab page `id`'s profile, then load it again. Only a made profile's: the
-/// default store also holds Perch's own window's data.
+/// Clear every cookie and all site data of tab page `id`'s profile, then load its pages again. Only a made profile's:
+/// the default store also holds Perch's own window's data.
 #[tauri::command]
 pub async fn browser_clear_data(app: AppHandle, id: String) -> Result<(), String> {
     let label = crate::browser::label(&id)?;
-    let store = STORES
+    let stores = STORES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|s| s.get(&label).copied())
-        .flatten();
-    let (Some(store), Some(view)) = (store, app.get_webview(&label)) else {
+        .clone()
+        .unwrap_or_default();
+    let Some(store) = stores.get(&label).copied().flatten() else {
         return Err("only a profile you made can be cleared here".into());
     };
+    let labels: Vec<String> = (stores.into_iter())
+        .filter(|(_, s)| *s == Some(store))
+        .map(|(label, _)| label)
+        .collect();
     #[cfg(target_os = "macos")]
-    app.run_on_main_thread(move || {
-        // SAFETY: on the main thread.
-        unsafe {
-            webkit::clear_store(Some(store), move || {
-                let _ = view.reload();
-            })
-        }
-    })
-    .map_err(|e| e.to_string())?;
+    app.clone()
+        .run_on_main_thread(move || {
+            // SAFETY: on the main thread.
+            unsafe {
+                webkit::clear_store(Some(store), move || {
+                    for view in labels.iter().filter_map(|label| app.get_webview(label)) {
+                        let _ = view.reload();
+                    }
+                })
+            }
+        })
+        .map_err(|e| e.to_string())?;
     #[cfg(not(target_os = "macos"))]
-    let _ = (store, view);
+    let _ = (app, labels);
     Ok(())
 }
 
@@ -134,7 +148,7 @@ pub async fn browser_clear_data(app: AppHandle, id: String) -> Result<(), String
 /// its store and data go.
 #[tauri::command]
 pub async fn browser_remove_profile(app: AppHandle, profile: String) -> Result<(), String> {
-    let _changing = STORE_CHANGES.lock().await;
+    let changing = STORE_CHANGES.lock().await;
     let Some(store) = perch_core::settings::browser_store(&profile)
         .filter(|_| profile != perch_core::settings::AGENT_PROFILE)
     else {
@@ -156,12 +170,16 @@ pub async fn browser_remove_profile(app: AppHandle, profile: String) -> Result<(
             .get_or_insert_default()
             .remove(&label);
     }
+    drop(changing);
+    // WebKit refuses while a closed view still has the store open, and lets it go a moment later.
+    // ponytail: 30 tries a second apart; a store still open after that keeps its data, and the UI drops the error.
     #[cfg(target_os = "macos")]
-    return app
-        .remove_data_store(store)
-        .await
-        .map_err(|e| e.to_string());
-    #[cfg(not(target_os = "macos"))]
+    for tries in 0.. {
+        match app.remove_data_store(store).await {
+            Err(_) if tries < 30 => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+            done => return done.map_err(|e| e.to_string()),
+        }
+    }
     Ok(())
 }
 

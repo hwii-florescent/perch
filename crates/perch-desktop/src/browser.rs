@@ -576,21 +576,24 @@ pub async fn browser_hide(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
     match app.get_webview(&label(&id)?) {
-        Some(view) => {
-            #[cfg(target_os = "macos")]
-            release_focus(&app, &view).await?;
-            if let Some(asked) = ASKED_FILE
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_mut()
-            {
-                asked.remove(view.label());
-            }
-            crate::everyday::forget(&app, view.label());
-            view.close().map_err(|e| e.to_string())
-        }
+        Some(view) => close_view(&app, &view).await,
         None => Ok(()),
     }
+}
+
+/// Close tab page `view`: the keyboard back to Perch, its asked file, its popups and what was heard of it, then it.
+pub async fn close_view(app: &AppHandle, view: &tauri::Webview) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    release_focus(app, view).await?;
+    if let Some(asked) = ASKED_FILE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        asked.remove(view.label());
+    }
+    crate::everyday::forget(app, view.label());
+    view.close().map_err(|e| e.to_string())
 }
 
 #[tauri::command]

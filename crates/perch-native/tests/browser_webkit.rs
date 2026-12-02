@@ -1290,8 +1290,26 @@ mod probe {
                             "two profiles keep separate cookies",
                             !had(1, "who=default") && had(2, "who=default") && !had(2, "who=work"),
                         );
+                        // Removed while a page is on it: the page goes back to Default, then the store goes.
+                        let _ = pages.borrow_mut().set_profile(&key, &work.id);
+                        redraw(cx, false);
+                        pause(1500).await;
                         pages.borrow_mut().set_profiles(Some(Vec::new()));
-                        pause(500).await;
+                        redraw(cx, false);
+                        // The window's poll each second tries again while the closed view still has the store open.
+                        for _ in 0..5 {
+                            pause(1000).await;
+                            pages.borrow_mut().poll_downloads();
+                        }
+                        let (send, kept) = std::sync::mpsc::channel();
+                        let _ = <wry::WebView as wry::WebViewExtDarwin>::fetch_data_store_identifiers(move |ids| {
+                            let _ = send.send(ids);
+                        });
+                        pause(1000).await;
+                        let work_store = perch_core::settings::browser_store(&work.id);
+                        let left = kept.try_recv().map(|ids| ids.iter().any(|id| Some(*id) == work_store));
+                        println!("browser_webkit: removed profile's store still listed: {left:?}");
+                        check("a removed profile's store goes", left == Ok(false));
 
                         // A download is a load that starts (clearing the failure) and is no failure itself.
                         pages

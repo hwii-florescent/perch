@@ -160,6 +160,7 @@ function props(raw) {
               .map((o) => ({ id: o.id, name: o.name })),
             locked: raw.profile.locked === true,
             named: raw.profile.named === true,
+            canClear: raw.profile.canClear !== false,
           }
         : null,
     viewport:

@@ -3170,8 +3170,8 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
     ),
     (
         "link.open",
-        "Open an https link where Settings says (a click's choice; shift: the other place)",
-        "{url, shift?}",
+        "Open an https link where Settings says (a click's choice; shift: the other place; external: the system browser)",
+        "{url, shift?, external?}",
     ),
     (
         "session.start",

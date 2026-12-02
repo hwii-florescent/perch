@@ -29,7 +29,7 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{
     NewWindowResponse, WebViewBuilder, WebViewBuilderExtDarwin, WebViewBuilderExtMacos,
@@ -56,6 +56,8 @@ pub struct WryFactory {
     window: Rc<Window>,
     /// Stores WebKit has cleared, for [`PageFactory::take_cleared`].
     cleared: Rc<RefCell<Vec<Option<[u8; 16]>>>>,
+    /// Removed profiles' stores WebKit still had open, and how often each was tried ([`PageFactory::retry_removals`]).
+    unremoved: Unremoved,
 }
 
 /// What a window's pages share.
@@ -103,6 +105,7 @@ impl WryFactory {
                 made: Cell::new(0),
             }),
             cleared: Rc::default(),
+            unremoved: Arc::default(),
         })
     }
 }
@@ -190,12 +193,32 @@ impl PageFactory for WryFactory {
     }
 
     fn remove_store(&mut self, store: [u8; 16]) {
-        wry::WebView::remove_data_store(&store, |done| {
-            if let Err(error) = done {
-                eprintln!("perch-native: a removed profile's store could not go: {error}");
-            }
-        });
+        remove_store(store, 0, &self.unremoved);
     }
+
+    fn retry_removals(&mut self) {
+        let due = std::mem::take(&mut *self.unremoved.lock().unwrap_or_else(|e| e.into_inner()));
+        for (store, tries) in due {
+            remove_store(store, tries, &self.unremoved);
+        }
+    }
+}
+
+/// Removed profiles' stores to try again, with their tries so far.
+type Unremoved = Arc<Mutex<Vec<([u8; 16], u32)>>>;
+
+/// Remove named `store` and its data. WebKit refuses while a view still has it open (a page just closed lets go a
+/// moment later), so a refused one is tried again each second.
+/// ponytail: 30 tries; a store still open after that (an unadopted popup's) keeps its data, said only on stderr.
+fn remove_store(store: [u8; 16], tries: u32, unremoved: &Unremoved) {
+    let unremoved = Arc::clone(unremoved);
+    wry::WebView::remove_data_store(&store, move |done| match done {
+        Err(_) if tries < 30 => {
+            (unremoved.lock().unwrap_or_else(|e| e.into_inner())).push((store, tries + 1))
+        }
+        Err(error) => eprintln!("perch-native: a removed profile's store could not go: {error}"),
+        Ok(()) => {}
+    });
 }
 
 /// A page over `window`, called `key`, not loading anything yet; a popup (`popup`: what WebKit gave for it) `depth`

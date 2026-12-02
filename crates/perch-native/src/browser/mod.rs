@@ -228,6 +228,8 @@ pub trait PageFactory {
     }
     /// Remove named `store` and its data; no view uses it any more.
     fn remove_store(&mut self, _store: [u8; 16]) {}
+    /// Try again the removals WebKit refused while a closed view still had its store open (each second).
+    fn retry_removals(&mut self) {}
     /// The view WebKit made for popup `key` ([`PageEvent::Popup`]), handed over once.
     fn adopt(&mut self, _key: &str) -> Option<Box<dyn PageView>> {
         None

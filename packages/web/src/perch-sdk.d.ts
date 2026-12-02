@@ -2952,9 +2952,6 @@ declare module "@perch/sdk" {
     /** The workspace's downloads, newest first: Cancel an active one, Show in Finder a finished one (never opened),
      * Clear the finished ones. */
     downloads?: { items: BrowserDownload[]; onCancel(id: number): void; onReveal(id: number): void; onClear(): void };
-    /** The page's viewport, where Perch has it: its size in CSS pixels (no width: it fills its pane), drawn centred and
-     * scaled down to fit (`scale`, 1 when it fits), and its appearance. `open`: its row shows under the toolbar.
-     * `onToggle` opens the row, or closes it and the page fills its pane in the system's appearance again. */
     /** The page's profile, where the core keeps profiles: `current` ("" Default, `agent`, or a made profile's id), the
      * `options` it may move to (Default first), `locked` for an agent's page (it stays on Agent), `named` false where
      * the system has no named stores (before macOS 14: Default only), `canClear` false where its data may not be
@@ -2970,6 +2967,9 @@ declare module "@perch/sdk" {
       onPick(id: string): void;
       onClear(): void;
     };
+    /** The page's viewport, where Perch has it: its size in CSS pixels (no width: it fills its pane), drawn centred and
+     * scaled down to fit (`scale`, 1 when it fits), and its appearance. `open`: its row shows under the toolbar.
+     * `onToggle` opens the row, or closes it and the page fills its pane in the system's appearance again. */
     viewport?: {
       open: boolean;
       width: number | null;

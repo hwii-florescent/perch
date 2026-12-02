@@ -435,6 +435,7 @@ impl Browsers {
         if self.downloads.active() {
             self.factory.poll_downloads();
         }
+        self.factory.retry_removals();
         // A cleared profile's pages load again, signed out.
         for store in self.factory.take_cleared() {
             for page in self.pages.values_mut() {
@@ -538,8 +539,11 @@ impl Browsers {
         };
         let named = self.factory.named_stores();
         let mut options = vec![json!({ "id": "", "name": "Default" })];
-        if named {
+        // Before macOS 14 Agent is listed only for an agent's page, which is on it.
+        if named || state.profile == AGENT_PROFILE {
             options.push(json!({ "id": AGENT_PROFILE, "name": "Agent" }));
+        }
+        if named {
             options.extend(made.iter().map(|p| json!({ "id": p.id, "name": p.name })));
         }
         json!({
@@ -946,6 +950,11 @@ mod tests {
             b.everyday_props(&agent)["profile"]["canClear"],
             json!(false),
             "before macOS 14 an agent's page has a store of its own, which goes with it"
+        );
+        assert_eq!(
+            b.everyday_props(&agent)["profile"]["options"][1]["name"],
+            "Agent",
+            "and it is named for the one it is on"
         );
         calls.borrow_mut().named = true;
         assert!(b.set_profile(&agent, "").is_err());

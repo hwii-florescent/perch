@@ -644,6 +644,9 @@ impl SettingsStore {
         if let Some(links) = patch.browser_links {
             guard.browser_links = links;
         }
+        // ponytail: the whole list, as the client last saw it; two apps editing profiles within one settings push of
+        // each other can drop a profile the other just made (and every app then removes its store). Patching by
+        // operation (add, rename, remove an id) would close that.
         if let Some(profiles) = profiles {
             guard.browser_profiles = profiles;
         }

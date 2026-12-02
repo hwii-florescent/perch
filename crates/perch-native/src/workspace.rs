@@ -3827,8 +3827,15 @@ impl Workspace {
                 if !crate::handoff::is_web_link(url) {
                     return Err("Only an https link can be opened.".into());
                 }
-                let shift = args.and_then(|a| a.get("shift")).and_then(Value::as_bool);
-                self.open_web_link(url, shift.unwrap_or(false), cx);
+                let flag = |name: &str| {
+                    (args.and_then(|a| a.get(name)).and_then(Value::as_bool)).unwrap_or(false)
+                };
+                // `external`: a link that leaves Perch whatever Settings say (a Settings screen's own links).
+                if flag("external") {
+                    (self.opener)(&Target::Url(url.to_string()));
+                } else {
+                    self.open_web_link(url, flag("shift"), cx);
+                }
             }
             "overlay.close" => {
                 if let Some(top) = self.screens.top_modal() {
