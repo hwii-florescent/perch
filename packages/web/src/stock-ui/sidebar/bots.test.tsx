@@ -213,3 +213,14 @@ it.each([false, true])("Bots, Projects and Quickchat each fold, stay folded and 
   expect([list.q("workspace-projects-collapse"), list.rows().length]).toEqual([null, 4]);
   list.done();
 });
+
+it("By status gives a bot's line to its reason, not to its home's name", () => {
+  storage.set("perch.sidebar.organize", "status");
+  const homes = ["ann", "zed"].map((id) => ({ id: `home-${id}`, projectId: "bots", hostId: "local", path: `/bots/${id}`, name: id, dirty: false, state: "active" as const, createdAt: 1, updatedAt: 1 }));
+  usePerchStore.setState({ workspaces: [...usePerchStore.getState().workspaces, ...homes], sessions: [lead("ann", { blocked: true, currentProviderId: "terminal" }), lead("zed")] });
+  const t = mount();
+  expect([...document.querySelectorAll('[data-testid="status-row-detail"]')].map((el) => el.textContent)).toEqual(["Waiting for you"]);
+  // Counted even while its agent cannot be told from a plain terminal.
+  expect(t.q("workspace-needs-you")!.textContent).toBe("1 needs you");
+  t.done();
+});

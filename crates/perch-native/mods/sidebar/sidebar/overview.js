@@ -529,7 +529,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                                     cluster.project && !cluster.project.quickchat && projectPlus(cluster.project, cn(PROJECT_ICON, "size-5"))
                                 ]
                             }),
-                            sessionList(cluster.sessions, `status:${section.key}:${cluster.id}`, "status", (session) => [session.workspaceLabel, section.key === "needs" ? session.needReason : null].filter(Boolean).join(" · "))
+                            sessionList(cluster.sessions, `status:${section.key}:${cluster.id}`, "status", (session) => [isBot(session) ? null : session.workspaceLabel, section.key === "needs" ? session.needReason : null].filter(Boolean).join(" · "))
                         ]
                     }, cluster.id)))
                 ]
@@ -984,7 +984,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                 className: "flex min-w-0 items-center gap-[0.45rem] py-[0.55rem]",
                 children: [
                     _jsx("span", {
-                        className: "text-[13px] font-semibold text-fg min-[701px]:text-[12px] min-[701px]:font-medium min-[701px]:text-subtext-0",
+                        className: "text-[13px] font-semibold whitespace-nowrap text-fg min-[701px]:text-[12px] min-[701px]:font-medium min-[701px]:text-subtext-0",
                         "data-testid": "workspace-overview-title",
                         children: "Sessions"
                     }),
