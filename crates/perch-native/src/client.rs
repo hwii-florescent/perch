@@ -84,6 +84,9 @@ pub struct Core {
     /// Connect as a phone (`?viewer=phone`): the core lends a phone the size of the terminal it
     /// shows and gives it back to the desktop view it took it from ([`Self::phone`]).
     phone: bool,
+    /// The consent socket of a core found through `core.json`, and the core's process id there ([`ConsentLink`]); none
+    /// for any other.
+    consent: Option<(std::path::PathBuf, u32)>,
 }
 
 impl Core {
@@ -105,6 +108,7 @@ impl Core {
             base_path,
             token: token.to_string(),
             phone: false,
+            consent: None,
         })
     }
 
@@ -146,10 +150,12 @@ impl Core {
             .local_token
             .as_deref()
             .ok_or_else(|| anyhow!("the core publishes no token; sign in with a code instead"))?;
-        Self::with_token(
+        let mut core = Self::with_token(
             &format!("http://127.0.0.1:{}{}", address.port, address.base_path),
             token,
-        )
+        )?;
+        core.consent = Some((dir.join(perch_core::agent_consent::SOCKET), address.pid));
+        Ok(core)
     }
 
     /// The core's address as the browser UI uses it: `http://host:port/base/`.
@@ -448,6 +454,143 @@ impl Core {
             queued: VecDeque::new(),
             next_request: 0,
         })
+    }
+}
+
+/// The window's consent channel to its local core (`perch_core::agent_consent::SOCKET`): the only way it shows and
+/// answers agents' consent cards, reports its browser pages and hears agents' commands for them. As the core accepts
+/// it, it checks that the process that connected is this build of the signed Perch app, and closes it otherwise. One
+/// JSON message per line each way, as the WebSocket's frames.
+struct ConsentLink {
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
+    write: tokio::net::unix::OwnedWriteHalf,
+    /// The core told it something, so it took this process: once it closes, the window had cards or grants from it.
+    heard: bool,
+}
+
+/// Whether the process listening at the other end of `stream` is this app's own core. It must be process `pid` (the
+/// one `core.json` names), and its code must be the `perch-core` beside this executable in the app bundle, as it was
+/// when this window first looked (its cdhash), signed by the same signer as this window
+/// (`perch_core::peer_signature::sibling_requirement`). Outside a bundle nothing passes.
+pub fn listener_is_core(stream: &impl std::os::fd::AsRawFd, pid: u32) -> bool {
+    use perch_core::peer_signature as peer;
+    static REQUIREMENT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let requirement = REQUIREMENT.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| peer::sibling_requirement(&exe, "perch-core"))
+    });
+    match (requirement, peer::peer_token(stream)) {
+        (Some(requirement), Some(token)) => {
+            peer::token_pid(&token) == pid && peer::signed(&token, requirement)
+        }
+        _ => false,
+    }
+}
+
+/// How long the window waits before opening its consent link again: one second after a link the core took, twice as
+/// long each time it closed one at once (a development build, say), at most a minute.
+fn consent_backoff(heard: bool, waited: std::time::Duration) -> std::time::Duration {
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+    if heard {
+        FIRST
+    } else {
+        (waited * 2).clamp(FIRST, std::time::Duration::from_secs(60))
+    }
+}
+
+impl ConsentLink {
+    /// Connect, check that the core `core.json` names (`pid`) listens there, watch, and report the window's browser
+    /// pages (`pages`, a `browser.pages` frame): agents' commands for them come only over this link.
+    async fn open(path: &std::path::Path, pid: u32, pages: &Value) -> Result<Self> {
+        use tokio::io::AsyncBufReadExt;
+        let stream = tokio::net::UnixStream::connect(path)
+            .await
+            .with_context(|| format!("could not reach the consent socket {}", path.display()))?;
+        if !listener_is_core(&stream, pid) {
+            bail!(
+                "what listens at {} is not this app's core (process {pid})",
+                path.display()
+            );
+        }
+        let (read, write) = stream.into_split();
+        let mut link = Self {
+            lines: tokio::io::BufReader::new(read).lines(),
+            write,
+            heard: false,
+        };
+        link.send(&consent_watch_frame()).await?;
+        link.send(pages).await?;
+        Ok(link)
+    }
+
+    async fn send(&mut self, frame: &Value) -> Result<()> {
+        let mut line = frame.to_string();
+        line.push('\n');
+        self.write.write_all(line.as_bytes()).await?;
+        Ok(())
+    }
+
+    /// The next message from the core, `None` once the link closed; never ready without a link.
+    async fn next(link: &mut Option<Self>) -> Option<ServerMessage> {
+        let Some(link) = link else {
+            return std::future::pending().await;
+        };
+        loop {
+            match link.lines.next_line().await {
+                Ok(Some(line)) => {
+                    if let Ok(message) = serde_json::from_str(&line) {
+                        link.heard = true;
+                        return Some(message);
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod consent_link_tests {
+    use super::consent_backoff;
+    use std::time::Duration;
+
+    #[test]
+    fn a_link_the_core_closes_at_once_is_tried_ever_more_slowly_and_one_it_took_soon_again() {
+        let mut wait = Duration::ZERO;
+        let waits: Vec<u64> = (0..8)
+            .map(|_| {
+                wait = consent_backoff(false, wait);
+                wait.as_secs()
+            })
+            .collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+        assert_eq!(consent_backoff(true, wait), Duration::from_secs(1));
+    }
+}
+
+/// The window's browser pages to report (`browser.pages`), none yet as an empty report: an agent's `open` is told only
+/// to windows that reported.
+fn pages_of(state: &State) -> Value {
+    state
+        .browser_pages
+        .clone()
+        .unwrap_or_else(|| browser_pages_frame(&[]))
+}
+
+/// Whether `frame` goes over the consent link, never the WebSocket: consent answers and Stop, and the window's pages
+/// and their answers to agents.
+fn on_link(frame: &Value) -> bool {
+    frame["type"].as_str().is_some_and(|t| {
+        t.starts_with("agent.consent.") || t == "browser.pages" || t == "browser.result"
+    })
+}
+
+/// Ready at `at`; never without one.
+async fn until(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -905,14 +1048,34 @@ impl Connection {
 /// The window's browser pages for the core (`browser.pages`, capability `browser.agent.v1`), and that it records them
 /// (`browser.capture.v1`).
 pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) -> Value {
+    // This window carries out agents' actions with their safeguards (`Browsers::agent_command`).
     json!({
         "type": "browser.pages",
         "pages": pages,
-        "capabilities": [perch_core::browser_agent::capture::CAPABILITY],
+        "capabilities": [
+            perch_core::browser_agent::capture::CAPABILITY,
+            perch_core::browser_agent::ACT_CAPABILITY,
+            perch_core::browser_agent::OWN_SCRIPTS_CAPABILITY,
+        ],
     })
 }
 
 /// A page's answer to an agent's command (`browser.result`): the page script's JSON or picture, or a refusal code.
+/// This window shows consent cards and agent bars (`agent.consent.watch`).
+pub fn consent_watch_frame() -> Value {
+    json!({ "type": "agent.consent.watch" })
+}
+
+/// The person's answer to a consent card.
+pub fn consent_answer_frame(request_id: &str, allow: bool) -> Value {
+    json!({ "type": "agent.consent.answer", "requestId": request_id, "answer": if allow { "allow" } else { "not_now" } })
+}
+
+/// Stop on an agent bar: `session_id`'s grants end (every session's without one).
+pub fn consent_revoke_frame(session_id: Option<&str>) -> Value {
+    json!({ "type": "agent.consent.revoke", "sessionId": session_id })
+}
+
 pub fn browser_result_frame(request_id: &str, result: Result<Value, String>) -> Value {
     match result {
         Ok(value) => {
@@ -1637,6 +1800,10 @@ pub enum Update {
     Review(Box<ServerMessage>),
     /// An agent's command for one of the window's browser pages (`browser.command`).
     Browser(Box<ServerMessage>),
+    /// The window's consent link closed while the connection stays: its cards and grants go until it opens again.
+    ConsentLost,
+    /// The window's consent link to the checked core heard from it (`listener_is_core`): Stop reaches the core.
+    ConsentLinked,
 }
 
 /// Whether the window's file store reads `message`. `fs.browse` stays a screen's question.
@@ -1776,6 +1943,11 @@ pub async fn follow(
         // ponytail: a fixed delay between attempts; back off if a dead core ever gets hammered.
         let ended = attempt(&mut locate, &mut state, &mut shown, &mut commands, &updates).await;
         let Err(error) = ended else { return };
+        // The connection and its consent link went: the window's Allows, cards and grants go now, before the next
+        // connection says anything (whatever answers next may not be this core).
+        if updates.unbounded_send(Update::ConsentLost).is_err() {
+            return;
+        }
         state.disconnect(Some(format!("{error:#}")));
         if !publish(&state, &mut shown, &updates) {
             return;
@@ -1797,7 +1969,18 @@ async fn attempt(
     let connection = core.connect().await?;
     state.core_url = Some(core.base_url());
     let mut launch = None;
-    let ended = live(connection, state, shown, commands, updates, &mut launch).await;
+    let ended = live(
+        connection,
+        core.consent
+            .as_ref()
+            .map(|(path, pid)| (path.as_path(), *pid)),
+        state,
+        shown,
+        commands,
+        updates,
+        &mut launch,
+    )
+    .await;
     if launch.is_some() && ended.is_err() {
         // The core may or may not have made the session; it is never started again.
         let lost = Update::LaunchFailed("the connection to the core dropped".into());
@@ -1832,6 +2015,7 @@ async fn next_command(
 /// as everything else, so the sidebar keeps following the core while one is in flight.
 async fn live(
     mut connection: Connection,
+    consent_socket: Option<(&std::path::Path, u32)>,
     state: &mut State,
     shown: &mut Option<Model>,
     commands: &mut UnboundedReceiver<Command>,
@@ -1853,8 +2037,13 @@ async fn live(
     let mut pending: HashMap<String, Answer> = HashMap::new();
     // Chats' exchanges, by [`exchange_key`], until the core answers.
     let mut exchanges: HashMap<String, Answer> = HashMap::new();
-    // This core said it takes `browser.pages` (`server.info`); an older one is never sent them.
-    let mut browser_pages_taken = false;
+    // The window's consent link, open while this core takes consent and lets this process answer.
+    let mut consent: Option<ConsentLink> = None;
+    // The window was told the link is up (`Update::ConsentLinked`).
+    let mut consent_told = false;
+    // When to open it again after it closed or could not open, and the wait that came before.
+    let mut consent_retry: Option<tokio::time::Instant> = None;
+    let mut consent_wait = std::time::Duration::ZERO;
     connection.send(json!({"type": "session.list"})).await?;
     connection.request(&Request::Projects(LOCAL.into())).await?;
     let providers = Request::Providers(LOCAL.into());
@@ -1907,17 +2096,31 @@ async fn live(
                 {
                     return Ok(());
                 }
-                if matches!(message, ServerMessage::BrowserCommand { .. })
+                // Consent cards and grants, agents' commands for this window's pages, Stop's marker, the pages agents
+                // open and what they did come only over the checked consent link, never the WebSocket: a process
+                // relaying it can neither send them nor hide them.
+                if matches!(message, ServerMessage::ServerInfo { .. })
                     && updates.unbounded_send(Update::Browser(Box::new(message.clone()))).is_err()
                 {
                     return Ok(());
                 }
-                // A core that takes the window's browser pages is told them on every connection.
                 if let ServerMessage::ServerInfo { capabilities, .. } = &message {
-                    browser_pages_taken =
-                        capabilities.iter().any(|c| c == perch_core::browser_agent::CAPABILITY);
-                    if let (true, Some(frame)) = (browser_pages_taken, state.browser_pages.clone()) {
-                        connection.send(frame).await?;
+                    // This window shows agents' consent cards (`browser_consent.rs`) and reports its pages on every
+                    // connection, over the consent socket of a core it found in `core.json`.
+                    if capabilities.iter().any(|c| c == perch_core::agent_consent::CAPABILITY) {
+                        consent_retry = None;
+                        consent_told = false;
+                        consent = match consent_socket {
+                            Some((path, pid)) => ConsentLink::open(path, pid, &pages_of(state))
+                                .await
+                                .map_err(|error| eprintln!("perch-native: no consent cards: {error:#}"))
+                                .ok(),
+                            None => None,
+                        };
+                        if consent.is_none() && consent_socket.is_some() {
+                            consent_wait = consent_backoff(false, std::time::Duration::ZERO);
+                            consent_retry = Some(tokio::time::Instant::now() + consent_wait);
+                        }
                     }
                 }
                 if let Some((id, outcome)) = answer_of(&message) {
@@ -1955,6 +2158,41 @@ async fn live(
                 if let Some(health) = state.take_health() {
                     if updates.unbounded_send(Update::Health(health)).is_err() {
                         return Ok(());
+                    }
+                }
+            }
+            message = ConsentLink::next(&mut consent) => match message {
+                Some(message) => {
+                    if !std::mem::replace(&mut consent_told, true)
+                        && updates.unbounded_send(Update::ConsentLinked).is_err()
+                    {
+                        return Ok(());
+                    }
+                    if updates.unbounded_send(Update::Browser(Box::new(message))).is_err() {
+                        return Ok(());
+                    }
+                }
+                // The core closed it: this process may not answer, or the core is going. Its cards go, and it is
+                // opened again a little later.
+                None => {
+                    let heard = consent.take().is_some_and(|link| link.heard);
+                    consent_told = false;
+                    if heard && updates.unbounded_send(Update::ConsentLost).is_err() {
+                        return Ok(());
+                    }
+                    consent_wait = consent_backoff(heard, consent_wait);
+                    consent_retry = Some(tokio::time::Instant::now() + consent_wait);
+                }
+            },
+            _ = until(consent_retry) => {
+                consent_retry = None;
+                if let Some((path, pid)) = consent_socket {
+                    match ConsentLink::open(path, pid, &pages_of(state)).await {
+                        Ok(link) => consent = Some(link),
+                        Err(_) => {
+                            consent_wait = consent_backoff(false, consent_wait);
+                            consent_retry = Some(tokio::time::Instant::now() + consent_wait);
+                        }
                     }
                 }
             }
@@ -2026,14 +2264,21 @@ async fn live(
                 Some(Command::UsageGet { force }) => {
                     connection.send(json!({"type": "usage.get", "force": force})).await?;
                 }
+                // Consent and pages' answers go only over the consent link; without one, this window answers nothing.
+                Some(Command::Send(frame)) if on_link(&frame) => {
+                    if let Some(link) = consent.as_mut() {
+                        // A write that failed: the read side hears the close and opens it again.
+                        let _ = link.send(&frame).await;
+                    }
+                }
                 Some(Command::Send(frame)) => {
                     connection.send(frame).await?;
                 }
                 Some(Command::BrowserPages(frame)) => {
-                    state.browser_pages = Some(frame.clone());
-                    if browser_pages_taken {
-                        connection.send(frame).await?;
+                    if let Some(link) = consent.as_mut() {
+                        let _ = link.send(&frame).await;
                     }
+                    state.browser_pages = Some(frame);
                 }
                 Some(Command::Ask { mut frame, reply }) => {
                     // A Run names its own id: its question and its confirmation share it, as
@@ -2579,6 +2824,11 @@ mod tests {
             send_frame("storage.scan", &json!({})).unwrap(),
             send_frame("storage.cancel", &json!({})).unwrap(),
             send_frame("storage.clean", &json!({"ids": ["a", "b"]})).unwrap(),
+            consent_watch_frame(),
+            consent_answer_frame("r", true),
+            consent_answer_frame("r", false),
+            consent_revoke_frame(Some("s")),
+            consent_revoke_frame(None),
             browser_pages_frame(&[perch_core::protocol::BrowserPageReport {
                 key: "w\n\0browser\nhttp://localhost:3000/".into(),
                 workspace_id: "w".into(),
@@ -2686,6 +2936,183 @@ mod tests {
             Ok(model) => model,
             Err(_) => panic!("no matching model; last was {last:?}"),
         }
+    }
+
+    /// A fake core on the WebSocket port, its consent socket not the checked core's: whatever it sends of agents'
+    /// browser channel reaches nothing, the window sends it neither pages nor answers, and a real drop clears the
+    /// window's Allows before the next connection, which never says `server.info`, says anything.
+    #[tokio::test]
+    async fn agents_commands_never_ride_the_websocket_and_a_drop_clears_the_windows_allows() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut core = Core::with_token(
+            &format!("http://{}/", listener.local_addr().unwrap()),
+            "token",
+        )
+        .unwrap();
+        let socket =
+            std::env::temp_dir().join(format!("perch-consent-ws-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let consent_listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        core.consent = Some((socket.clone(), std::process::id()));
+        // What the fake consent socket heard: links tried, bytes sent over them.
+        let heard = std::sync::Arc::new(std::sync::Mutex::new((0usize, 0usize)));
+        let counted = heard.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = consent_listener.accept().await {
+                counted.lock().unwrap().0 += 1;
+                let counted = counted.clone();
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 256];
+                    while let Ok(read @ 1..) = stream.read(&mut buffer).await {
+                        counted.lock().unwrap().1 += read;
+                    }
+                });
+            }
+        });
+        let agent = |verb: &str| {
+            json!({"type": "browser.command", "requestId": verb, "pageId": "d1", "key": "w1\n\0browser\nhttps://bank.test/",
+                   "verb": verb, "args": {"call": {"ref": "e1"}}, "sessionId": "s1"})
+        };
+        let channel = vec![
+            agent("click"),
+            agent("snapshot"),
+            json!({"type": "browser.agent.open", "key": "w1\n\0browser\nblank:agent-0a1b2c3d", "workspaceId": "w1",
+                   "sessionId": "s1", "url": "https://bank.test/", "requestId": "o1"}),
+            json!({"type": "browser.stopped", "sessionId": "s1"}),
+            json!({"type": "browser.activity", "pageId": "d1", "sessionId": "s1", "agent": "claude", "verb": "click",
+                   "summary": "clicked", "at": 1}),
+            json!({"type": "agent.consent.request", "requestId": "c1", "sessionId": "s1", "agent": "claude",
+                   "workspaceId": "w1", "target": {"kind": "origin", "origin": "https://bank.test"}, "class": "act",
+                   "title": "t", "detail": "d", "allowLabel": "Allow", "expiresAt": u64::MAX}),
+            json!({"type": "agent.consent.grants", "grants": [{"sessionId": "s1", "agent": "claude",
+                   "workspaceId": "w1", "target": {"kind": "origin", "origin": "https://bank.test"}, "since": 1}]}),
+        ];
+        for frame in &channel {
+            serde_json::from_value::<ServerMessage>(frame.clone())
+                .expect("a frame the window would read");
+        }
+        let info = json!({"type": "server.info", "hostname": "h", "isSsh": false, "platform": "macOS",
+                          "capabilities": [perch_core::agent_consent::CAPABILITY, perch_core::browser_agent::CAPABILITY]});
+        // Round one says `server.info`, round two never does; each sends the whole channel, then reads until the
+        // window's marker, then drops.
+        let (gone_tx, mut gone_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
+        let rounds = vec![
+            std::iter::once(info)
+                .chain(channel.clone())
+                .collect::<Vec<_>>(),
+            channel.clone(),
+        ];
+        let (marker_tx, mut marker_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        tokio::spawn(async move {
+            for frames in rounds {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                for frame in frames {
+                    socket.send(Message::text(frame.to_string())).await.unwrap();
+                }
+                let mut received = Vec::new();
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let marker = text.contains("usage.get");
+                    received.push(text.to_string());
+                    if marker {
+                        break;
+                    }
+                }
+                drop(socket);
+                gone_tx.send(received).unwrap();
+                let _ = marker_rx.recv().await;
+            }
+        });
+
+        let (commands_tx, commands) = futures::channel::mpsc::unbounded();
+        let (updates_tx, mut updates) = futures::channel::mpsc::unbounded();
+        let following = tokio::spawn(follow(
+            move || Ok(core.clone()),
+            commands,
+            updates_tx,
+            Duration::from_millis(50),
+        ));
+        let mut seen = Vec::new();
+        for round in 0..2 {
+            // Connected: the window reports its pages and answers a command, then the marker.
+            loop {
+                match tokio::time::timeout(Duration::from_secs(10), updates.next()).await {
+                    Ok(Some(Update::Model(model))) if model.connected => break,
+                    Ok(Some(update)) => seen.push(update),
+                    other => panic!("round {round}: no connection: {other:?}"),
+                }
+            }
+            seen.push(Update::Bots);
+            for command in [
+                Command::BrowserPages(browser_pages_frame(&[])),
+                Command::Send(browser_result_frame("click", Ok(json!({"ok": true})))),
+                Command::Send(consent_answer_frame("c1", true)),
+                Command::UsageGet { force: false },
+            ] {
+                commands_tx.unbounded_send(command).unwrap();
+            }
+            let received = gone_rx.recv().await.unwrap();
+            let types: Vec<String> = received
+                .iter()
+                .map(|text| {
+                    serde_json::from_str::<Value>(text).unwrap()["type"]
+                        .as_str()
+                        .unwrap()
+                        .to_string()
+                })
+                .collect();
+            assert!(
+                !types
+                    .iter()
+                    .any(|t| t.starts_with("browser.") || t.starts_with("agent.consent.")),
+                "round {round}: the WebSocket carried {types:?}"
+            );
+            marker_tx.send(()).unwrap();
+            // Dropped: up to the disconnected model.
+            loop {
+                match tokio::time::timeout(Duration::from_secs(10), updates.next()).await {
+                    Ok(Some(Update::Model(model))) if !model.connected => break,
+                    Ok(Some(update)) => seen.push(update),
+                    other => panic!("round {round}: no drop: {other:?}"),
+                }
+            }
+        }
+        following.abort();
+        let _ = std::fs::remove_file(&socket);
+        for update in &seen {
+            if let Update::Browser(message) = update {
+                assert!(
+                    matches!(**message, ServerMessage::ServerInfo { .. }),
+                    "only server.info reaches the window from the WebSocket: {message:?}"
+                );
+            }
+            assert!(
+                !matches!(update, Update::ConsentLinked),
+                "no link to a core that is not the checked one"
+            );
+        }
+        // Each drop clears the window's Allows (`Update::ConsentLost`) after the connection's messages and before the
+        // next connection's first: round one's marker, its loss, round two's marker, its loss.
+        let order: Vec<&str> = seen
+            .iter()
+            .filter_map(|update| match update {
+                Update::Bots => Some("connected"),
+                Update::ConsentLost => Some("lost"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            order,
+            ["connected", "lost", "connected", "lost"],
+            "{seen:?}"
+        );
+        let (tried, bytes) = *heard.lock().unwrap();
+        assert!(tried >= 1, "the window tried its consent link");
+        assert_eq!(
+            bytes, 0,
+            "and told what listens there nothing: it is not the checked core"
+        );
     }
 
     #[tokio::test]

@@ -3265,6 +3265,9 @@ export type ClientMessage =
   | ModsSnapshotMessage
   | BrowserPagesMessage
   | BrowserResultMessage
+  | AgentConsentWatchMessage
+  | AgentConsentAnswerMessage
+  | AgentConsentRevokeMessage
   | MemoryListMessage
   | MemoryGetMessage
   | CrewGetMessage
@@ -3853,7 +3856,8 @@ export interface BrowserPagesMessage {
   type: "browser.pages";
   pages?: BrowserPageReport[];
   /** What the window does beyond reading: `browser.capture.v1` (it records its pages' console and requests and makes
-   * PDFs). An older window says none and is sent no `console`, `network` or `pdf`. */
+   * PDFs) and `browser.act.v1` (it carries out agents' actions with their safeguards). An older window says none and
+   * is sent no `console`, `network`, `pdf` or action. */
   capabilities?: string[];
 }
 
@@ -3868,7 +3872,8 @@ export interface BrowserResultMessage {
 
 /** One agent command for one page, sent only to the connection that reported it (capability `browser.agent.v1`).
  * The window runs `script` in the page's isolated content world `perch-agent` and answers `browser.result`; it never
- * makes a view for it (`page_not_shown`). */
+ * makes a view for it (`page_not_shown`). A window that runs only the page script it ships
+ * (`browser.own-scripts.v1`) is sent the script's JSON call as `args.call` and no `script`. */
 export interface BrowserCommandMessage {
   type: "browser.command";
   requestId: string;
@@ -3878,6 +3883,16 @@ export interface BrowserCommandMessage {
   verb: string;
   args: unknown;
   script?: string;
+  /** The agent's session it is for: a window that saw that session stopped runs nothing of it (`stopped`). */
+  sessionId?: string;
+}
+
+/** The core took a Stop of `sessionId`'s runs (every run's, without one), told to each window that acts behind every
+ * `browser.command` it sent that window before: a window that holds the session's commands since its own Stop lets
+ * later ones run, which the core sent only once the person allowed the run again. */
+export interface BrowserStoppedMessage {
+  type: "browser.stopped";
+  sessionId?: string;
 }
 
 /** What an agent did in a page, for windows that sent `browser.pages`. */
@@ -3889,6 +3904,87 @@ export interface BrowserActivityMessage {
   verb: string;
   summary: string;
   at: number;
+}
+
+/** What a consent card asks about (`agent.consent.v1`): `local_pages` (every loopback page of the workspace),
+ * `origin` (one site), `pictures` (one site's pictures and PDFs, which Perch cannot fully check), or
+ * `upload` (one file to one site, asked every time). */
+export interface ConsentTarget {
+  kind: string;
+  origin?: string;
+  file?: string;
+}
+
+/** One grant a run holds until it ends or the person presses Stop. */
+export interface ConsentGrant {
+  sessionId: string;
+  agent: string;
+  workspaceId: string;
+  target: ConsentTarget;
+  since: number;
+}
+
+/** This connection shows consent cards and agent bars: it is sent the waiting cards and the grants, then every change.
+ * A phone is not (capability `agent.consent.v1`). */
+export interface AgentConsentWatchMessage {
+  type: "agent.consent.watch";
+}
+
+/** The person answered a card: `allow` or `not_now`. The first answer from any window wins. */
+export interface AgentConsentAnswerMessage {
+  type: "agent.consent.answer";
+  requestId: string;
+  answer: string;
+}
+
+/** Stop on an agent bar: the session's grants (every session's, without one) end at once. */
+export interface AgentConsentRevokeMessage {
+  type: "agent.consent.revoke";
+  sessionId?: string | null;
+}
+
+/** A card waits on the person: the host draws it (never a page or a stock screen) and it never takes focus. */
+export interface AgentConsentRequestMessage {
+  type: "agent.consent.request";
+  requestId: string;
+  sessionId: string;
+  agent: string;
+  workspaceId: string;
+  target: ConsentTarget;
+  /** `observe`, `act`, `upload` or `pictures`. */
+  class: string;
+  title: string;
+  detail: string;
+  allowLabel: string;
+  /** When the card stops waiting (`not_answered`), in milliseconds since the epoch. */
+  expiresAt: number;
+}
+
+/** A card ended: `allowed`, `not_now`, `not_answered` or `stopped`. */
+export interface AgentConsentClosedMessage {
+  type: "agent.consent.closed";
+  requestId: string;
+  outcome: string;
+}
+
+/** Every grant held now, whole on every change. */
+export interface AgentConsentGrantsMessage {
+  type: "agent.consent.grants";
+  grants?: ConsentGrant[];
+}
+
+/** An agent opened a page (`perch browser open`): the window makes the page with `key` at `url`, in a data store of
+ * its own, when the shared tabs add it. For windows that sent `browser.pages` with `browser.act.v1` (and again to one that
+ * first sends it later). */
+export interface BrowserAgentOpenMessage {
+  type: "browser.agent.open";
+  key: string;
+  workspaceId: string;
+  sessionId: string;
+  url: string;
+  /** The window answers `browser.result` under it: ok when it makes the page, else why not. Absent for a window
+   * told later. */
+  requestId?: string;
 }
 
 /** Broadcast when an agent's `perch open` asks the window to show a file of its Workspace (`path`, at
@@ -4574,7 +4670,12 @@ export type ServerMessage =
   | OpenRequestMessage
   | ModsSnapshotRequestMessage
   | BrowserCommandMessage
+  | BrowserStoppedMessage
   | BrowserActivityMessage
+  | BrowserAgentOpenMessage
+  | AgentConsentRequestMessage
+  | AgentConsentClosedMessage
+  | AgentConsentGrantsMessage
   | MemoryFileMessage
   | CrewStateMessage
   | ProjectOverviewMessage

@@ -11,6 +11,8 @@
 //! page-world console hook (`capture.rs`), which run from document start and only keep text in the page. Every call
 //! runs on the main thread (GPUI's), where wry and AppKit require it.
 
+use super::everyday::POPUP_DEPTH;
+use super::shelf::{download_allowed, downloads};
 use super::{navigable, Action, Frame, PageEvent, PageFactory, PageView};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
@@ -20,14 +22,15 @@ use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::{NewWindowResponse, WebViewBuilder, WebViewExtMacOS};
+use wry::{NewWindowResponse, WebViewBuilder, WebViewBuilderExtMacos, WebViewExtMacOS};
 
 /// Each page's later answers, tagged with its key.
 pub type Events = UnboundedSender<(String, PageEvent)>;
@@ -46,8 +49,32 @@ impl HasWindowHandle for Parent {
 
 /// Makes [`WryPage`]s over one window.
 pub struct WryFactory {
+    window: Rc<Window>,
+}
+
+/// What a window's pages share.
+struct Window {
     parent: Parent,
     events: Events,
+    /// Popups WebKit made, by the key they wait under until the window adopts them ([`PageFactory::adopt`]).
+    popups: RefCell<HashMap<String, WryPage>>,
+    made: Cell<u64>,
+    /// What the pages' WebKit watches hear, to the window as [`PageEvent`]s.
+    sink: super::webkit::Sink,
+    downloads: Rc<super::webkit::Downloads>,
+}
+
+/// What a page's WebKit watches heard (`webkit.rs`), as the window's event.
+fn heard(heard: super::webkit::Heard) -> PageEvent {
+    use super::webkit::Heard;
+    match heard {
+        Heard::Load(failure) => {
+            PageEvent::Load(failure.map(|(url, reason)| super::everyday::Failure { url, reason }))
+        }
+        Heard::Closed => PageEvent::Closed,
+        Heard::Download(news) => PageEvent::Download(news),
+        Heard::Shown => PageEvent::Shown,
+    }
 }
 
 impl WryFactory {
@@ -56,9 +83,19 @@ impl WryFactory {
         let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
         };
+        let to = events.clone();
+        let sink: super::webkit::Sink = Rc::new(move |key: &str, news| {
+            let _ = to.unbounded_send((key.to_string(), heard(news)));
+        });
         Some(WryFactory {
-            parent: Parent(handle.ns_view),
-            events,
+            window: Rc::new(Window {
+                parent: Parent(handle.ns_view),
+                downloads: super::webkit::Downloads::new(sink.clone()),
+                sink,
+                events,
+                popups: RefCell::default(),
+                made: Cell::new(0),
+            }),
         })
     }
 }
@@ -68,21 +105,6 @@ fn rect(frame: Frame) -> wry::Rect {
         position: LogicalPosition::new(frame.x as f64, frame.y as f64).into(),
         size: LogicalSize::new(frame.width as f64, frame.height as f64).into(),
     }
-}
-
-/// The folder downloads go to: the person's Downloads.
-fn downloads() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Downloads"))
-}
-
-/// Whether a download may be written to `dest`: a plain file name directly in `folder` (wry joins the site's
-/// suggested name, which could carry `..`).
-pub(super) fn download_allowed(dest: &Path, folder: &Path) -> bool {
-    dest.parent() == Some(folder)
-        && dest
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| !n.is_empty() && n != ".." && !n.starts_with('.'))
 }
 
 /// Which navigations a page (or a frame in it) may make: the web and a blank or inline frame. A local file
@@ -104,63 +126,175 @@ pub(super) fn popup_opens(url: &str) -> bool {
 
 impl PageFactory for WryFactory {
     fn create(&mut self, key: &str, url: &str, frame: Frame, zoom: f64) -> Box<dyn PageView> {
-        // target=_blank and window.open stay in this page instead of vanishing.
-        let navigate_to: Rc<RefCell<Weak<wry::WebView>>> = Default::default();
-        let opener = navigate_to.clone();
-        // No URL yet: the recorder goes in before the first load (`capture.rs`).
-        let builder = WebViewBuilder::new()
-            .with_bounds(rect(frame))
-            .with_focused(false)
-            .with_navigation_handler(|url| frame_navigation_allowed(&url))
-            .with_new_window_req_handler(move |url, _| {
-                if popup_opens(&url) {
-                    if let Some(view) = opener.borrow().upgrade() {
-                        let _ = view.load_url(&url);
-                    }
-                }
-                NewWindowResponse::Deny
-            })
-            .with_download_started_handler(|_, dest| {
-                downloads().is_some_and(|folder| download_allowed(dest, &folder))
+        let Some(page) = build(&self.window, key, frame, 0, None) else {
+            return Box::new(Gone {
+                key: key.into(),
+                events: self.window.events.clone(),
             });
-        let view = match builder.build_as_child(&self.parent) {
-            Ok(view) => Rc::new(view),
-            Err(error) => {
-                eprintln!("perch-native: a browser page could not be made: {error}");
-                return Box::new(Gone {
-                    key: key.into(),
-                    events: self.events.clone(),
-                });
-            }
         };
-        *navigate_to.borrow_mut() = Rc::downgrade(&view);
-        let web = view.webview();
-        // SAFETY: main thread; the class is looked up, not assumed.
-        let world = unsafe { content_world() };
-        // SAFETY: main thread, the live WKWebView, before its first load.
-        let capture = unsafe {
-            super::capture::Capture::install(
-                Retained::as_ptr(&web) as *mut AnyObject,
-                world.as_deref(),
-            )
-        };
-        let mut page = WryPage {
-            key: key.into(),
-            view,
-            web,
-            parent: self.parent,
-            events: self.events.clone(),
-            world,
-            capture,
-            highlight: None,
-        };
-        // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
-        page.release_focus();
-        page.round_bottom();
         let _ = page.view.zoom(zoom);
         let _ = page.view.load_url(url);
         Box::new(page)
     }
+
+    fn adopt(&mut self, key: &str) -> Option<Box<dyn PageView>> {
+        let page = self.window.popups.borrow_mut().remove(key)?;
+        Some(Box::new(page))
+    }
+
+    fn poll_downloads(&mut self) {
+        self.window.downloads.poll();
+    }
+
+    fn cancel_download(&mut self, id: u64) {
+        self.window.downloads.cancel(id);
+    }
+
+    fn reveal(&mut self, path: &Path) {
+        // SAFETY: main thread.
+        unsafe { super::webkit::reveal(path) }
+    }
+}
+
+/// A page over `window`, called `key`, not loading anything yet; a popup (`popup`: what WebKit gave for it) `depth`
+/// popups down from a page the person opened. None when WebKit could not make it.
+fn build(
+    window: &Rc<Window>,
+    key: &str,
+    frame: Frame,
+    depth: u8,
+    popup: Option<(wry::NewWindowFeatures, &str)>,
+) -> Option<WryPage> {
+    let name: super::webkit::Name = Rc::new(RefCell::new(key.into()));
+    // A page an agent opened keeps nothing of the person's: a non-persistent WebKit data store, no logins.
+    let agent_page = key.contains(&format!(
+        "\n\0browser\n{}",
+        perch_core::browser_agent::AGENT_TAB
+    ));
+    let started = Rc::new(std::cell::Cell::new(0u64));
+    let counted = started.clone();
+    // A popup the page may open is a new tab (`everyday.rs`); one deeper than that, one WebKit could not make, or an
+    // agent's page's (a tab of the person's would be kept, and restored with their logins), takes this page instead of
+    // vanishing.
+    let navigate_to: Rc<RefCell<Weak<wry::WebView>>> = Default::default();
+    let opener = navigate_to.clone();
+    let (popups, opener_name) = (Rc::downgrade(window), name.clone());
+    // No URL yet: the recorder goes in before the first load (`capture.rs`).
+    let mut builder = WebViewBuilder::new()
+        .with_incognito(agent_page)
+        .with_bounds(rect(frame))
+        .with_focused(false)
+        .with_visible(popup.is_none())
+        .with_navigation_handler(|url| frame_navigation_allowed(&url))
+        .with_new_window_req_handler(move |url, features| {
+            if !super::webkit::may_make_popup() {
+                return NewWindowResponse::Deny;
+            }
+            let made =
+                (!agent_page && depth < POPUP_DEPTH && (url.is_empty() || popup_opens(&url)))
+                    .then(|| popups.upgrade())
+                    .flatten()
+                    .and_then(|window| {
+                        let opener = opener_name.borrow().clone();
+                        open_popup(&window, &opener, &url, depth + 1, features)
+                    });
+            if let Some(made) = made {
+                return made;
+            }
+            if popup_opens(&url) {
+                if let Some(view) = opener.borrow().upgrade() {
+                    let _ = view.load_url(&url);
+                }
+            }
+            NewWindowResponse::Deny
+        })
+        .with_download_started_handler(move |_, dest| {
+            let allowed = downloads().is_some_and(|folder| download_allowed(dest, &folder));
+            if allowed {
+                counted.set(counted.get() + 1);
+            }
+            allowed
+        });
+    let opened = match popup {
+        Some((features, url)) => {
+            builder = builder.with_webview_configuration(features.opener.target_configuration);
+            Some(url.to_string())
+        }
+        None => None,
+    };
+    let view = match builder.build_as_child(&window.parent) {
+        Ok(view) => Rc::new(view),
+        Err(error) => {
+            eprintln!("perch-native: a browser page could not be made: {error}");
+            return None;
+        }
+    };
+    *navigate_to.borrow_mut() = Rc::downgrade(&view);
+    let web = view.webview();
+    let page_web = Retained::as_ptr(&web) as *mut AnyObject;
+    // SAFETY: main thread; the class is looked up, not assumed.
+    let world = unsafe { content_world() };
+    // SAFETY: main thread, the live WKWebView, before its first load.
+    let capture = unsafe { super::capture::Capture::install(page_web, world.as_deref()) };
+    // SAFETY: as above; a popup shares its opener's scripts, which were just added again.
+    let watch = unsafe {
+        if opened.is_some() {
+            super::webkit::one_of_each_script(page_web);
+        }
+        super::webkit::watch(
+            page_web,
+            name.clone(),
+            &window.sink,
+            &window.downloads,
+            opened.as_deref(),
+        )
+    };
+    let mut page = WryPage {
+        key: key.into(),
+        name,
+        view,
+        web,
+        parent: window.parent,
+        events: window.events.clone(),
+        world,
+        capture,
+        _watch: watch,
+        downloads: started,
+        highlight: None,
+    };
+    // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
+    page.release_focus();
+    page.round_bottom();
+    Some(page)
+}
+
+/// The view for a popup page `opener` opened at `url`, made with the configuration WebKit gave (its data store, and
+/// `window.opener`), waiting hidden in `window` for the window to adopt it as a tab ([`PageEvent::Popup`]).
+fn open_popup(
+    window: &Rc<Window>,
+    opener: &str,
+    url: &str,
+    depth: u8,
+    features: wry::NewWindowFeatures,
+) -> Option<NewWindowResponse> {
+    window.made.set(window.made.get() + 1);
+    let key = format!("popup\n{}", window.made.get());
+    let frame = Frame {
+        x: 0.,
+        y: 0.,
+        width: 1.,
+        height: 1.,
+    };
+    let page = build(window, &key, frame, depth, Some((features, url)))?;
+    let web = page.web.clone();
+    window.popups.borrow_mut().insert(key.clone(), page);
+    let url = url.to_string();
+    let _ = window
+        .events
+        .unbounded_send((opener.to_string(), PageEvent::Popup { key, url }));
+    Some(NewWindowResponse::Create {
+        webview: Retained::into_super(web),
+    })
 }
 
 /// A view that could not be made: every call is nothing, and an agent's command is told so.
@@ -204,8 +338,49 @@ impl PageView for Gone {
     fn close(self: Box<Self>) {}
 }
 
+/// The addresses Back and Forward would go to in `web`'s history, when there is one.
+///
+/// # Safety
+/// Main thread; `web` is a live `WKWebView`.
+unsafe fn history(web: &wry::WryWebView) -> (Option<String>, Option<String>) {
+    let url_of = |item: *mut AnyObject| -> Option<String> {
+        if item.is_null() {
+            return None;
+        }
+        // SAFETY: a live WKBackForwardListItem; its URL and string are nil-checked.
+        unsafe {
+            let url: *mut AnyObject = msg_send![item, URL];
+            if url.is_null() {
+                return None;
+            }
+            let text: *mut AnyObject = msg_send![url, absoluteString];
+            if text.is_null() {
+                return None;
+            }
+            let bytes: *const std::ffi::c_char = msg_send![text, UTF8String];
+            (!bytes.is_null()).then(|| {
+                std::ffi::CStr::from_ptr(bytes)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        }
+    };
+    // SAFETY: as the caller promised.
+    unsafe {
+        let list: *mut AnyObject = msg_send![web, backForwardList];
+        if list.is_null() {
+            return (None, None);
+        }
+        let back: *mut AnyObject = msg_send![list, backItem];
+        let forward: *mut AnyObject = msg_send![list, forwardItem];
+        (url_of(back), url_of(forward))
+    }
+}
+
 pub struct WryPage {
     key: String,
+    /// The key as the page's WebKit watches name it (`webkit.rs`): the same, also after [`PageView::rename`].
+    name: super::webkit::Name,
     view: Rc<wry::WebView>,
     /// The `WKWebView`, for the AppKit calls wry does not make.
     web: Retained<wry::WryWebView>,
@@ -218,6 +393,10 @@ pub struct WryPage {
     highlight: Option<Retained<AnyObject>>,
     /// The console and request recorder; `None` before macOS 11.
     capture: Option<super::capture::Capture>,
+    /// Its loads, downloads and (a popup's) close, for everyday browsing.
+    _watch: Option<super::webkit::Watch>,
+    /// Downloads the page started; every agent answer says how many (an action's effects).
+    downloads: Rc<std::cell::Cell<u64>>,
 }
 
 /// A `CGColorRef`'s target, for its encoding.
@@ -443,6 +622,19 @@ fn recount_script(script: &str, made: &Value) -> String {
     }
 }
 
+/// Whether an agent's picture or PDF, counted by the page script as `answer`, shows no frame of another site
+/// (`needs_consent`) and no secret field (`secret_field`), on a local page too: the window refuses one that would
+/// before it is taken, as the core does whatever the window says.
+fn nothing_withheld(answer: &Value) -> Result<(), String> {
+    if answer["foreign"].as_u64() != Some(0) {
+        return Err("needs_consent".into());
+    }
+    if answer["secrets"].as_u64() != Some(0) {
+        return Err("secret_field".into());
+    }
+    Ok(())
+}
+
 /// The picture or PDF `made` when the page script's count `again`, taken once it was made, found the frames and
 /// secret fields it was made with, in the same document; `page_changed` otherwise.
 fn counted_alike(made: Value, again: Result<Value, String>) -> Result<Value, String> {
@@ -539,7 +731,11 @@ impl WryPage {
     /// What hands an agent command's outcome back to the window, tagged with this page and the request.
     fn answer(&self, request: &str) -> Done {
         let (events, key, request) = (self.events.clone(), self.key.clone(), request.to_string());
-        Box::new(move |result| {
+        let downloads = self.downloads.clone();
+        Box::new(move |mut result| {
+            if let Ok(Value::Object(answer)) = &mut result {
+                answer.insert("downloads".into(), json!(downloads.get()));
+            }
             let _ = events.unbounded_send((key, PageEvent::Answer { request, result }));
         })
     }
@@ -625,8 +821,50 @@ impl PageView for WryPage {
             let window: *mut AnyObject = msg_send![self.web(), window];
             if !hidden.as_bool() && !window.is_null() {
                 let _: Bool = msg_send![window, makeFirstResponder: self.web()];
+                // Only the person gives a page the keyboard (picking it, Enter in its bar).
+                super::keys::give(self.web());
             }
         }
+    }
+
+    fn person_input_at(&self) -> Option<std::time::Instant> {
+        super::keys::input_at(self.web())
+    }
+
+    fn agent_acted(&mut self) {
+        super::keys::agent_acted(self.web());
+    }
+
+    fn history(&self) -> (Option<String>, Option<String>) {
+        // SAFETY: the window calls this on the main thread; the WKWebView is alive (held).
+        unsafe { history(&self.web) }
+    }
+
+    fn may_hold_keyboard(&self) -> bool {
+        super::keys::may_hold(self.web())
+    }
+
+    fn lost_keyboard(&mut self) {
+        super::keys::taken(self.web());
+    }
+
+    fn locate(&mut self, request: &str, script: &str) {
+        let (done, world) = (self.answer(request), self.world());
+        let web = self.web.clone();
+        // Where Back and Forward would go, from WebKit's own history of the page, for the core to ask about.
+        let with_history: Done = Box::new(move |answer| {
+            done(answer.map(|mut answer| {
+                if let Value::Object(fields) = &mut answer {
+                    // SAFETY: WebKit answers the script on the main thread; the WKWebView is alive (held).
+                    let (back, forward) = unsafe { history(&web) };
+                    fields.insert("back".into(), json!(back));
+                    fields.insert("forward".into(), json!(forward));
+                }
+                answer
+            }))
+        });
+        // SAFETY: main thread, live WKWebView.
+        unsafe { evaluate_in_world(self.web(), world, script, with_history) }
     }
 
     fn has_focus(&self) -> bool {
@@ -643,6 +881,7 @@ impl PageView for WryPage {
             let window: *mut AnyObject = msg_send![self.web(), window];
             let _: Bool =
                 msg_send![window, makeFirstResponder: self.parent.0.as_ptr() as *mut AnyObject];
+            super::keys::taken(self.web());
             true
         }
     }
@@ -713,13 +952,18 @@ impl PageView for WryPage {
     }
 
     fn picture(&mut self, request: &str, script: &str, zoom: f64) {
+        let agents = !request.starts_with(super::design::REQUEST);
         let answer = self.answer(request);
         let (done, world) = (self.recounted(script, answer), self.world());
         let web = self.web.clone();
         let found: Done = Box::new(move |answer| {
             let found = answer.and_then(|answer| {
                 let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "box": answer["box"], "doc": answer["doc"] });
-                element_rect(&answer, zoom).map(|rect| (rect, counts))
+                let rect = element_rect(&answer, zoom)?;
+                if agents {
+                    nothing_withheld(&answer)?;
+                }
+                Ok((rect, counts))
             });
             match found {
                 // SAFETY: WebKit answers the script on the main thread.
@@ -793,6 +1037,9 @@ impl PageView for WryPage {
         let web = self.web.clone();
         let counted: Done = Box::new(move |answer| match answer {
             Ok(answer) if answer["ok"] == json!(true) => {
+                if let Err(code) = nothing_withheld(&answer) {
+                    return done(Err(code));
+                }
                 let counts = json!({ "foreign": answer["foreign"], "secrets": answer["secrets"], "doc": answer["doc"] });
                 // SAFETY: WebKit answers the script on the main thread.
                 unsafe { super::capture::make_pdf(web, counts, done) }
@@ -807,6 +1054,24 @@ impl PageView for WryPage {
         unsafe { evaluate_in_world(self.web(), world, script, counted) }
     }
 
+    fn find(&mut self, query: &str, backwards: bool) {
+        let (events, name, asked) = (self.events.clone(), self.name.clone(), query.to_string());
+        let done = Box::new(move |found| {
+            let event = PageEvent::Found {
+                query: asked,
+                found,
+            };
+            let _ = events.unbounded_send((name.borrow().clone(), event));
+        });
+        // SAFETY: main thread, live WKWebView.
+        unsafe { super::webkit::find(self.web(), query, backwards, done) }
+    }
+
+    fn rename(&mut self, key: &str) {
+        self.key = key.into();
+        *self.name.borrow_mut() = key.into();
+    }
+
     fn set_inspectable(&mut self, on: bool) {
         // SAFETY: main thread, live WKWebView; `isInspectable` exists from macOS 13.3, and is looked up first.
         unsafe {
@@ -819,6 +1084,7 @@ impl PageView for WryPage {
 
     fn close(mut self: Box<Self>) {
         self.release_focus();
+        super::keys::forget(self.web());
         // A released WKWebView leaves its WebContent process (tens of MB) running for the life of the app; the
         // private `_close` ends it within a second (measured). Guarded: without it the view is just released.
         // SAFETY: main thread, live WKWebView; the selector takes no arguments and returns nothing.
@@ -845,6 +1111,29 @@ mod tests {
         assert_eq!(element_rect(&off, 1.).unwrap_err(), "not_in_view");
         let stale = json!({ "ok": false, "error": "stale_ref" });
         assert_eq!(element_rect(&stale, 1.).unwrap_err(), "stale_ref");
+    }
+
+    #[test]
+    fn the_window_takes_no_picture_of_another_sites_frame_or_a_secret_field() {
+        let counted = |foreign: Value, secrets: Value| json!({ "ok": true, "foreign": foreign, "secrets": secrets });
+        assert_eq!(nothing_withheld(&counted(json!(0), json!(0))), Ok(()));
+        assert_eq!(
+            nothing_withheld(&counted(json!(1), json!(0))).unwrap_err(),
+            "needs_consent"
+        );
+        assert_eq!(
+            nothing_withheld(&counted(json!(0), json!(2))).unwrap_err(),
+            "secret_field"
+        );
+        // A count the page did not give is not taken for none.
+        assert_eq!(
+            nothing_withheld(&json!({ "ok": true })).unwrap_err(),
+            "needs_consent"
+        );
+        assert_eq!(
+            nothing_withheld(&counted(json!(0), Value::Null)).unwrap_err(),
+            "secret_field"
+        );
     }
 
     #[test]
@@ -891,16 +1180,6 @@ mod tests {
             counted_alike(made, Err("engine_error".into())).unwrap_err(),
             "engine_error"
         );
-    }
-
-    #[test]
-    fn downloads_stay_directly_in_the_folder() {
-        let folder = Path::new("/Users/x/Downloads");
-        assert!(download_allowed(&folder.join("report (1).pdf"), folder));
-        assert!(!download_allowed(&folder.join("../evil.sh"), folder));
-        assert!(!download_allowed(&folder.join("sub/file"), folder));
-        assert!(!download_allowed(&folder.join(".zshrc"), folder));
-        assert!(!download_allowed(Path::new("/tmp/file"), folder));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 pub mod agent_catalog;
+pub mod agent_consent;
 pub mod agent_fleet;
 pub mod agent_identity;
 pub mod agent_mail;
@@ -37,6 +38,7 @@ pub mod mod_data;
 pub mod mods;
 pub mod native_ui;
 pub mod overview;
+pub mod peer_signature;
 pub mod permissions;
 pub mod protocol;
 pub mod provider_config;

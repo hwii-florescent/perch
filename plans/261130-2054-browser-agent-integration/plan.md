@@ -159,13 +159,13 @@ agent, with Stop, which revokes that run's grants at once.
 | # | Phase | Effort | Depends on | Waits for | Status |
 |---|---|---|---|---|---|
 | 1 | [Page registry and read verbs](phase-01-page-registry-and-read-verbs.md) | 16h | none | D1, D2 | done (2026-12-01) |
-| 2 | [Consent and action verbs](phase-02-consent-and-action-verbs.md) | 20h | 1 | D5 | pending |
+| 2 | [Consent and action verbs](phase-02-consent-and-action-verbs.md) | 20h | 1 | D5 | done (2026-12-01) |
 | 3 | [Console, network, PDF and Web Inspector](phase-03-console-network-pdf.md) | 10h | 1 | D2 (console hook) | done (2026-12-01) |
 | 4 | [Design mode and notes](phase-04-design-mode-and-notes.md) | 24h | 1 | D1, D3 | done (2026-12-01) |
 | 5 | [Tauri and web parity](phase-05-tauri-and-web-parity.md) | 12h | 1 to 4 | none | pending |
 | 6 | [Phone visibility](phase-06-phone-visibility.md) | 10h | 2 | D4 | pending |
 | 7 | [Remote hosts](phase-07-remote-hosts.md) | 20h | 2 | question 7 for 7B | pending |
-| 8 | [Everyday browser and profiles](phase-08-everyday-browser-and-profiles.md) | 24h | 2 for profiles; slices otherwise independent | D7 | pending |
+| 8 | [Everyday browser and profiles](phase-08-everyday-browser-and-profiles.md) | 24h | 2 for profiles; slices otherwise independent | D7 | in-progress (profiles, link routing, viewport open) |
 | 9 | [Docs and decisions](phase-09-docs-and-decisions.md) | 4h | each phase | none | pending |
 
 Comparison with Orca and T3 Code, row by row with sources: [comparison.md](comparison.md).
@@ -229,7 +229,7 @@ does T3 Code (`apps/desktop/src/preview/AnnotationStroke.ts`).
 4. D3: may Codex, Pi and OMP get direct send of browser notes (and other Context Bridge packets) through agent mail's
    transports?
 5. D4: may a phone see still pictures of desktop browser pages and answer browser consent cards?
-6. D5: should the consent card and the agent bar be host-owned rather than cloneable?
+6. D5: should the consent card and the agent bar be host-owned rather than cloneable? Settled 2026-11-30: host-owned, following from the owner's computer use answers (one shared consent system; its D2), DECISIONS 2026-11-30.
 7. Phase 7B: build the remote dev-server tunnel (macOS 14 and later only), or keep manual `ssh -L` forwarding?
 8. D6: keep local HTML preview refused, or plan a core-served, sandboxed preview later?
 9. Should notes survive a core restart (SQLite, proposed), or live in the core's memory only?

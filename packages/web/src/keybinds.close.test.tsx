@@ -18,7 +18,7 @@ const { usePerchStore } = await import("./store");
 const { useCloseGuard } = await import("./closeGuard");
 const { useFileTabs, fileTabKey } = await import("./fileTabs");
 const { useDrawerBrowsers, drawerPageKey } = await import("./drawerBrowsers");
-const { browserId } = await import("./browserNative");
+const { browserId, browserPageKeys } = await import("./browserNative");
 const { default: nativeFixture } = await import("./nativeShortcutBindings.fixture.json");
 const { KeybindingsSection } = await import("./components/KeybindingsSection");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -137,8 +137,11 @@ describe("native capture preserves the existing close contract", () => {
   });
 });
 
+/** The keys a page with the keyboard keeps for itself: the app's zoom and Find in the terminal's key. */
+const PAGE_KEY_IDS = { "view.zoomIn": "in", "view.zoomInShift": "in", "view.zoomOut": "out", "view.zoomReset": "reset", "terminal.find": "find" } as Record<string, string>;
+
 describe("native pages share every global command", () => {
-  it.each(SHORTCUTS.filter((s) => nativeShortcutBindings(true).some((b) => b[0] === s.id) && !s.nextMode && (s.command ?? s.id) !== "tabs.close").map((s) => [s.id]))("dispatches %s through the same registry action", async (id) => {
+  it.each(SHORTCUTS.filter((s) => nativeShortcutBindings(true).some((b) => b[0] === s.id) && !s.nextMode && (s.command ?? s.id) !== "tabs.close" && !(s.id in PAGE_KEY_IDS)).map((s) => [s.id]))("dispatches %s through the same registry action", async (id) => {
     const tab = file("browser", "https://example.com/");
     await mount();
     const shortcut = SHORTCUTS.find((s) => s.id === id)!;
@@ -147,6 +150,21 @@ describe("native pages share every global command", () => {
       nativeCommand(id!, browserId(fileTabKey(tab)));
       expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(handlers));
     } finally { run.mockRestore(); }
+  });
+
+  it.each(Object.entries(PAGE_KEY_IDS))("%s from a page goes to that page (%s), never the app's zoom or a terminal", async (id, key) => {
+    const tab = file("browser", "https://example.com/");
+    await mount();
+    const page = browserId(fileTabKey(tab));
+    const shortcut = SHORTCUTS.find((s) => s.id === id)!;
+    const run = vi.spyOn(shortcut, "run").mockImplementation(() => {});
+    const heard = vi.fn();
+    browserPageKeys.set(page, heard);
+    try {
+      nativeCommand(id, page);
+      expect(heard).toHaveBeenCalledExactlyOnceWith(key);
+      expect(run).not.toHaveBeenCalled();
+    } finally { run.mockRestore(); browserPageKeys.delete(page); }
   });
 
   it.each(["tabs.close", "leader.close"])("%s closes its exact browser owner through the existing close guard", async (command) => {
@@ -188,7 +206,8 @@ describe("native pages share every global command", () => {
     expect(currentConfig().bindings).toEqual(nativeShortcutBindings(true));
     expect(currentConfig().bindings).toContainEqual(["tabs.jump1", "Digit1", null, 1]);
     expect(currentConfig().bindings).toContainEqual(["nests.jump1", "Digit1", null, 10]);
-    expect(currentConfig().bindings.some(([id]: [string]) => id.startsWith("terminal."))).toBe(false);
+    // Find in the terminal's key is Find in the page there; no other terminal key leaves a page.
+    expect(currentConfig().bindings.filter(([id]: [string]) => id.startsWith("terminal.")).map(([id]: [string]) => id)).toEqual(["terminal.find"]);
     await rebind({ "tabs.jump1": "ctrl+alt+f8", "nests.jump1": "" });
     expect(currentConfig().bindings).toContainEqual(["tabs.jump1", "F8", null, 6]);
     expect(currentConfig().bindings.some(([id]: [string]) => id === "nests.jump1")).toBe(false);

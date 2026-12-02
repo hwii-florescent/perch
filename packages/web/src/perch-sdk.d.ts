@@ -2915,6 +2915,36 @@ declare module "@perch/sdk" {
     onOpenExternal(): void;
     /** Design mode (1.18), where this Perch has it for the page: `on` while its notes tray is open. */
     design?: { on: boolean; onToggle(): void };
+    /** The page's last load failed: its address and the engine's reason, until another load starts. Retry loads the
+     * address again as a plain request (a form is never sent again). */
+    failure?: { url: string; reason: string; onRetry(): void } | null;
+    /** Find in page, while open: what is looked for and whether the page has it (null: not answered yet). */
+    find?: {
+      query: string;
+      found: boolean | null;
+      /** Counts each time Find was asked for: when it changes, the field takes the keyboard and selects its text. */
+      asked?: number;
+      onChange(query: string): void;
+      onNext(): void;
+      onPrevious(): void;
+      onClose(): void;
+    } | null;
+    /** The page's own zoom (1 is 100%), on top of the app's, and its reset. */
+    zoom?: { level: number; onReset(): void };
+    /** The workspace's downloads, newest first: Cancel an active one, Show in Finder a finished one (never opened),
+     * Clear the finished ones. */
+    downloads?: { items: BrowserDownload[]; onCancel(id: number): void; onReveal(id: number): void; onClear(): void };
+  }
+  /** A download on a browser page's shelf. `total` is -1 while unknown; `quarantined`: the system checks the file the
+   * first time it is opened. */
+  export interface BrowserDownload {
+    id: number;
+    name: string;
+    received: number;
+    total: number;
+    state: "active" | "done" | "failed" | "cancelled";
+    reason: string;
+    quarantined: boolean;
   }
 
   export type BrowserNoteIntent = "fix" | "change" | "question";

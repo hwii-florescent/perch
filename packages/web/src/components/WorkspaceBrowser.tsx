@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
-import type { BrowserNotesProps, BrowserToolbarProps } from "@perch/sdk";
+import type { BrowserDownload, BrowserNotesProps, BrowserToolbarProps } from "@perch/sdk";
 import { StockRoute } from "./mod-root";
 // The toolbar is the stock screen `stock:browser-toolbar` (or the person's copy); the page, its address draft and the
 // suggestions stay this file's.
 import BrowserToolbar from "../stock-ui/browser-toolbar/main";
 import BrowserNotes from "../stock-ui/browser-notes/main";
 import { deleteNotes, listNotes, loadPictures, notesWorkspace, saveNote, sendNotes, shareNotes, useBrowserNotes } from "../browserNotes";
-import { BROWSER_COVERS, browserAddressDrafts, browserCall, browserHasFocus, browserId, nativeBrowser, noteBrowserFocus, onPassthrough, passthroughActive } from "../browserNative";
+import { BROWSER_COVERS, browserAddressDrafts, browserCall, browserHasFocus, browserId, browserPageKeys, browserPageZooms, nativeBrowser, noteBrowserFocus, onPassthrough, PAGE_ZOOM, passthroughActive } from "../browserNative";
+import { drawerPageKey, useDrawerBrowsers } from "../drawerBrowsers";
 import { browserAddress, openExternal, parseUrl, webUrl } from "../links";
 
 /** A page this browser shows: the web only. A local file opens in a file tab (DECISIONS 2026-11-28) and nothing asks a
@@ -63,10 +64,34 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   const icon = useBrowserPages((s) => s.pages[tabId]?.icon);
   const searchEngine = usePerchStore((s) => s.settings?.browserSearchEngine);
   const wantSuggestions = usePerchStore((s) => s.settings?.browserSearchSuggestions === true);
-  const zoom = useZoom();
+  // Everyday browsing (the desktop app's page): its failed load, Find, its own zoom on top of the app's, and the
+  // workspace's downloads (`everyday.rs`).
+  const [failure, setFailure] = useState<{ url: string; reason: string } | null>(null);
+  // Bumped by Retry: a status answer asked for before it has a failure that Retry already took.
+  const retries = useRef(0);
+  // `asked` counts the Find key: pressed again while Find is open, the field takes the keyboard back.
+  const [find, setFind] = useState<{ query: string; found: boolean | null; asked: number } | null>(null);
+  // The page's zoom outlives this view (a drawer page swapped out and back), as its webview does.
+  const [pageZoom, setPageZoom] = useState<number>(() => browserPageZooms.get(id) ?? PAGE_ZOOM.normal);
+  useEffect(() => { browserPageZooms.set(id, pageZoom); }, [id, pageZoom]);
+  // The workspace whose shelf this page's downloads join: a tab's, or a drawer page's.
+  const drawerWorkspace = useDrawerBrowsers((s) => s.pages.find((p) => drawerPageKey(p.id) === tabId)?.workspaceId ?? null);
+  const shelfWorkspace = useRef<string | null>(null);
+  shelfWorkspace.current = notesWorkspace(tabId) ?? drawerWorkspace;
+  const [downloads, setDownloads] = useState<BrowserDownload[]>([]);
+  const level = PAGE_ZOOM.levels[pageZoom] ?? 1;
+  const zoom = useZoom() * level;
   const presentation = useRef({ settingsOpen, zoom });
   presentation.current = { settingsOpen, zoom };
   useEffect(() => { schedulePage.current(); }, [settingsOpen, zoom]);
+  useEffect(() => {
+    if (!nativeBrowser) return;
+    browserPageKeys.set(id, (key) => {
+      if (key === "find") setFind((open) => ({ query: open?.query ?? "", found: open?.found ?? null, asked: (open?.asked ?? 0) + 1 }));
+      else setPageZoom((at) => (key === "reset" ? PAGE_ZOOM.normal : Math.min(Math.max(at + (key === "in" ? 1 : -1), 0), PAGE_ZOOM.levels.length - 1)));
+    });
+    return () => { browserPageKeys.delete(id); };
+  }, [id]);
   const started = url !== "";
   // Design mode: the page's notes beside it (`stock:browser-notes`). The web has no picker; it lists, edits, shares and
   // sends the notes made in the desktop app's window. Only this computer's workspaces: Context Bridge is local only.
@@ -138,7 +163,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
         last = next;
         void (hidden
           ? browserCall("hide", { id })
-          : browserCall("show", { id, url: latest.current, x: r.x, y: r.y, width: r.width, height: r.height, zoom }));
+          : browserCall("show", { id, url: latest.current, x: r.x, y: r.y, width: r.width, height: r.height, zoom, workspace: shelfWorkspace.current }));
       }
       if (!hidden && selected.current !== false && !editing.current && (focusPending.current || returning)) {
         void browserCall("focus", { id }, () => {
@@ -164,6 +189,10 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
     // The tab strip and history follow it too: its title and favicon, kept for the next launch.
     const poll = setInterval(() => {
       void (async () => {
+        // First: a load that failed before any page came has no address.
+        const asked = retries.current;
+        const status = await browserCall<{ failure: { url: string; reason: string } | null; downloads: BrowserDownload[] }>("status", { id, workspace: shelfWorkspace.current });
+        if (live && status) { if (asked === retries.current) setFailure(status.failure); setDownloads(status.downloads); }
         const current = await browserCall<string>("url", { id });
         if (!current || !live) return;
         if (!editing.current) { setUrl(current); setDraft(current); }
@@ -223,7 +252,7 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
     address.current?.blur();
     schedulePage.current();
   };
-  const act = (action: "back" | "forward" | "reload") => {
+  const act = (action: "back" | "forward" | "reload" | "retry") => {
     if (nativeBrowser) void browserCall("action", { id, action });
     else if (action === "reload") setReloads((n) => n + 1);
   };
@@ -231,6 +260,15 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
   // a script in a same-origin frame could reach the app. (A native page has no IPC.)
   const choose = (row: AddressRow) => go(row.url);
   const own = !nativeBrowser && parseUrl(url)?.origin === window.location.origin;
+  const findIn = (query: string, backwards = false) => {
+    setFind((now) => ({ asked: now?.asked ?? 1, query, found: null }));
+    if (!query) return;
+    void browserCall<boolean>("find", { id, query, backwards }).then((found) => {
+      // No answer (the page never gave one) says nothing, as the native client does.
+      setFind((now) => (now && now.query === query ? { ...now, found } : now));
+    });
+  };
+  const download = (action: "cancel" | "reveal" | "clear", id = 0) => void browserCall("download", { download: id, action, workspace: shelfWorkspace.current });
 
   return (
     <div className="@container flex min-w-0 flex-1 flex-col [--radius:var(--radius-pane)]" data-testid="workspace-browser" data-browser-id={id}>
@@ -274,6 +312,22 @@ export function WorkspaceBrowser({ tabId, initialUrl, onUrl, active }: {
         onReload: () => act("reload"),
         onOpenExternal: () => openExternal(url),
         design: designable ? { on: designing, onToggle: () => setDesign((on) => !on) } : undefined,
+        failure: failure && { ...failure, onRetry: () => { retries.current += 1; setFailure(null); act("retry"); } },
+        find: find && {
+          ...find,
+          onChange: (query: string) => findIn(query),
+          onNext: () => findIn(find.query),
+          onPrevious: () => findIn(find.query, true),
+          // The page has the keyboard again.
+          onClose: () => { setFind(null); focusPending.current = true; schedulePage.current(); },
+        },
+        zoom: nativeBrowser ? { level, onReset: () => setPageZoom(PAGE_ZOOM.normal) } : undefined,
+        downloads: nativeBrowser ? {
+          items: downloads,
+          onCancel: (id: number) => { setDownloads((all) => all.map((d) => (d.id === id && d.state === "active" ? { ...d, state: "cancelled" } : d))); download("cancel", id); },
+          onReveal: (id: number) => download("reveal", id),
+          onClear: () => { setDownloads((all) => all.filter((d) => d.state === "active")); download("clear"); },
+        } : undefined,
       } satisfies BrowserToolbarProps} />
       <div className="flex min-h-0 flex-1 @max-[600px]:flex-col">
       <div ref={host} className="host relative min-h-0 min-w-0 flex-1">

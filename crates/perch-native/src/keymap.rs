@@ -114,6 +114,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     s("global.settings", "Open Settings", &["mod+,"]),
     s("global.storage", "Open Storage", &[]),
+    // Stop on the host's agent bars (`workspace/browser_consent.rs`): the person's own key only, which they bind (no
+    // default yet); a mod may never run it (`Perch::known`). A consent card has no key: its own buttons answer it
+    // (DECISIONS 2026-12-01).
+    s(
+        "agent.consent.stop",
+        "Stop every agent's use of browser pages",
+        &[],
+    ),
     s("global.help", "Open this keybind help", &["mod+/"]),
     s(
         "global.drawer",

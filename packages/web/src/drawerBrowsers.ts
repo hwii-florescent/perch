@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { browserCall, browserId } from "./browserNative";
+import { browserCall, browserId, browserPageZooms } from "./browserNative";
 import { useBrowserPages } from "./browserPages";
 import { fileTabKey, useFileTabs } from "./fileTabs";
 import { readViewerStored, viewerKey } from "./viewer";
@@ -53,6 +53,7 @@ export const useDrawerBrowsers = create<DrawerBrowsersState>((set, get) => ({
     ? { pages: state.pages.map((page) => page.id === id ? { ...page, url } : page) }
     : state),
   close: (id) => {
+    browserPageZooms.delete(browserId(drawerPageKey(id)));
     void browserCall("close", { id: browserId(drawerPageKey(id)) });
     useBrowserPages.getState().forget(drawerPageKey(id));
     set((state) => ({ pages: state.pages.filter((page) => page.id !== id) }));

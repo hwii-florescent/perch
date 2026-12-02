@@ -13,7 +13,8 @@
 //! A PDF is WebKit's with its annotations taken out (PDFKit): WebKit makes each link one, holding its whole address,
 //! which every other read redacts.
 
-use super::view::{nsstring, Done};
+use super::view::Done;
+use super::webkit::{absolute, load_failure};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, NSObject, Sel};
 use objc2::{class, define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -53,17 +54,6 @@ impl Navigation {
         }
         self.failures.push_back((url, reason));
     }
-}
-
-/// The URL an `NSURL` holds; "" for nil.
-///
-/// # Safety
-/// `url` is nil or a live NSURL; main thread.
-unsafe fn absolute(url: *mut AnyObject) -> String {
-    if url.is_null() {
-        return String::new();
-    }
-    unsafe { nsstring(msg_send![url, absoluteString]) }.unwrap_or_default()
 }
 
 pub struct Watching {
@@ -157,42 +147,10 @@ impl NavigationWatch {
         unsafe { msg_send![&*self.ivars().inner, respondsToSelector: selector] }
     }
 
-    /// Notes a failed load of the main document, unless it was only replaced: by another load (cancelled), by a
-    /// download or a refused navigation (interrupted by policy), or by a plug-in.
+    /// Notes a failed load of the main document, unless it was only replaced ([`load_failure`]).
     fn failed(&self, error: &AnyObject) {
-        // SAFETY: an NSError, main thread; every result is nil-checked.
-        let (domain, code, reason, url) = unsafe {
-            let code: isize = msg_send![error, code];
-            let domain = nsstring(msg_send![error, domain]).unwrap_or_default();
-            let reason = nsstring(msg_send![error, localizedDescription]).unwrap_or_default();
-            let info: *mut AnyObject = msg_send![error, userInfo];
-            let url = if info.is_null() {
-                String::new()
-            } else {
-                let key = NSString::from_str("NSErrorFailingURLKey");
-                let url: *mut AnyObject = msg_send![info, objectForKey: &*key];
-                let is_url: bool = !url.is_null() && msg_send![url, isKindOfClass: class!(NSURL)];
-                if is_url {
-                    absolute(url)
-                } else {
-                    let key = NSString::from_str("NSErrorFailingURLStringKey");
-                    let text: *mut AnyObject = msg_send![info, objectForKey: &*key];
-                    let is_text: bool =
-                        !text.is_null() && msg_send![text, isKindOfClass: class!(NSString)];
-                    if is_text {
-                        nsstring(text).unwrap_or_default()
-                    } else {
-                        String::new()
-                    }
-                }
-            };
-            (domain, code, reason, url)
-        };
-        let replaced = matches!(
-            (domain.as_str(), code),
-            ("NSURLErrorDomain", -999) | ("WebKitErrorDomain", 102 | 204)
-        );
-        if !replaced {
+        // SAFETY: an NSError, main thread.
+        if let Some((url, reason)) = unsafe { load_failure(error) } {
             self.ivars().seen.borrow_mut().failed(url, reason);
         }
     }
