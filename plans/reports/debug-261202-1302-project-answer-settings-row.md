@@ -76,6 +76,10 @@ the core's `retain_runs` also ended the run's Project answer, the test failed wi
   test would add API. Deferred (nit, already on main): the shared test harness's core uses the per-user native bridge
   directory and leaves the lead shell's wrapper files there.
 
+- Round 3: pi hit its usage limit ("Codex error: The usage limit has been reached"), so Claude's `code-review` skill ran
+  at high effort instead. No blocker or important finding. Its nits were applied. Its one pre-existing finding (a card
+  message sent outside the lock can outlive its close) was already on main and is deferred.
+
 ## Unresolved
 
 - Whether the installed app's link dropped between the answer and the Settings check. That needs a log line on
