@@ -229,7 +229,14 @@ actions for every driver, so the Codex row is OpenAI's tool without OpenAI's age
 
 Items 1, 2 and the failure fields are built, for `perch browser` first, in `crates/perch-core/src/agent_answer.rs`
 (2026-12-02): computer use takes `Sent`, `failure`, `Expected`, `Cut`, `first_read` and `find` from there as they are, and
-adds only its own codes.
+adds only its own codes. Flags keep the same names in both (`--expect`, `--expect-gone`, `--timeout`, `--find`,
+`--within`, `--interactive`, `--full`, `--json`; `crates/perchd/src/agent_cli.rs`).
+
+Consent is one shape too: one table, one set of cards and one Stop, in `crates/perch-core/src/agent_consent.rs`
+(`Grant`, `Consents`) and the window's `crates/perch-native/src/workspace/browser_consent.rs`. An answer for a whole
+Project until Perch quits exists there for the browser's local pages (`Consents::allow_project`, `enter`, `end_project`;
+`agent.consent.request.project`, answer `allow_project`). If the owner wants the same for an app, it is another kind of
+grant in that table, not a second one; today it gives local pages only.
 
 Cost is extra work on top of the plan, as a rough estimate. "Decision" says whether it changes something the owner approved.
 

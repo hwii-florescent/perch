@@ -44,6 +44,42 @@ this plan for agents' pages: "no hidden panes", and one grant per run for local 
 7. **Four pages per run** (`OPEN_MAX` from 2 to 4) if step 1 and `scripts/measure-native-memory.sh` show that it fits the
    budget; otherwise keep two and record the numbers.
 
+## What step 1 measured
+
+macOS 27.2, display awake, 2026-12-02, with a throwaway window (GPUI and wry, as the app's). The page ran a 50 ms
+interval, a 1 s interval, an animation frame loop and a `fetch` every 100 ms or so, for 20 to 24 s a case.
+
+| Where the page was | 50 ms interval | Animation frames | `fetch` |
+|---|---|---|---|
+| Hidden, or in a window that is covered or not shown | about 1 a second (19 in 24 s) | none | works; slowed only by its own timer |
+| Parked outside the window, WebKit's occlusion check off, window on screen and fully covered | 462 in 24 s (full speed) | 1,442 (60 a second) | 232 in 24 s (full speed) |
+| The same, window not shown at all | about 7 a second with two more WebKit switches off; about 1 without | none | works |
+
+So an agent's page is parked, not hidden: it stays attached and runs at full speed while the Perch window is open, also
+behind other windows. With the window minimised or hidden its timers slow and no frame runs, and the guide says so. The
+switches are WebKit's own (private) and are left out where a macOS lacks them. A sleeping display and another Space were
+not measured.
+
+| Live pages, over a window without any | Client and WebKit's helpers |
+|---|---|
+| 1 simple page | +45 MB (25 of it once, for the GPU and Networking helpers and the client) |
+| 2 | +66 MB |
+| 4 | +110 MB |
+
+A heavy page (4,000 styled rows, 200,000 objects) had a 128 MB process of its own whether it was shown, parked or hidden.
+Four simple pages that always animate used at most 0.13 CPU seconds a second together.
+
+The budget (`docs/DECISIONS.md`) is +100 MB for each browser pane. Four simple pages cost 110 MB together, so the cap is
+4. `SHOWN=0 scripts/measure-native-memory.sh --build --apps native --states a,g,h` on this build: idle 88.6 MB; one browser
+pane +67.4 MB (budget +100); after its close the WebContent process is gone and +32.5 MB is left (budget +40). Read as one
+limit for all of an agent's pages together, +100 MB would hold three.
+
+## Where the shape shared with computer use lives
+
+Failures, `--expect` and cut reads: `crates/perch-core/src/agent_answer.rs`. Grants, cards, Stop and the answer for a
+Project: `crates/perch-core/src/agent_consent.rs` and the window's `workspace/browser_consent.rs`. Computer use's plan says
+so too (`research-ai-use.md`, "What Perch should take").
+
 ## Validation
 
 - `cargo test -p perch-core browser_agent agent_consent`: the third answer covers local pages of that Project only, ends
