@@ -10,8 +10,8 @@ conventions, not automatic approval. AGENTS is only a brief contributor entry po
 ## 2026-12-01 — Two apps: native desktop and native mobile (owner)
 
 Perch will end up as two apps: the native desktop app (`crates/perch-native`) and a native mobile app. The Tauri
-desktop app (`crates/perch-desktop`) is to be removed, so new work does not target it. Until the mobile app exists, the
-phone uses the web client as it does now.
+desktop app (`crates/perch-desktop`) is removed first; the browser web client goes last, right after it. New work does
+not target the Tauri app. Until the mobile app exists, the phone uses the web client as it does now.
 
 - A gap that only WebKit web clients have (Safari, the phone's web client, the Tauri app) may be accepted and
   documented where native is sealed. The first case is an HTML visual's script-built connection hint (`preconnect`):
