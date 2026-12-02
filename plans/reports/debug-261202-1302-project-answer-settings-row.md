@@ -4,8 +4,18 @@ Date: 2026-12-02. Branch `project-answer-missing-from-settings` (fast-forwarded 
 
 ## Result
 
-No bug was found. A Project's answer ("Allow local pages in this Project until Perch quits") reaches Settings > General >
-Browser, and none of the suspected events ends it early. It behaves as DECISIONS 2026-12-02 (browser) says.
+None of the suspected events ends a Project's answer ("Allow local pages in this Project until Perch quits"). It reaches
+Settings > General > Browser and lasts as DECISIONS 2026-12-02 (browser) says through the run ending, a new run, a closed
+page, `Consents::forget` / `no_window_grant`, and `perch stop` of a sub-session.
+
+The review found one real, narrow race that can produce the owner's symptom with no restart, and it is fixed. The core
+built a grants message under the table's lock and broadcast it after releasing the lock. A message built just before a
+Project answer (for example the 2 s sweep after any run ended) could reach the window after the answer's own message.
+The window then ends a confirmed Project answer that the grants no longer list, while the core keeps it. Later messages
+never bring it back. `Consents::publish` now sends every consent message under the lock and rebuilds each grants message
+at send time, so the last grants a window hears is always the table as it stands. The core test
+`a_grants_message_taken_before_a_projects_answer_never_reaches_a_window_after_it` fails without the fix (`left: Some([])`).
+The race window is microseconds wide, so it is not likely to be what the owner hit.
 
 ## Evidence
 
@@ -21,6 +31,7 @@ checks the window's Settings feed (`Workspace::local_access`) after each step:
 | A second run of the Project opens a page | listed | no |
 | A run opens a page and closes it (`perch browser close`) | listed | no |
 | A lead spawns a sub-session that opens a page; the lead runs `perch stop` on it | listed | no |
+| A new run after that stop opens a page | listed | no (the core still holds the answer) |
 | Settings > General is opened and scrolled to Browser | draws `settings-browser-local-access-end` (Ask again) | n/a |
 
 The consent link came up once and never dropped (`linked 1, lost 0`). A mutation check confirmed the test can fail: when
@@ -41,9 +52,10 @@ the core's `retain_runs` also ended the run's Project answer, the test failed wi
 
 ## Likely explanations for the owner's observation
 
-1. Plain "Allow local pages" was pressed. It sits right next to the Project answer, its label is a prefix of it, and it
+1. Plain "Allow local pages" was pressed (most likely). It sits right next to the Project answer, its label is a prefix of it, and it
    grants only that run, so the run works the same and Settings shows no row.
-2. The window's connection or consent link to the core dropped and came back. By design, that ends the answer on both
+2. The grants-ordering race above (fixed here), if another consent change landed in the same instant.
+3. The window's connection or consent link to the core dropped and came back. By design, that ends the answer on both
    sides. It leaves no log in the installed app, so it cannot be checked after the fact.
 
 ## Unresolved
