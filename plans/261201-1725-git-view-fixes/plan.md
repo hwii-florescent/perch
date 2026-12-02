@@ -1,6 +1,6 @@
 # Git view fixes: large comparisons, menus, Compare, notes bar, binary files
 
-Status: in review
+Status: done, reviewed by code-review skill at high effort, the fallback after pi's usage limit (REQUEST_CHANGES, round 3; every finding fixed or answered in plans/reports/review-261130-git-view-fixes-round-3.md), 2026-12-01
 
 Owner-approved (DECISIONS 2026-12-01, "The Git view"). Same behaviour on the web and the native client (parity gate).
 
