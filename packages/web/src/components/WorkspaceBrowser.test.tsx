@@ -13,9 +13,12 @@ vi.mock("../browserNative", () => ({
   browserCall: vi.fn().mockResolvedValue(null),
   onPassthrough: () => () => {},
   passthroughActive: () => false,
+  browserPageKeys: new Map(),
+  browserPageZooms: new Map(),
+  PAGE_ZOOM: { levels: [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3], normal: 5 },
 }));
 vi.mock("../browserHistory", () => ({ searchHistory: vi.fn().mockResolvedValue([]), searchSuggestions: vi.fn().mockResolvedValue([]), recordPage: vi.fn(), removePage: vi.fn() }));
-const { browserCall, browserAddressDrafts, browserHasFocus, BROWSER_COVERS } = await import("../browserNative");
+const { browserCall, browserAddressDrafts, browserHasFocus, browserPageKeys, BROWSER_COVERS } = await import("../browserNative");
 const { searchHistory, searchSuggestions, removePage } = await import("../browserHistory");
 const { WorkspaceBrowser } = await import("./WorkspaceBrowser");
 const { usePerchStore } = await import("../store");
@@ -285,4 +288,61 @@ it("submitting an address hands focus to the page, not the address bar", async (
   await frame();
   expect(document.activeElement).not.toBe(input);
   expect(focusCalls()).toHaveLength(1);
+});
+
+it("the desktop page's failed load offers Retry, its own zoom multiplies the app's, and Find asks the page", async () => {
+  const failure = { url: "https://a.test/form", reason: "Could not connect to the server." };
+  vi.mocked(browserCall).mockImplementation(async (command, args) => {
+    if (command === "status") return { failure, downloads: [] } as never;
+    if (command === "find") return ((args as { query: string }).query === "here") as never;
+    return null;
+  });
+  await show("https://a.test/");
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  expect(q("browser-failure")!.textContent).toContain(failure.reason);
+  expect(vi.mocked(browserCall)).toHaveBeenCalledWith("status", { id: "test", workspace: null });
+  vi.mocked(browserCall).mockClear();
+  await act(async () => q("browser-retry")!.click());
+  expect(vi.mocked(browserCall)).toHaveBeenCalledWith("action", { id: "test", action: "retry" });
+
+  // The app's zoom keys, from the page with the keyboard (`keybinds.ts`), zoom only the page.
+  await act(async () => browserPageKeys.get("test")!("in"));
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  const shown = vi.mocked(browserCall).mock.calls.filter(([command]) => command === "show").map(([, args]) => (args as { zoom: number }).zoom);
+  expect(shown.at(-1)).toBeCloseTo(1.1);
+  expect(q("browser-zoom")!.textContent).toBe("110%");
+  // Swapped out and back (a drawer page), the page keeps its zoom, as its webview does.
+  act(() => root.unmount());
+  root = createRoot(host);
+  await show("https://a.test/");
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(q("browser-zoom")!.textContent).toBe("110%");
+
+  await act(async () => browserPageKeys.get("test")!("find"));
+  const input = q("browser-find-input") as HTMLInputElement;
+  for (const [query, status] of [["nowhere", "No matches"], ["here", ""]]) {
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, query);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+    expect(vi.mocked(browserCall)).toHaveBeenCalledWith("find", { id: "test", query, backwards: false });
+    expect(q("browser-find-status")!.textContent).toBe(status);
+  }
+  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(q("browser-find")).toBeNull();
+});
+
+it("a drawer page's downloads join its workspace's shelf, and its zoom goes when it closes", async () => {
+  const { useDrawerBrowsers } = await import("../drawerBrowsers");
+  const { browserPageZooms } = await import("../browserNative");
+  useDrawerBrowsers.setState({ pages: [{ id: "d1", workspaceId: "w9", url: "https://a.test/" }] } as never);
+  vi.mocked(browserCall).mockImplementation(async (command) => (command === "status" ? { failure: null, downloads: [] } : null) as never);
+  await act(async () => root.render(<WorkspaceBrowser tabId={"drawer\nd1"} initialUrl="https://a.test/" active />));
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(vi.mocked(browserCall)).toHaveBeenCalledWith("status", { id: "drawer\nd1", workspace: "w9" });
+  browserPageZooms.set("drawer\nd1", 7);
+  act(() => useDrawerBrowsers.getState().close("d1"));
+  expect(browserPageZooms.has("drawer\nd1")).toBe(false);
 });

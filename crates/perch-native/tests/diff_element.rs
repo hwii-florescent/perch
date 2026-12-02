@@ -90,6 +90,10 @@ fn synthetic(lines: usize) -> DiffSnapshot {
                 status: DiffFileStatus::Modified,
                 hunks,
                 is_binary: false,
+                deferred: false,
+                too_large: false,
+                old_size: None,
+                new_size: None,
             }
         })
         .collect();
@@ -101,6 +105,7 @@ fn synthetic(lines: usize) -> DiffSnapshot {
         truncated: false,
         source_revision: Some("rev".into()),
         source_revisions: None,
+        unreadable: vec![],
     }
 }
 
@@ -1092,6 +1097,130 @@ fn folds_and_viewed(cx: HeadlessAppContext) -> HeadlessAppContext {
 }
 
 /// The compact unified layout, saved when `PERCH_DIFF_SHOTS` is set.
+/// Reads each side of a picture as a tiny PNG, recording what was asked.
+struct Pictures(std::sync::Mutex<Vec<(String, String, String, String)>>);
+
+impl perch_native::files::media::Fetch for Pictures {
+    fn fetch(&self, _: &str, _: &str, _: u64) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("not a workspace file")
+    }
+    fn fetch_git_blob(
+        &self,
+        workspace: &str,
+        target: &str,
+        path: &str,
+        side: &str,
+        _: u64,
+    ) -> anyhow::Result<Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((workspace.into(), target.into(), path.into(), side.into()));
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(4, 3, image::Rgba([200, 40, 40, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+        Ok(png)
+    }
+}
+
+/// A comparison too large to read whole: each listed file in view is asked for once (a scroll or a redraw asks
+/// nothing again), a binary that is not a picture is its header alone at the end, and a picture's two sides are read
+/// from the core's `git-blob`.
+fn listed_files_and_pictures(cx: HeadlessAppContext) -> HeadlessAppContext {
+    let mut diff = synthetic(1_000);
+    for file in &mut diff.files {
+        file.hunks.clear();
+        file.deferred = true;
+    }
+    let binary = |path: &str| DiffFile {
+        old_path: Some(path.into()),
+        new_path: Some(path.into()),
+        status: DiffFileStatus::Binary,
+        hunks: vec![],
+        is_binary: true,
+        deferred: false,
+        too_large: false,
+        old_size: Some(10),
+        new_size: Some(20),
+    };
+    diff.files.insert(0, binary("fonts/a.woff"));
+    diff.files.push(binary("art/logo.png"));
+    let deferred: Vec<String> = diff.files[1..5]
+        .iter()
+        .map(|f| f.new_path.clone().unwrap())
+        .collect();
+    let (mut rig, _) = Rig::open(cx, synthetic(40), vec![], DiffProps::default());
+    let fetched = Arc::new(Pictures(Default::default()));
+    let view = rig.view();
+    let source = fetched.clone();
+    rig.cx.update(|cx| {
+        view.update(cx, |view, _| {
+            view.set_fetch(Rc::new(move |_: &gpui::App| {
+                Some(source.clone() as Arc<dyn perch_native::files::media::Fetch>)
+            }))
+        })
+    });
+    let shown = Arc::new(diff);
+    rig.cx
+        .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_data(Some(shown.clone()), Rc::default(), window, cx)
+            });
+        })
+        .unwrap();
+    rig.draw();
+    rig.draw();
+    let asked = |rig: &Rig| -> Vec<String> {
+        rig.events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                DiffEvent::LoadFile { path } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        asked(&rig),
+        deferred,
+        "each listed file in view is asked for, once"
+    );
+    let rows = rig.rows();
+    assert_eq!(
+        rows.last(),
+        Some(&Row::File { file: 0 }),
+        "the binary is one line, last"
+    );
+    assert!(
+        rows.contains(&Row::Images { file: 5 }),
+        "the picture shows its sides"
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|r| matches!(r, Row::Note { .. }))
+            .count(),
+        4,
+        "each listed file says it is loading"
+    );
+    let mut reads = fetched.0.lock().unwrap().clone();
+    reads.sort();
+    let target = serde_json::to_string(&shown.target).unwrap();
+    assert_eq!(
+        reads,
+        vec![
+            (
+                "w".into(),
+                target.clone(),
+                "art/logo.png".into(),
+                "new".into()
+            ),
+            ("w".into(), target, "art/logo.png".into(), "old".into()),
+        ],
+        "each side is read once"
+    );
+    rig.close()
+}
+
 fn unified_shot(cx: HeadlessAppContext) -> HeadlessAppContext {
     let (mut rig, _) = Rig::open_sized(cx, synthetic(500), vec![], DiffProps::default(), 520.);
     rig.shot("unified");
@@ -1118,6 +1247,7 @@ fn main() {
     let cx = reveals_a_file(cx);
     let cx = inline_composer(cx);
     let cx = folds_and_viewed(cx);
+    let cx = listed_files_and_pictures(cx);
     let _ = unified_shot(cx);
     println!("diff_element: ok");
 }

@@ -10,7 +10,8 @@
 # a real window and are refused.
 #
 # Release builds are expected in target/release (perch-core, perch-desktop, perch-native, and
-# examples/measure_setup); --build makes them (needs ZIG, see docs/TESTING.md).
+# examples/measure_setup), perch-native with --features test-mode (a release build without it ignores
+# PERCH_NATIVE_TEST); --build makes them (needs ZIG, see docs/TESTING.md).
 #
 # States: a idle, nothing shown; b one terminal; c four split terminals; d one busy full-screen
 # colour TUI. Native client only: t a workspace of 5,000 files shown in Files; e one 10,000-line
@@ -91,8 +92,8 @@ if [ "$BUILD" = 1 ]; then
   (cd "$ROOT" \
     && cargo build --release -p perch-core \
     && cargo build --release -p perch-desktop \
-    && cargo build --release -p perch-native --example measure_setup --example measure_offscreen \
-    && cargo build --release -p perch-native) || die "cargo build"
+    && cargo build --release -p perch-native --features test-mode --example measure_setup --example measure_offscreen \
+    && cargo build --release -p perch-native --features test-mode) || die "cargo build"
 fi
 CORE=$BIN/perch-core
 DESKTOP=$BIN/perch-desktop

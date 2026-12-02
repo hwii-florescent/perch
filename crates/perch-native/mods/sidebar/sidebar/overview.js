@@ -144,8 +144,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         }) : null;
     }
     // A move writes only what it touches. `shown` is the row's siblings as listed; `flip`: the group shows its
-    // strip order reversed (Quickchat and By status, newest first), so a move is mirrored back into strip order
-    // before it is written and the first drag cannot flip the strips.
+    // strip order reversed (By status, newest first), so a move is mirrored back into strip order before it is
+    // written and the first drag cannot flip the strips.
     function moveRow(kind, id, target, after, shown, flip = false) {
         if (kind === "project")
             runCommand("project.move", { id, target, after });
@@ -495,9 +495,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     }));
     // After the projects, inside their scrolling list.
     const chatsSection = quickchat && (() => {
+        // In the strip's order, as a project's sessions are: oldest first, each sub-session after its lead.
         const chats = quickchat.sessions;
-        // Newest first on screen; the strip (oldest first) stays the stored order.
-        const shownChats = [...chats].reverse();
         const chatsCollapsed = collapsed.includes(quickchat.id);
         return (_jsxs("div", {
             className: "flex flex-col gap-[2px]",
@@ -558,7 +557,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                 }),
                 !chatsCollapsed && chats.length > 0 && (_jsx("div", {
                     className: "flex flex-col gap-[2px] pt-[2px]",
-                    children: sessionList(shownChats, "chats", "tree")
+                    children: sessionList(chats, "chats", "tree")
                 }))
             ]
         }));
@@ -840,14 +839,13 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         "data-testid": "workspace-organize",
         onClick: (event) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            const tick = (on) => (on ? "✓ " : "   ");
             setMenu({ x: rect.left, y: rect.bottom + 4, label: "Organize sidebar", items: [
-                    ...Object.keys(ORGANIZE_LABELS).map((key) => ({ label: `${tick(organize === key)}${ORGANIZE_LABELS[key]}`, testId: `workspace-organize-${key}`, onSelect: () => chooseOrganize(key) })),
+                    ...Object.keys(ORGANIZE_LABELS).map((key) => ({ label: ORGANIZE_LABELS[key], checked: organize === key, testId: `workspace-organize-${key}`, onSelect: () => chooseOrganize(key) })),
                     "divider",
-                    { label: `${tick(showTerminals)}Show terminals`, testId: "workspace-show-terminals", onSelect: () => { setShowTerminals(!showTerminals); saveFlag(SHOW_TERMINALS_KEY, showTerminals ? "0" : "1"); } },
+                    { label: "Show terminals", checked: showTerminals, testId: "workspace-show-terminals", onSelect: () => { setShowTerminals(!showTerminals); saveFlag(SHOW_TERMINALS_KEY, showTerminals ? "0" : "1"); } },
                     ...(organize === "project" ? [
                         "divider",
-                        { label: `${tick(attentionSort)}Sort by attention`, testId: "workspace-sort-attention", onSelect: () => { setAttentionSort(!attentionSort); saveFlag(SORT_KEY, attentionSort ? "manual" : "attention"); } },
+                        { label: "Sort by attention", checked: attentionSort, testId: "workspace-sort-attention", onSelect: () => { setAttentionSort(!attentionSort); saveFlag(SORT_KEY, attentionSort ? "manual" : "attention"); } },
                     ] : []),
                 ] });
         },
@@ -1171,7 +1169,7 @@ function FoldedCount({ sessions, reachable, testId }) {
  * session and place are unchanged is not rendered again when another row changes. */
 const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, lead, folded, nested, last, active, selected, lit, hiddenKey, hiddenCount, reachable, draggable, actions }) {
     const siblings = siblingIds ? siblingIds.split("\n") : [];
-    const flip = group === "chats" || group.startsWith("status:"); // groups shown newest first
+    const flip = group.startsWith("status:"); // By status shows newest first
     const title = session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
     const wordClass = cn(WORD_AT_REST, active && "opacity-0");
     const badge = reachable && session.provider !== "terminal" && variant !== "status" && _jsx(StateBadge, {

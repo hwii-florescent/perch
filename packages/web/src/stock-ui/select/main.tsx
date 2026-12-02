@@ -197,7 +197,12 @@ export default function Select({ value, onChange, options, className, ariaLabel,
                 onMouseEnter={() => { if (!option.disabled) setActive(index); }}
                 onClick={() => pick(option)}
               >
-                <span className="min-w-0 truncate">{option.label}</span>
+                {option.description ? (
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">{option.label}</span>
+                    <span className="truncate text-[0.7rem] text-subtext-0">{option.description}</span>
+                  </span>
+                ) : <span className="min-w-0 truncate">{option.label}</span>}
                 {option.value === value && <span aria-hidden="true" className="shrink-0 text-accent">✓</span>}
               </div>
             ))}

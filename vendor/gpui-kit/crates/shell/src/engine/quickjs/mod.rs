@@ -2134,12 +2134,19 @@ impl ShellRuntime {
     }
 
     /// PERCH: collects the script heap now and measures both triggers from what is left: QuickJS
-    /// collects when the heap passes twice that; between frames comes first, at half as much again.
+    /// collects when the heap passes three times that; between frames comes first, at half as much
+    /// again. The gap between them has to hold one render's garbage: a long chat transcript's first
+    /// streamed update makes over 30 MB on a 47 MB heap, which crossed a trigger at twice the heap
+    /// inside the render and cut it at its budget.
     fn collect(&self) {
         self.js_runtime.run_gc();
         let after = self.js_runtime.memory_usage().malloc_size.max(0) as usize;
         self.collected.set(after);
-        self.js_runtime.set_gc_threshold(after * 2);
+        // Never past three quarters of the heap's hard limit (as before, twice the heap at least), so an
+        // allocation does not fail at the limit before QuickJS has collected.
+        let cap = sandbox::memory_limit_bytes() / 4 * 3;
+        self.js_runtime
+            .set_gc_threshold((after * 3).min(cap).max(after * 2));
     }
 
     /// PERCH: runs `source` in this runtime's context as one entry into script from outside, as a

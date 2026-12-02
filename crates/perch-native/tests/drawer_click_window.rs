@@ -20,14 +20,13 @@ use gpui_shell::probe::{self, ProbeRecord};
 use perch_native::client::follow;
 use perch_native::sidebar::LOCAL;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 const FILES: usize = 12;
 const REPEATS: usize = 7;
 
 fn git(repo: &Path, args: &[&str]) {
-    let status = Command::new("git")
+    let status = perch_core::source_control::git_command()
         .args([
             "-c",
             "user.name=Perch Test",

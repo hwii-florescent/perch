@@ -65,6 +65,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod browser_consent;
+mod browser_everyday;
 mod browser_notes;
 mod browsing;
 mod chat;
@@ -290,6 +292,8 @@ pub struct Workspace {
     armed_close: Option<(String, bool)>,
     /// The Run questions waiting for the person, the one shown first (`run_ask`).
     run_asks: run_ask::RunAsks,
+    /// Agents' consent cards, grants and pages (`browser_consent.rs`).
+    consent: browser_consent::Consent,
     /// The room a lone pane has in the main area, as of the last draw: what a hidden pane is
     /// sized for.
     room: Rc<Cell<Option<Size<Pixels>>>>,
@@ -472,6 +476,7 @@ impl Workspace {
             notice: None,
             armed_close: None,
             run_asks: Default::default(),
+            consent: Default::default(),
             room: Rc::new(Cell::new(None)),
             clipboard: Rc::new(SystemClipboard),
             opener: Rc::new(open_in_system),
@@ -3039,7 +3044,7 @@ impl Workspace {
                 if !resizing {
                     self.resizing = None;
                 }
-                if let Err(error) = self.run_command(&name, args.as_ref(), window, cx) {
+                if let Err(error) = self.run_key(&name, args.as_ref(), window, cx) {
                     self.notice = Some(error);
                     cx.notify();
                 }
@@ -3258,6 +3263,21 @@ impl Workspace {
             .unwrap_or_else(|| "New session".into())
     }
 
+    /// The command of a key the person pressed: also Stop on agents' bars (`agent.consent.stop`), which nothing else
+    /// gives. `run_command` is reached from mods' screens and notifications, so it refuses every `agent.consent.*`.
+    pub fn run_key(
+        &mut self,
+        name: &str,
+        args: Option<&Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        match self.consent_command(name, cx) {
+            Some(done) => done,
+            None => self.run_command(name, args, window, cx),
+        }
+    }
+
     /// Run a command by its id: a shortcut's (`tabs.next`) or a typed one's (`tab.next`).
     /// `args` is what a typed command takes (`{direction}`, `{index}`, `{name}`, `{id}`).
     pub fn run_command(
@@ -3279,6 +3299,9 @@ impl Workspace {
                 r#"This command needs {direction: "left" | "right" | "up" | "down"}."#.to_string()
             })
         };
+        if name.starts_with("agent.consent.") {
+            return Err("Only your own key or the card's buttons answer an agent.".into());
+        }
         self.sidebar.read(cx).take_refused();
         // A choice made in a peeked sidebar puts it away.
         if matches!(
@@ -5747,10 +5770,14 @@ impl gpui::Render for Workspace {
                 sidebar.read(cx).send(Command::WindowActive(active));
             };
             send(window.is_window_active(), &self.sidebar, cx);
+            self.browsing.window_active = window.is_window_active();
             self.activation = Some(cx.observe_window_activation(
                 window,
                 move |this, window, cx| {
                     send(window.is_window_active(), &this.sidebar, cx);
+                    this.browsing.window_active = window.is_window_active();
+                    // A consent card waits its second again once the person can see it.
+                    this.consent.unsettle();
                     // The browser pages' report says when the person last came back to them (`browser.pages`).
                     if window.is_window_active() {
                         cx.notify();
@@ -6215,6 +6242,10 @@ impl gpui::Render for Workspace {
                 };
                 area = area.child(start);
             }
+        }
+        // In the flow under the panes, so no page's native view covers it.
+        if let Some(card) = self.consent_card_view(&tokens, cx) {
+            area = area.child(card);
         }
         // Below the cards, on the backdrop, the whole window wide.
         let status = self.screens.inflow("status").map(|view| {

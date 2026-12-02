@@ -10,19 +10,68 @@
 //! Perch shows this screen, or the person's package chosen for it (`perch mod use stock:browser-toolbar <id>`), with
 //! the same props.
 //!
+//! Under the row, when Perch gives them: why the page's last load failed, with Retry (`failure`); Find in page while
+//! open (`find`: Enter for the next match, Shift-Enter for the one before, Escape closes); and the workspace's
+//! downloads (`downloads`), each with Cancel or Show in Finder, its name cut only before its end (its extension always
+//! shows) and a finished one the system will not check marked. `zoom` is the page's own zoom, shown when it is not
+//! 100%, with its reset. Each is a row 32 pixels high, as Perch lays the page under them.
+//!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:browser-toolbar` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
-import { cn, ghostButton, PageIcon, type BrowserToolbarProps } from "@perch/sdk";
+import { useEffect, useRef } from "react";
+import { cn, ghostButton, PageIcon, type BrowserDownload, type BrowserToolbarProps } from "@perch/sdk";
 
 // No SDK call at a stock source's top level (docs/MOD-SDK.md, "Stock screen sources"): the class is joined when drawn.
 const BTN_LOOK = "grid h-7 w-7 shrink-0 place-items-center focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-fg max-[700px]:size-11";
 const LINE = { fill: "none", stroke: "currentColor", strokeWidth: "1.3", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+/** A row under the toolbar's own: 32 pixels, as Perch lays the page under it. */
+const ROW = "flex h-8 shrink-0 items-center gap-2 bg-surface-0 px-[10px] text-[11px] text-subtext-0";
+const TEXT_BTN = "h-6 shrink-0 rounded-ui px-2 text-[11px] text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg disabled:opacity-50";
 
-export default function BrowserToolbar({ native, started, icon, address, onChoose, onRemove, onBack, onForward, onReload, onOpenExternal, design }: BrowserToolbarProps) {
+const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+
+/** A download's name as shown: without characters that show nothing (format characters, the other default-ignorable
+ * ones such as U+034F, and combining marks on no letter), spaces run together, and split so only its start is ever
+ * cut: the extension after its last dot, with the dot, always shows (a longer one than 16 characters, its last 16). */
+function nameParts(name: string): [string, string] {
+  const shown = name
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .replace(/(?<![\p{L}\p{N}\p{M}])\p{Mn}+/gu, "")
+    .replace(/\s+/g, " ");
+  const chars = Array.from(shown);
+  const dot = chars.lastIndexOf(".");
+  const extension = dot > 0 ? chars.length - dot - 1 : -1;
+  const tail = extension < 0 ? 0 : extension <= 16 ? extension + 1 : 16;
+  return [chars.slice(0, chars.length - tail).join(""), chars.slice(chars.length - tail).join("")];
+}
+
+/** How far a download is, or how it ended. */
+function downloadState(download: BrowserDownload) {
+  if (download.state === "done") return size(download.received);
+  if (download.state === "failed") return download.reason || "Failed";
+  if (download.state === "cancelled") return "Cancelled";
+  return download.total > 0 ? `${Math.floor((download.received / download.total) * 100)}%` : size(download.received);
+}
+
+export default function BrowserToolbar({ native, started, icon, address, onChoose, onRemove, onBack, onForward, onReload, onOpenExternal, design, failure, find, zoom, downloads }: BrowserToolbarProps) {
   const { rows, picked } = address;
   const BTN = cn(ghostButton, BTN_LOOK);
+  const TEXT = cn(ghostButton, TEXT_BTN);
+  const shelf = downloads?.items ?? [];
+  // The Find key again while Find is open: the field takes the keyboard back, its text selected (blurred first, so
+  // the window hears the focus move even when the field kept it).
+  const findField = useRef<HTMLInputElement>(null);
+  const asked = find?.asked ?? 0;
+  useEffect(() => {
+    const field = findField.current;
+    if (!field || !asked) return;
+    field.blur?.();
+    field.focus();
+    field.select();
+  }, [asked]);
   return (
+    <>
     <div className="browser-toolbar flex h-[43px] shrink-0 items-center gap-1 bg-surface-0 px-[10px] text-subtext-0 max-[700px]:h-12" data-testid="browser-toolbar">
       <button type="button" className={BTN} title={native ? "Back" : "Back is available in the desktop app"} aria-label="Back" disabled={!native || !started} onClick={onBack}>
         <svg width="15" height="15" viewBox="0 0 20 20" {...LINE}><path d="m12 5-5 5 5 5" /></svg>
@@ -84,6 +133,11 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
           </ul>
         )}
       </div>
+      {zoom && zoom.level !== 1 && (
+        <button type="button" className={cn(BTN, "w-auto px-1 text-[10px]")} data-testid="browser-zoom" title="Reset this page's zoom" aria-label={`Page zoom ${Math.round(zoom.level * 100)}%, reset`} onClick={zoom.onReset}>
+          {Math.round(zoom.level * 100)}%
+        </button>
+      )}
       {design && (
         <button type="button" className={cn(BTN, design.on && "bg-surface-1 text-fg")} data-testid="browser-design" title={design.on ? "Leave Design mode" : "Design mode: notes on this page's elements"} aria-label="Design mode" aria-pressed={design.on} disabled={!started} onClick={design.onToggle}>
           <svg width="14" height="14" viewBox="0 0 20 20" {...LINE}><path d="M4 16l1-4 8-8 3 3-8 8-4 1zM11 6l3 3" /></svg>
@@ -94,5 +148,75 @@ export default function BrowserToolbar({ native, started, icon, address, onChoos
         <svg width="14" height="14" viewBox="0 0 20 20" {...LINE}><path d="M11 3h6v6m0-6-8 8m-1-7H4v12h12v-4" /></svg>
       </button>
     </div>
+    {failure && (
+      <div className={ROW} role="alert" data-testid="browser-failure">
+        <span className="min-w-0 flex-1 truncate" title={failure.url}><span className="text-fg">This page didn't load.</span> {failure.reason}</span>
+        <button type="button" className={TEXT} data-testid="browser-retry" onClick={failure.onRetry}>Retry</button>
+      </div>
+    )}
+    {find && (
+      <div className={ROW} role="search" data-testid="browser-find">
+        <input
+          ref={findField}
+          autoFocus
+          className="h-6 min-w-0 max-w-[260px] flex-1 rounded-ui bg-[var(--bg)] px-2 text-[11px] text-fg [border:0] [font-family:inherit] outline-none focus:outline focus:outline-1 focus:outline-fg"
+          aria-label="Find in page"
+          data-testid="browser-find-input"
+          placeholder="Find in page"
+          value={find.query}
+          spellCheck={false}
+          onChange={(event) => find.onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent?.isComposing) return;
+            if (event.key === "Enter") { event.preventDefault(); if (event.shiftKey) find.onPrevious(); else find.onNext(); }
+            else if (event.key === "Escape") { event.preventDefault(); find.onClose(); }
+          }}
+        />
+        <span className="min-w-0 truncate" aria-live="polite" data-testid="browser-find-status">{find.query && find.found === false ? "No matches" : ""}</span>
+        <span className="flex-1" />
+        <button type="button" className={BTN} title="Previous match" aria-label="Previous match" disabled={!find.query} onClick={find.onPrevious}>
+          <svg width="14" height="14" viewBox="0 0 20 20" {...LINE}><path d="m5 12 5-5 5 5" /></svg>
+        </button>
+        <button type="button" className={BTN} title="Next match" aria-label="Next match" disabled={!find.query} onClick={find.onNext}>
+          <svg width="14" height="14" viewBox="0 0 20 20" {...LINE}><path d="m5 8 5 5 5-5" /></svg>
+        </button>
+        <button type="button" className={TEXT} data-testid="browser-find-done" onClick={find.onClose}>Done</button>
+      </div>
+    )}
+    {downloads && shelf.length > 0 && (
+      <div className={ROW} role="region" aria-label="Downloads" data-testid="browser-downloads">
+        <ul className="flex min-w-0 flex-1 list-none items-center gap-2 overflow-x-auto p-0">
+          {shelf.map((download) => (
+            <li key={download.id} className="flex shrink-0 items-center gap-1 rounded-ui bg-surface-1 py-0.5 pr-0.5 pl-2" data-testid="browser-download">
+              {(() => {
+                const [start, end] = nameParts(download.name);
+                return (
+                  <span className="flex min-w-0 whitespace-pre text-fg" title={start + end}>
+                    <span className="min-w-0 max-w-[10rem] truncate">{start}</span>
+                    <span className="shrink-0" data-testid="browser-download-end">{end}</span>
+                  </span>
+                );
+              })()}
+              <span className="shrink-0">{downloadState(download)}</span>
+              {download.state === "done" && !download.quarantined && (
+                <span className="shrink-0 text-red" title="The system has no record that this file came from the web, so it will not check it before it opens" data-testid="browser-download-unchecked">Not quarantined</span>
+              )}
+              {download.state === "active" && (
+                <button type="button" className={cn(TEXT, "px-1")} aria-label={`Cancel ${download.name}`} title="Cancel" onClick={() => downloads.onCancel(download.id)}>×</button>
+              )}
+              {download.state === "done" && (
+                <button type="button" className={cn(TEXT, "px-1")} aria-label={`Show ${download.name} in Finder`} title="Show in Finder" onClick={() => downloads.onReveal(download.id)}>
+                  <svg width="12" height="12" viewBox="0 0 20 20" {...LINE}><circle cx="9" cy="9" r="5" /><path d="m13 13 4 4" /></svg>
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {shelf.some((download) => download.state !== "active") && (
+          <button type="button" className={TEXT} data-testid="browser-downloads-clear" onClick={downloads.onClear}>Clear</button>
+        )}
+      </div>
+    )}
+    </>
   );
 }

@@ -19,6 +19,7 @@ import { HostStateDot } from "../../../../packages/web/src/components/HostStateD
 import StockDialog from "../../../../packages/web/src/stock-ui/dialog/main.tsx";
 import StockDecisions from "../../../../packages/web/src/stock-ui/terminal-decisions/main.tsx";
 import { FILE_PREVIEW_MAX_CHARS, previewSource, edgeMargins, uiSegments } from "./markdown.mjs";
+import { DIAGRAMS_CAPABILITY } from "../../../../packages/web/src/views/nativeChat/displayMath.ts";
 import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "../../../../packages/web/src/views/nativeChat/UiBlocksView.tsx";
 import { host } from "./bound.mjs";
 import StockSelect from "../../../../packages/web/src/stock-ui/select/main.tsx";
@@ -26,6 +27,7 @@ import StockEditorMenu from "../../../../packages/web/src/stock-ui/editor-menu/m
 import { SELECT } from "../../../../packages/web/src/components/ui/settings.ts";
 import { Chevron } from "../../../../packages/web/src/components/ui/chevron.tsx";
 import { Submenu } from "../../../../packages/web/src/components/ui/submenu.tsx";
+import { MenuCheckItem } from "../../../../packages/web/src/components/ui/menu-check-item.tsx";
 import { DOT_GLYPH, sessionDotState } from "../../../../packages/web/src/statusDot.ts";
 import { isNestedIn, nestUnderLeads } from "../../../../packages/web/src/sidebarOrder.ts";
 import { computeAnchoredPopoverStyle, useDismissOnOutsideClick } from "../../../../packages/web/src/components/popoverPosition.ts";
@@ -40,7 +42,7 @@ export const version = "1.3.0";
 export { bindHost } from "./bound.mjs";
 const subscribe = (listener) => host().subscribe?.(listener) ?? (() => {});
 
-export { Chevron, cn, menuPanel, Submenu, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
+export { Chevron, cn, menuPanel, Submenu, MenuCheckItem, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
 export const anchoredPopoverStyle = computeAnchoredPopoverStyle;
 // Settings' pages (1.8): the host's own parts and class strings, so the pages draw as the web's (`sdkSettings.ts`), and
 // `SettingsQuery`, the search text the Settings shell provides. The QR is the web's own component.
@@ -457,16 +459,41 @@ function MarkdownSlot({ text, refs = "", outer, after }) {
   if (after) top = Math.max(top, 0.5);
   return createElement("div", { className: outer ? "message__markdown min-w-0" : "min-w-0", "data-testid": outer ? "chat-markdown" : undefined, "data-perch-engine": "chat-markdown", "data-perch-key": key, style: top || bottom ? { marginTop: `${top}em`, marginBottom: `${bottom}em` } : undefined });
 }
+/** A Mermaid diagram or a display formula of an assistant message, as the web's `ChatDiagram` draws it: the window's
+ * `chat-diagram` engine fetches the core's path-only picture for the theme's side (`diagram?lang=&theme=&source=`),
+ * decodes it off the script, fits it to the message's width and draws a source the core refuses as its code. The key
+ * is the block itself, `lang:source` (no hash two sources could share): the engine reads the block from it, so nothing
+ * is handed over and windows share the picture. */
+const diagramSlots = new Map(); // key -> how many ChatDiagrams of this window show it
+function ChatDiagram({ lang, source }) {
+  const key = `${lang}:${source}`;
+  // The same block twice in this window is one key: the engine lets it go when the last of them goes. Slots are
+  // counted in the layout phase and let go in the passive one, after every layout effect of the commit, so a block
+  // that moves (its old slot unmounted, a new one mounted with its key) is counted again before the old slot looks.
+  useLayoutEffect(() => {
+    diagramSlots.set(key, (diagramSlots.get(key) ?? 0) + 1);
+    return () => void diagramSlots.set(key, (diagramSlots.get(key) ?? 1) - 1);
+  }, [key]);
+  useEffect(() => () => {
+    if (diagramSlots.get(key) !== 0) return;
+    diagramSlots.delete(key);
+    host().engines?.release("chat-diagram", key);
+  }, [key]);
+  return createElement("div", { className: "my-2 min-w-0", "data-perch-engine": "chat-diagram", "data-perch-key": key, role: "img", "aria-label": source.slice(0, 500), "data-testid": "chat-diagram" });
+}
 /** An assistant message, as the web's `ChatMarkdown` draws it: its Markdown in the window's Markdown engine, and each
  * `perch-ui` block (`uiSegments`) drawn between the runs by the web's own `PerchUi`, as text. A message with no block
  * is one engine slot. While it streams, a block is drawn once its fence closes. Each run is its own slot (keys by
- * position), so a text selection does not cross a block. The blocks share one element budget, as on the web. */
+ * position), so a text selection does not cross a block. The blocks share one element budget, as on the web. When the
+ * core draws diagrams (`chat.diagrams.v1`), each Mermaid fence and display formula is a `ChatDiagram` between the runs. */
 export function Markdown({ text, streaming = false }) {
-  const segments = useMemo(() => uiSegments(text, streaming), [text, streaming]);
+  const diagrams = !!host().coreCan?.(DIAGRAMS_CAPABILITY);
+  const segments = useMemo(() => uiSegments(text, streaming, diagrams), [text, streaming, diagrams]);
   if (segments.length === 1 && segments[0].kind === "markdown") return createElement(MarkdownSlot, { text: segments[0].text, outer: true });
   let budget = MAX_UI_ELEMENTS;
   return createElement("div", { className: "message__markdown min-w-0", "data-testid": "chat-markdown" },
     segments.map((segment, index) => {
+      if (segment.kind === "diagram") return createElement(ChatDiagram, { key: `diagram-${index}`, lang: segment.lang, source: segment.source });
       if (segment.kind !== "ui") return createElement(MarkdownSlot, { key: `markdown-${index}`, text: segment.text, refs: segment.refs, after: index > 0 });
       const start = budget;
       budget = uiShown(segment.blocks, start).left;
@@ -587,7 +614,7 @@ export const NewFilePrompt = overlay("new-file");
 
 /** The actions of `useGitReview`, each run on the window's Git store (`gitDo`). Previews, packets and deliveries
  * resolve with the store's value; the rest are fire-and-forget, as the web's. */
-const GIT_ACTIONS = ["refreshStatus", "selectAgentSession", "loadDiff", "stage", "unstage", "discardPreview", "discard",
+const GIT_ACTIONS = ["refreshStatus", "selectAgentSession", "loadDiff", "loadDiffFile", "stage", "unstage", "discardPreview", "discard",
   "commitPreview", "commit", "listComments", "listRefs", "createComment", "updateComment", "resolveComment",
   "deleteComment", "previewBatch", "sendBatch"];
 const ANSWERED = new Set(["discardPreview", "commitPreview", "previewBatch", "sendBatch"]);

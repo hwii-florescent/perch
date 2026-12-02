@@ -11,6 +11,8 @@ says so when the version is wrong. Generating the bindings also needs libclang
 ```sh
 cargo test -p perch-core                 # add a substring for focused tests
 cargo test -p perch-core --lib storage::tests::scan_this_home -- --ignored --nocapture  # read-only Storage scan of your real home: totals and per-phase times; deletes nothing
+PERCH_DIAGRAM_SHOTS=dir cargo test -p perch-core --lib diagrams  # the chat's diagrams and math: the corpus in tests/fixtures/diagrams drawn path-only, hostile sources safe or refused; with the variable, each picture saved as a PNG to look at
+scripts/check-core-size.sh target/release/perch-core  # the release core's size budget (the release workflow runs it on every target)
 cargo test -p perchd
 npm ci && npm run build                  # shared + web; axum serves web/dist
 npm test                                # Vitest
@@ -488,13 +490,15 @@ cargo test -p perch-native --test files_toolbar_window  # the file editor's head
 cargo test -p perch-native --test chat_window  # an agent tab's Chat offscreen with no core: the transcript drawn from the window's feed, Terminal and back drawn again at once with nothing asked; a pasted picture and dropped files (right after a key) staged in order, each picture's thumbnail and its enlarged view drawn from the picture; a sent message's picture drawn in its bubble from the core's `upload` route (pixel check, lightbox, the "gone" name, no second fetch or script render on reopening); the composer growing with a wrapped draft up to 30vh and back after Enter, a 16:9 picture's 56 px chip cropped (`object-fit: cover`) with its remove button on the corner, and the `+` menu marking one row at a time in both themes; a `perch-ui` block drawn as text with no code card, an invalid one as code, a 20-column table with readable columns that scrolls sideways in its block, bar fills as wide as their values' shares, and a streaming block drawn only once its fence closes
 PERCH_LIVE_AGENT=1 cargo test -p perch-native --test chat_live_window  # real claude-haiku-4-5 turns (opt-in; skipped without the variable) against an isolated core, its HOME linking only ~/.claude, ~/.local and the keychains: send, queue while a Bash turn runs, answer a question card, Terminal and back on the same CLI process, a pasted picture and a dropped file read by the agent in the chat, the sent picture shown in the message's bubble after the answer and after reopening the chat, and a file dropped on CLI mode's terminal read by it too
 cargo test -p perch-native --test terminal_drop_window  # files dropped on a shell right after typing, against a real core: uploaded to its staging folder and pasted in order as the copies' paths, single then double quotes, a folder refused with the web's notice (PERCH_NATIVE_SHOT_DIR=dir saves each)
-PERCH_MEASURE=chat cargo test --release -p perch-native --test screen_engine_measure  # the chat's budget: 500 turns with a 2,000-line tool output, first draw and a streamed update; the largest `perch-ui` blocks as a new turn
+PERCH_MEASURE=chat cargo test --release -p perch-native --test screen_engine_measure  # the chat's budget: 500 turns with a 2,000-line tool output, first draw and a streamed update; the largest `perch-ui` blocks as a new turn; twenty Mermaid diagrams and formulas in one reply
 cargo test -p perch-native --test context_bridge_window  # Context Bridge in the real window against an isolated core: the terminal selection's Ask agent menu (not the pane menu), the dialog's preview by the core, one send on the target terminal's own connection (a plain shell, which the core refuses; no agent runs), a second send refused, the Files entry's Ask agent
 PERCH_PARITY_SCREENS=settings cargo test -p perch-native --test mods_chrome_capture  # draws the named screens (default: all) in both themes into e2e/artifacts-native-parity/native for `node e2e/native-parity/compare.mjs`
 cargo test -p perch-native --test files_drawer      # the drawer's Files tab in a window of 12 projects and 44 sessions: one explorer commit cut past its script budget, busy sessions, the drawer closed and opened; the rows must come back; then a file's editor commit is cut and must start afresh without a change to its files (the mods are watched as the app's, no poll) (PERCH_DRAWER_SHOTS=dir saves a frame that has none)
 cargo test --release -p perch-native --test files_markdown_window  # the owner's steps with docs/ARCHITECTURE.md and the 106 KB docs/UI-UX-DIRECTION.md: open from the drawer, scroll, Preview, scroll, Source, clicks, Preview and Source again, close, drawer closed and opened; no copy of Files may be stopped or fail (PERCH_MD_FILES=a,b picks documents, PERCH_MD_SHOTS=dir saves every step)
 cargo test -p perch-native --test files_drawer_core # the same drawer against a real core: a clone of this repository, plain shells printing in it
 cargo test -p perch-native --test terminal_session  # a real core as a child process
+cargo test -p perch-native --test consent_signature  # only this build of the signed app answers consent cards: the test makes a throwaway signing identity in a keychain of its own (never on the search list, deleted after), copies itself into an app bundle signed with it and runs a real core from it; over the consent socket the bundle's executable is a viewer and its Stop is answered, while this test's own executable, the same program in a second bundle signed the same way, a connection that never watched, and the WebSocket are not; the window's side takes only that core as the listener (not another pid, an executable outside the bundle, or a socket the test planted); an ad hoc binary swapped into the bundle with CodeResources removed is refused before and after a core restart (no window is created)
+cargo test -p perch-native --release --bin perch-native test_mode  # a release build without the test-mode feature ignores every test-mode variable, as the shipped app does
 cargo test -p perch-native --test workspace_session # two shells in a split against a real core, and the settings round trip
 ```
 
@@ -535,13 +539,14 @@ three failures for the same reason.
   idle CPU for 0/1/5/20 terminals, echo latency idle and under flood, ASCII/ANSI throughput with and without a viewer,
   replay gaps, a slow consumer, project/tree/file/search/Git timings, and attaching to a terminal that is still printing.
   `node scripts/measure-perf-native.mjs <vt|echo|start|all>` adds the native client's side (run `cargo build --release -p
-  perch-native --examples` first): the emulator's parse speed, key to drawn frame in a headless view, and start-up to the
+  perch-native --examples --features test-mode` first): the emulator's parse speed, key to drawn frame in a headless view, and start-up to the
   first frame offscreen. Neither opens a window or takes focus; both record commit, hardware and load with every result.
   Run long suites under `caffeinate -s -i`: the Mac's maintenance sleep freezes an unattended run for minutes. The results
   of the last full run are in `docs/evidence/perf-2026-11.md`.
 - `scripts/measure-native-memory.sh` measures the footprint of the native client and the Tauri app in
   four states with scratch state. It opens real windows, so it uses `PERCH_NATIVE_TEST=1` (the window is
-  ordered in without the keyboard and the app is never activated; `test_mode.rs`) and
+  ordered in without the keyboard and the app is never activated; `test_mode.rs`; a release build honours it only
+  with `--features test-mode`, which its `--build` passes, and the shipped app never does) and
   `PERCH_DESKTOP_TEST=1`. Read its header before running it. `--apps native --states a,t,e,f,g,h,v,w` adds the
   native client's Files tree, open file, review, browser pane, closed pane, a page an agent showed and that page closed
   (fixtures, a loopback page and a Chart.js page kept as `perch show` keeps one, made in the scratch directory);
@@ -572,6 +577,21 @@ three failures for the same reason.
   editor_engine` (and every other timing test that names the variable in its header) fails at the budgets
   themselves rather than at twice them, the default for noisy machines; each test prints its numbers under its
   report flag (`PERCH_EDITOR_REPORT=1` for the editor).
+- Script calls in the debug native tests run under twice the app's render, event and module-load deadlines
+  (50 ms, 500 ms and 5 s; release builds keep the app's) unless a test sets its own (`probe::set_budget`) or holds the app's (`probe::set_budget_scale(Some(1))`, as
+  `files_drawer` does to cut a commit); `PERCH_BUDGET_STRICT=1` holds them to the app's everywhere. A debug
+  build on a loaded machine stopped screens past 50 ms, and a stopped screen starts afresh: `mods_floating_gate`
+  ("the keybind-help mod draws: interrupted") and `files_markdown_window` ("files#drawer: interrupted") failed
+  that way; a cut then names its test budget. The windowed harness's `settle` (tests/common) also waits until
+  100 ms bring nothing from the follower and draw no script (at least 400 ms, at most 3.4 s; the test clock
+  moves 400 ms at most), so a step does
+  not act on a screen a late reply is still redrawing; it does not see requests still outstanding, or replies
+  a test plays itself.
+- Load-sensitive (2026-12-01): `drawer_scroll_window` can still lose its first click on a file
+  ("timed out waiting for the clicked file open"): the press and release land on the row, yet no click reaches
+  the explorer. It failed alike on main before and after the post-fork merges (6 of 9 interleaved runs of each
+  of main at 109d1164, the triage branch and merged main, at load averages 3 to 27), and in 1 of 10 runs with the
+  deadlines and `settle` above, at load 5. Rerun it alone before reading it as a regression.
 - Nothing opens a window, takes focus or calls `open`. The render tests draw through GPUI's test
   platform into a texture (set `SHOT=<folder>` to save each frame as a PNG); keys go through the window's
   own `dispatch_keystroke`, so the dispatcher that runs before the terminal is what is tested. The

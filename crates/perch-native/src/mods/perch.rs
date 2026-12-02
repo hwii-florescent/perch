@@ -432,6 +432,27 @@ const PICKED_TEXT_BYTES: u64 = 64_000;
 /// How long a screen may stage a file it was given: an attachment is uploaded as soon as it is attached.
 const CHAT_GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
+/// `perch.run` of a command that loads an address in the person's own browser pages, with their logins, outside
+/// the person's own click or key in that screen.
+const NO_ACTIVATION: &str =
+    "Only the person's own click or key in this screen loads an address in their browser pages.";
+
+/// Whether `perch.run(id, args)` loads an address in one of the person's own browser pages (with their logins): an
+/// open at an address, the address field's keys (Enter goes), a suggestion picked. A screen runs these only while it
+/// handles the person's own click or key, as a browser's user activation: an agent can write a user mod.
+/// ponytail: the address field's typing (`browser.addressChange`) comes as the text input's change, which carries no
+/// gesture; it only sets the draft that Enter (gated here) loads.
+fn loads_address(id: &str, args: Option<&Value>) -> bool {
+    match id {
+        "browser.addressKey" | "browser.choose" => true,
+        "browser.open" => args
+            .and_then(|args| args.get("url"))
+            .and_then(Value::as_str)
+            .is_some_and(|url| !url.trim().is_empty()),
+        _ => false,
+    }
+}
+
 /// Refused: a screen asked for the clipboard or a file outside the person's paste, drop or pick.
 const NO_GESTURE: &str =
     "Only a paste, a drop or a pick of the person's hands a screen files or the clipboard.";
@@ -551,17 +572,22 @@ impl Perch {
         crate::files::markdown::register(host);
         // `perch-media` (and the `image` engine) and the chat's `chat-visual` engine, reading bytes from the attached
         // window's core.
+        let source = self.fetch_source();
+        crate::files::media::register(host, source.clone());
+        crate::mods::chat_visuals::register(host, source);
+    }
+
+    /// Where media bytes are read: the fetch a test or fixture set, else the attached window's core.
+    pub fn fetch_source(&self) -> crate::files::media::FetchSource {
         let perch = self.clone();
-        let source: crate::files::media::FetchSource = Rc::new(move |cx: &App| {
+        Rc::new(move |cx: &App| {
             if let Some(fetch) = perch.0.fetch.borrow().clone() {
                 return Some(fetch);
             }
             let workspace = perch.0.attached.borrow().as_ref()?.workspace.upgrade()?;
             let core = workspace.read(cx).core()?;
             Some(Arc::new(core) as Arc<dyn crate::files::media::Fetch>)
-        });
-        crate::files::media::register(host, source.clone());
-        crate::mods::chat_visuals::register(host, source);
+        })
     }
 
     /// Media files are read through `fetch` instead of the window's core (fixtures, tests).
@@ -1636,7 +1662,7 @@ impl Perch {
             push(id, title, Some(args));
         }
         for shortcut in all_shortcuts() {
-            if shortcut.scope != Scope::Leader {
+            if shortcut.scope != Scope::Leader && self.known(shortcut.id) {
                 push(shortcut.id, shortcut.title, None);
             }
         }
@@ -1657,6 +1683,10 @@ impl Perch {
     }
 
     fn known(&self, id: &str) -> bool {
+        // The person's answer to an agent: only their own keys and clicks give it, never a mod (DECISIONS 2026-11-30).
+        if id.starts_with("agent.consent.") {
+            return false;
+        }
         OWN.iter()
             .chain(&WINDOW_COMMANDS)
             .chain(&USAGE_COMMANDS)
@@ -2436,6 +2466,16 @@ impl Perch {
             let options = args.get(1).map(from_host).filter(|v| !v.is_null());
             if !run.known(&id) {
                 return Err(HostError::new(format!("No command {id}.")));
+            }
+            if loads_address(&id, options.as_ref())
+                && !matches!(
+                    gpui_shell::gesture::current(),
+                    Some(
+                        gpui_shell::gesture::Gesture::Key(_) | gpui_shell::gesture::Gesture::Press
+                    )
+                )
+            {
+                return Err(HostError::new(NO_ACTIVATION));
             }
             let (tx, rx) = futures::channel::oneshot::channel();
             let empty = json!({});
@@ -3668,11 +3708,24 @@ fn diff_summary(diff: &crate::git::store::DiffSnapshot) -> Value {
             if let Some(path) = &file.new_path {
                 value["newPath"] = json!(path);
             }
+            for (key, on) in [("deferred", file.deferred), ("tooLarge", file.too_large)] {
+                if on {
+                    value[key] = json!(true);
+                }
+            }
+            for (key, size) in [("oldSize", file.old_size), ("newSize", file.new_size)] {
+                if let Some(size) = size {
+                    value[key] = json!(size);
+                }
+            }
             value
         })
         .collect();
     let mut value = json!({ "workspaceId": diff.workspace_id, "target": diff.target, "files": files,
         "hunkCount": diff.hunk_count, "truncated": diff.truncated });
+    if !diff.unreadable.is_empty() {
+        value["unreadable"] = json!(diff.unreadable);
+    }
     if let Some(revision) = &diff.source_revision {
         value["sourceRevision"] = json!(revision);
     }
@@ -3752,6 +3805,7 @@ fn git_action(
                 out,
             )
         }
+        "loadDiffFile" => store.load_diff_file(id, &text(0), ready, out),
         "stage" | "unstage" => {
             store.path_action(id, &format!("git.{action}"), paths(0), ready, out);
             None
@@ -4381,6 +4435,15 @@ mod tests {
         assert!(
             !perch.known("leader.navigator"),
             "a leader follow-up is a key, not a command"
+        );
+        // Stop is the only consent command; no command answers a card (DECISIONS 2026-12-01).
+        assert!(
+            !perch.known("agent.consent.stop") && !ids.contains(&"agent.consent.stop"),
+            "a mod never stops an agent for the person"
+        );
+        assert!(
+            !ids.iter().any(|id| id.starts_with("agent.consent.")),
+            "no consent command reaches a mod"
         );
     }
 

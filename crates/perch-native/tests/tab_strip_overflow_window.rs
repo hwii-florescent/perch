@@ -8,7 +8,8 @@
 //! drawn there.
 //!
 //! Then the strip as a browser's, at 3, 10 and 30 tabs (`browser_like`): tabs share its width
-//! evenly; with room a tab shows its name, below about 7rem its icon alone; only tabs at their
+//! evenly; a narrow tab drops its quiet × before its name and shows its icon alone only below
+//! about 4rem, while the focused tab keeps room for its name and its × beside it; only tabs at their
 //! least width that still do not fit scroll, with a fade and a chevron at each edge they hide tabs
 //! past, and a chevron or the wheel scrolls with no script render. The focused tab's × stays shown,
 //! the others' wait for the pointer, and a tab's tooltip has its whole title and folder.
@@ -351,8 +352,12 @@ fn numbered(n: usize) -> Vec<String> {
 }
 
 fn browser_like(rig: &mut Rig) {
-    // A name shows while its tab is at least this wide (REST in `stock-ui/tabs`); 3.5rem is the least.
-    const NAMED: f32 = 110.;
+    // A name shows while its tab is at least this wide (REST in `stock-ui/tabs`, 4.125rem); 3.5rem is the least.
+    const NAMED: f32 = 66.;
+    // Below this (6.875rem) another tab's × gives way to its name.
+    const ROOMY: f32 = 110.;
+    // The focused tab's least (FOCUSED_SLOT, 5.375rem): its icon, its name's first letters and its ×.
+    const FOCUSED: f32 = 86.;
     const LEAST: f32 = 56.;
     for n in [3usize, 10, 30] {
         let ids = numbered(n);
@@ -380,7 +385,12 @@ fn browser_like(rig: &mut Rig) {
         };
         let has = |records: &[ProbeRecord], name: &str| records.iter().any(|r| r.name == name);
         let (sl, sr) = x(&get(&records, "tab-strip".into()).bounds);
-        let widths: Vec<f32> = ids
+        // `t0` is focused; the others share what is left evenly.
+        let focused = {
+            let (l, r) = x(&get(&records, "tab-slot:t0".into()).bounds);
+            r - l
+        };
+        let widths: Vec<f32> = ids[1..]
             .iter()
             .map(|id| {
                 let (l, r) = x(&get(&records, format!("tab-slot:{id}")).bounds);
@@ -409,8 +419,20 @@ fn browser_like(rig: &mut Rig) {
             )
         };
         println!("tab_strip_overflow_window: {n} tabs in {:.0} px: {lo:.1}..{hi:.1} px each, {named} named", sr - sl);
+        assert!(
+            focused >= FOCUSED - 0.5 && focused >= lo - 0.5,
+            "{n} tabs: the focused tab keeps room for its name and × ({focused})"
+        );
         // The focused tab's × shows and is in the strip; the others' wait for the pointer.
         let close = get(&records, "tab-close:t0".into());
+        let label = get(&records, "tab-label:t0".into());
+        assert!(
+            shown(&label).0 > 20.
+                && f32::from(label.bounds.right()) <= f32::from(close.bounds.left()) + 1.,
+            "{n} tabs: the focused tab's name shows and stops before its × ({:?} / {:?})",
+            label.bounds,
+            close.bounds
+        );
         assert!(
             close.opacity.is_none_or(|o| o > 0.9),
             "{n} tabs: the focused tab's × shows"
@@ -427,7 +449,7 @@ fn browser_like(rig: &mut Rig) {
         );
         match n {
             3 => {
-                assert!(lo >= NAMED, "3 tabs have room for their names: {lo}");
+                assert!(lo >= ROOMY, "3 tabs have room for their names: {lo}");
                 assert_eq!(named, n, "3 tabs show their names");
                 assert_eq!(edges(&records), (false, false), "3 tabs fit: no fades");
                 // The tooltip: the whole title and its folder, with no script per pointer move.
@@ -455,11 +477,20 @@ fn browser_like(rig: &mut Rig) {
             }
             10 => {
                 assert!(
-                    lo < NAMED && lo >= LEAST - 0.5,
-                    "10 tabs shrink below a name's room, not past the least: {lo}"
+                    lo < ROOMY && lo >= NAMED,
+                    "10 tabs shrink below room for a name and its ×, not below a name's: {lo}"
                 );
-                assert_eq!(named, 0, "10 narrow tabs show their icons alone");
+                assert_eq!(named, n, "10 narrow tabs still show their names");
                 assert_eq!(iconed, n, "every narrow tab shows its icon");
+                // The quiet × gave its room to the name: the name is wider than what the × would leave.
+                let narrowest = ids[1..]
+                    .iter()
+                    .map(|id| shown(&get(&records, format!("tab-label:{id}"))).0)
+                    .fold(f32::MAX, f32::min);
+                assert!(
+                    narrowest > 26.,
+                    "a narrow tab's name takes its ×'s room: {narrowest} px"
+                );
                 assert_eq!(
                     edges(&records),
                     (false, false),
@@ -471,7 +502,10 @@ fn browser_like(rig: &mut Rig) {
                     (lo - LEAST).abs() < 0.6,
                     "30 tabs stop at the least width: {lo}"
                 );
-                assert_eq!(named, 0, "30 tabs show their icons alone");
+                assert_eq!(
+                    named, 1,
+                    "30 tabs show their icons alone, but for the focused one"
+                );
                 assert_eq!(
                     edges(&records),
                     (false, true),

@@ -1,5 +1,5 @@
 //! The Git review screen in every placement it has (the drawer at 300, 420 and 600 px, a review tab at 900, 1400 and
-//! 2000 px), a long agent name, both themes: its header and toolbar never overlap and never run past the screen's edge,
+//! 2000 px), a long agent name and a note to send, both themes: its header and toolbar never overlap and never run past the screen's edge,
 //! the send target's chip is cut at 12rem and draws nothing beyond it, and the toolbar's tools wrap under the pickers
 //! only where the diff's column is narrower than the toolbar needs. The boxes are the ones GPUI laid out (the window's
 //! probe), by test id, so a control the web reference does not gate is checked too.

@@ -11,6 +11,9 @@
 //          GPUI's headless Metal renderer) from process start to its first frame and to the end of a script that
 //          opens a terminal tab; cold = a fresh HOME, warm = the next launches on that HOME
 //
+// Build first: cargo build --release -p perch-native --examples --features test-mode (the offscreen client's script needs
+// test mode, which a release build honours only with that feature).
+//
 // env: PERCH_BIN_DIR (target/release)  RUNS (7)  ECHO_SAMPLES (300)  FLOOD_MIB (64)
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';

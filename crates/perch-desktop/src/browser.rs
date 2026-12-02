@@ -17,7 +17,7 @@ use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 
 /// `id` comes from the UI: letters, digits and `-` only, so it cannot name another webview.
-fn label(id: &str) -> Result<String, String> {
+pub(crate) fn label(id: &str) -> Result<String, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("invalid browser id".into());
     }
@@ -38,7 +38,7 @@ fn web_url(url: &str) -> Result<tauri::Url, String> {
 /// web, and `about:` documents (`about:blank`, `about:srcdoc` frames). Never a `file:` (a page reading this
 /// computer's files), `javascript:`, `data:`, `blob:` or a custom scheme that hands off to another app.
 /// A local file opens only when the UI asks for it (`web_url`, then `load_file`): `may_navigate`.
-fn page_may_open(url: &tauri::Url) -> bool {
+pub(crate) fn page_may_open(url: &tauri::Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "about")
 }
 
@@ -312,6 +312,14 @@ pub(crate) unsafe fn responder_in(view: *mut objc2::runtime::AnyObject) -> bool 
 /// Resolve actual focus, including the main view. Unknown focus never guesses at a session.
 #[cfg(target_os = "macos")]
 async fn close_tab(app: AppHandle, epoch: String, generation: u64) {
+    // A popup window in front: Close Tab closes it, never a tab or session in the main window behind it.
+    let popup = app.webview_windows().into_iter().find(|(label, window)| {
+        label.starts_with("popup-") && window.is_focused().unwrap_or(false)
+    });
+    if let Some((_, popup)) = popup {
+        let _ = popup.close();
+        return;
+    }
     let mut target = None;
     for (name, view) in app.webviews() {
         let Some(id) = close_target(&name) else {
@@ -354,8 +362,11 @@ pub async fn browser_show(
     height: f64,
     // The UI's zoom factor (Cmd/Ctrl +/-); None leaves the page's own zoom alone.
     zoom: Option<f64>,
+    // The workspace whose downloads shelf the page's downloads go on, known before its first load.
+    workspace: Option<String>,
 ) -> Result<(), String> {
     let label = label(&id)?;
+    crate::everyday::note_workspace(&label, workspace);
     let (position, size) = (LogicalPosition::new(x, y), LogicalSize::new(width, height));
     if let Some(view) = app.get_webview(&label) {
         view.set_position(position).map_err(|e| e.to_string())?;
@@ -368,14 +379,22 @@ pub async fn browser_show(
     let window = app.get_window("main").ok_or("no main window")?;
     let (handle, own_label, nav_label) = (app.clone(), label.clone(), label.clone());
     let target = web_url(&url)?;
-    let first = if target.scheme() == "file" {
-        "about:blank".parse().map_err(|e| format!("{e}"))?
-    } else {
-        target.clone()
-    };
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
-        // target=_blank / window.open stay in this tab instead of vanishing, if the tab may go there.
-        .on_new_window(move |url, _| {
+    // Made at about:blank, which Tauri does not load: the first load starts below, once the page's watch is in (popups
+    // only from a click, downloads on the shelf), and leaves nothing behind it in Back.
+    let blank = "about:blank".parse().map_err(|e| format!("{e}"))?;
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
+        .initialization_script_for_all_frames(crate::everyday::BLANK_POPUP)
+        // target=_blank / window.open open a bounded popup window (`everyday.rs`); one that cannot be made stays in
+        // this tab instead of vanishing, if the tab may go there.
+        .on_new_window(move |url, features| {
+            if !crate::everyday::popup_allowed() {
+                return NewWindowResponse::Deny;
+            }
+            if let Some(window) =
+                crate::everyday::popup(&handle, &own_label, url.clone(), features, 1)
+            {
+                return NewWindowResponse::Create { window };
+            }
             if page_may_open(&url) {
                 if let Some(view) = handle.get_webview(&own_label) {
                     let _ = view.navigate(url);
@@ -384,6 +403,9 @@ pub async fn browser_show(
             NewWindowResponse::Deny
         })
         .on_navigation(move |url| may_navigate(&nav_label, url));
+    // The shelf is macOS's; elsewhere the engine keeps its own downloads.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_download(crate::everyday::on_download);
     let view = window
         .add_child(builder, position, size)
         .map_err(|e| e.to_string())?;
@@ -392,13 +414,18 @@ pub async fn browser_show(
     {
         crate::glass::round_webview(&view);
         crate::shortcuts::tag_browser(&view, &id).map_err(|e| e.to_string())?;
+        crate::everyday::watch(&view, None);
     }
     if let Some(zoom) = zoom {
         view.set_zoom(zoom).map_err(|e| e.to_string())?;
     }
+    // In order after the watch: both wait their turn on the main thread.
     #[cfg(target_os = "macos")]
     if target.scheme() == "file" {
         load_file(&view, &target)?;
+    }
+    if target.scheme() != "file" {
+        view.navigate(target).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -545,6 +572,7 @@ pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
             {
                 asked.remove(view.label());
             }
+            crate::everyday::forget(&app, view.label());
             view.close().map_err(|e| e.to_string())
         }
         None => Ok(()),
@@ -562,7 +590,8 @@ pub async fn browser_go(app: AppHandle, id: String, url: String) -> Result<(), S
     }
 }
 
-/// `back`, `forward` or `reload`.
+/// `back`, `forward`, `reload` or `retry` (a failed load's address again, as a plain request: a form is never sent
+/// again; a page with none reloads).
 #[tauri::command]
 pub async fn browser_action(app: AppHandle, id: String, action: String) -> Result<(), String> {
     let Some(view) = app.get_webview(&label(&id)?) else {
@@ -572,6 +601,12 @@ pub async fn browser_action(app: AppHandle, id: String, action: String) -> Resul
         "back" => view.eval("history.back()"),
         "forward" => view.eval("history.forward()"),
         "reload" => view.reload(),
+        "retry" => {
+            match crate::everyday::take_failure(view.label()).and_then(|url| url.parse().ok()) {
+                Some(url) if page_may_open(&url) => view.navigate(url),
+                _ => view.reload(),
+            }
+        }
         _ => return Err("unknown browser action".into()),
     }
     .map_err(|e| e.to_string())

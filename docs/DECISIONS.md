@@ -7,15 +7,50 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-01 — Two apps: native desktop and native mobile (owner)
+
+Perch will end up as two apps: the native desktop app (`crates/perch-native`) and a native mobile app. The Tauri
+desktop app (`crates/perch-desktop`) is to be removed, so new work does not target it. Until the mobile app exists, the
+phone uses the web client as it does now.
+
+- A gap that only WebKit web clients have (Safari, the phone's web client, the Tauri app) may be accepted and
+  documented where native is sealed. The first case is an HTML visual's script-built connection hint (`preconnect`):
+  WebKit there resolves the host a page names and opens a connection to it, sending nothing on it. Native keeps
+  connection hints and DNS prefetching off.
+- HTML visuals ship Mermaid's `tiny` build (no mindmap or architecture diagrams, no math in diagram labels), which
+  brings a page with Mermaid within the +100 MB budget. Diagrams and math in chat are unaffected: perch-core draws them.
+
+## 2026-12-01 — The Git view: large comparisons, menus, notes bar and binary files (owner)
+
+The owner approved these fixes to the review, the same on the web and native.
+
+- **A large comparison never fails whole.** Past the core's output bound, the review lists the changed files (from
+  `--name-status` and `--numstat`) and reads each file's patch as it comes into view. Only a file past the bound on
+  its own shows one line, "Too large to show"; one whose own read fails shows "Could not be read". Git's own error
+  text never reaches the person; a failed comparison says so in plain words.
+- **Checkable menu rows put the check at the right end**, as the Select does, through one shared `MenuCheckItem`:
+  the review's … menu and the sidebar's Organize menu.
+- **Compare explains each choice** in one short line under its name (`SelectOption.description`).
+- **The notes bar shows only with notes.** It reads "Send N notes to [session]", the picker names each session by
+  its agent first (Claude, Codex, …), and Preview still comes before any send (Context Bridge's explicit send).
+- **Pictures show before and after.** PNG, JPEG, GIF, WebP and SVG (SVG only through the sealed path) show both
+  sides side by side, small, with their sizes, read from the core's `git-blob` route with the workspace-file sandbox
+  headers. Other binary files are one line at the end of the list: name, path, "binary" and old → new size.
+
 ## 2026-12-01 — Consent, pictures, diagrams and math, HTML visuals, the phone and everyday browsing (owner)
 
 The owner approved every recommendation in the lead's 2026-12-01 summary.
 
-- **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process on
-  the other end of a connection before it accepts an answer (Allow, Not now, Stop); the token in `core.json` alone
-  is not enough. After notarization, a per-launch secret in the login Keychain that only Perch can read is added on
-  top. Same-user processes are not a boundary Perch can fully enforce, but no agent answers a card with a file it can
-  read or a command it can run.
+- **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process that
+  connected before it shows a card or accepts an answer (Allow, Not now, Stop): the core's own signer, the app's
+  identifier and the build the core started from; nothing missing loosens that. The token in `core.json` alone is not
+  enough. `core.json`, `~/.perch` and the app bundle belong to the user, so an agent can point the window at a core of
+  its own or replace Perch. The window therefore checks too: it talks consent only to the bundle's own core, runs only
+  the page scripts it ships, and acts on a page, or reads or pictures a site that is not local, only on an Allow the
+  person gave in that window. Such a core can raise cards and can't act on a page without the person's click. This
+  stops an agent that has the token and can run ordinary commands. It cannot stop one that rebuilds or re-signs Perch
+  itself (agents may reinstall the app), or one that clicks the card through macOS Accessibility. After notarization, a per-launch secret in the login Keychain that only Perch can read
+  is added on top as defence in depth; it rests on the same signing requirement, so it does not close those gaps.
 - **No keyboard shortcuts for consent cards.** The card's own buttons, and the person's own key for Stop, answer it.
 - **The browser consent card and the agent bar are host-owned** (the browser plan's D5): the same card computer use
   shows, never a stock screen a mod can clone.
@@ -71,8 +106,8 @@ The owner approved every recommendation in the lead's 2026-12-01 summary.
   written is refused). Neither client fetches what an SVG
   names: the web draws the copy as an `<img>` behind the workspace-file sandbox headers, and the native client draws
   SVG with usvg set to read no file or URL (`files::media::sealed_svg`, also used by the Files viewer), one picture
-  at a time, off the UI thread, at display size. GPUI's own SVG renderer keeps usvg's default, which reads local files
-  an SVG names; sealing it there needs a `PERCH:` patch the owner has not approved. Only a person's token reads a
+  at a time, off the UI thread, at display size. GPUI's own SVG renderer is sealed the same way by a `PERCH:` patch
+  (approved 2026-12-01). Only a person's token reads a
   visual; an agent's token shows one only into its own session.
 - **Defaults for the plan's open questions.**
   - Placement: after the block that was live when the picture was shown (the running Run, else the last block). The
@@ -115,6 +150,12 @@ The owner approved every recommendation in the lead's 2026-12-01 summary.
   - Keys and clicks use public APIs only: an app comes to the front only after the person's consent, then the person's app is restored. Orca's private SkyLight calls for background input are revisited only with measured need.
   - System Settings is refused entirely, along with Perch, its helper, password stores, security prompts, the login window and lock screen, and secure fields.
   - Plan: `plans/261130-2136-computer-use/`.
+- **Browser D5 follows from those answers (lead's reading, 2026-11-30; the owner may overrule).** The browser and
+  computer use share one consent system and one card, and computer use's card and bar are host-owned, so the
+  browser's consent card and the page's agent bar with Stop are host-owned too: drawn by the host itself (native
+  `workspace/browser_consent.rs`, web `BrowserConsent.tsx` and `BrowserAgentBar.tsx`), never a cloneable stock
+  screen, so no copy of a screen can approve for the person. The one message family is `agent.consent.*`
+  (capability `agent.consent.v1`), not `browser.consent.*`, and computer use's phase 3 reuses it.
 - **Unchanged.** Sends stay explicit (CONTEXT-BRIDGE). Page content reaching an agent is labelled untrusted. Anything
   that takes focus on the person's computer or acts in another app needs the person's consent first (AGENTS).
 
@@ -467,6 +508,10 @@ are unchanged"). Built once in `stock-ui/chat`, which both clients run.
 
 - Tabs share the strip's width and shrink evenly (at most 16rem each). A name too long for its tab is cut short;
   below about 7rem a tab shows its icon alone. The focused tab keeps its ×; another tab shows its × on hover.
+  **Amended 2026-12-01 (owner):** icon-only came too early (a dozen tabs hid every name with room to spare). A narrow
+  tab now drops its quiet × before its name, as a browser drops an inactive tab's ×, and shows its icon alone only
+  below about 4rem. The focused tab stops shrinking at about 5.4rem, room for its icon, its name's first letters and
+  its ×; the other tabs share the rest evenly.
 - A tab's tooltip has its whole name and, for a session, its folder, host and agent state.
 - Only when tabs at their least width (3.5rem) still do not fit does the strip scroll. Each edge it hides tabs past
   fades into the strip's background and has a chevron; a press on the chevron scrolls about a strip's width that
@@ -590,6 +635,9 @@ Amends the shared-tabs entry below (the strip's session order) and the sub-sessi
   nothing), each sub-session right after its lead. The strip shows its session and terminal tabs in exactly
   that order, in the web and the native app. A drag in the strip writes the chat order as a sidebar drag
   does; a sidebar drag moves the strip's tabs at once. A device's own drag order no longer reorders sessions.
+- **Amended 2026-12-01 (owner):** Quickchat has the same one order. Its sidebar section lists the strip's order
+  (oldest first, each sub-session right after its lead) instead of mirroring it newest first, so a lead's stack
+  reads the same in the sidebar and the strip. By status and In one list stay newest first.
 - Files, review and browser tabs keep the place a person gave them, after the session tab they followed
   (shared through `workspace.tabs`, whose session ids are now only those anchors); one opened since stays last.
 - A lead and its sub-sessions are a stack in the strip, Vivaldi-style. Folded: one tab (the lead, or the
@@ -1870,6 +1918,7 @@ drifts from the desktop's protocol and the web code stays the one phone UI.
   move writes only the workspaces it touches, so other tab strips do not change.
   Unlisted chats default to their strip order (oldest first). Tab strips stay
   oldest first; Quickchat and By status show that order mirrored, newest first
+  (**amended 2026-12-01, owner:** Quickchat no longer mirrors it; see "One order")
   (like Orca's sidebar), and a move is mirrored back into strip order before it
   is written, so a first drag cannot flip the strips. In one list stays strictly
   newest first, with no drag. Nest order is not reorderable.

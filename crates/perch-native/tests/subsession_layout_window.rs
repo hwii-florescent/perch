@@ -18,7 +18,6 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 fn main() {
@@ -26,7 +25,7 @@ fn main() {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
+    let status = perch_core::source_control::git_command()
         .args(args)
         .current_dir(dir)
         .env("GIT_AUTHOR_NAME", "t")

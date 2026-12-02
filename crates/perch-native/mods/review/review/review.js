@@ -9,7 +9,7 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! transient UI (an open confirmation, a busy flag of a request this copy is awaiting) is the copy's own.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { anchoredPopoverStyle, cn, DiffView, EllipsisIcon, FileIcon, GitMarker, menuItemClass, menuPanel, newId, runCommand, segmentClass, Select, useDismissOnOutsideClick, useResourceState, } from "@perch/sdk";
+import { anchoredPopoverStyle, cn, DiffView, EllipsisIcon, FileIcon, GitMarker, MenuCheckItem, menuPanel, newId, runCommand, segmentClass, Select, useDismissOnOutsideClick, useResourceState, } from "@perch/sdk";
 /** The narrow layout applies at or under this width of the review itself. */
 const NARROW_WIDTH = 700;
 /** The width of the changes rail beside the diff, at most 60% of the review and never under `RAIL_MIN`. */
@@ -156,20 +156,10 @@ function MoreMenu({ viewed, total, toggles }) {
                             " viewed"
                         ]
                     }),
-                    toggles.map((toggle) => (_jsxs("button", {
-                        type: "button",
-                        role: "menuitemcheckbox",
-                        "aria-checked": toggle.on,
-                        className: menuItemClass(),
-                        onClick: () => toggle.set(!toggle.on),
-                        children: [
-                            _jsx("span", {
-                                className: "w-4 shrink-0 text-accent",
-                                "aria-hidden": "true",
-                                children: toggle.on ? "✓" : ""
-                            }),
-                            toggle.label
-                        ]
+                    toggles.map((toggle) => (_jsx(MenuCheckItem, {
+                        checked: toggle.on,
+                        onSelect: () => toggle.set(!toggle.on),
+                        children: toggle.label
                     }, toggle.label)))
                 ]
             }), document.body)] }));
@@ -347,14 +337,19 @@ export function treeWindow(count, top, shown, chunk) {
 export function isAgentSession(session) {
     return !!session.agent && session.agent !== "terminal";
 }
-/** A session's name in a picker: its title, and its agent unless the title already says it. */
 /** The header's tooltip: the workspace's name and the session review comments go to, never a raw id. */
 export function headerTitle(workspaceName, session) {
     return [workspaceName || "Workspace", session && sessionLabel(session)].filter(Boolean).join(" · ");
 }
+const AGENT_NAME = { claude: "Claude", codex: "Codex", pi: "Pi", omp: "OMP", opencode: "OpenCode" };
+/** A session's name in a picker: its agent first (Claude, Codex, …), then its title unless that is only the agent. */
 export function sessionLabel(session) {
-    const agent = session.agent ?? "";
-    return !agent || session.title.toLowerCase().includes(agent.toLowerCase()) ? session.title : `${session.title} · ${agent}`;
+    const id = session.agent && session.agent !== "terminal" ? session.agent : "";
+    const agent = AGENT_NAME[id] ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : "");
+    const title = session.title.trim();
+    if (!agent)
+        return title;
+    return !title || title.toLowerCase() === agent.toLowerCase() || title.toLowerCase() === id ? agent : `${agent} · ${title}`;
 }
 /** The file filter's "all" entry. The rail lists every changed path, but the working tree's diff leaves out a path
  * changed only in the index and the staged diff one changed only in the working tree, so their counts say how many of
@@ -430,23 +425,36 @@ function ChangesTree({ rows, active, selected, scroller, onScroll, act, shown })
         return sum;
     };
     const { start, end } = treeWindow(rows.length, view.top, view.shown, TREE_CHUNK);
-    onScroll.current = () => {
+    /** Places the window over the view, measuring the drawn rows first when `remeasure`. */
+    /** Whether the rail had a box to place the rows in. */
+    const place = (remeasure) => {
         if (!shown)
-            return;
-        const remeasured = measure();
+            return false;
+        const remeasured = remeasure && measure();
         const area = scroller.current?.getBoundingClientRect();
         const list = listRef.current?.getBoundingClientRect();
         // No box yet (the native client has not laid the rail out): keep the first draw.
         if (!area || !list || area.height <= 0)
-            return;
+            return false;
         const height = heights.current.file || rowHeight.file;
         const now = { top: Math.max(0, (area.top - list.top) / height), shown: Math.ceil(area.height / height) };
         const next = treeWindow(rows.length, now.top, now.shown, TREE_CHUNK);
         if (remeasured || next.start !== start || next.end !== end)
             setView(now);
+        return true;
     };
-    // Measured once drawn, and again when the rows change (a filter, a folded folder) or the rail is shown again.
-    useEffect(() => onScroll.current?.(), [rows, shown]);
+    onScroll.current = () => { place(true); };
+    // Measured once drawn and again when the rows change (a filter, a folded folder). Shown again, the rail is only placed:
+    // its rows were not laid out while hidden, so the heights stand, and a mean taken over other drawn rows would move the
+    // spacers by its rounding and the rows with them.
+    const placedRows = useRef(null);
+    useEffect(() => {
+        if (!shown)
+            return;
+        // Rows that changed while hidden are measured once there is a box to measure them in.
+        if (place(placedRows.current !== rows || !heights.current.file))
+            placedRows.current = rows;
+    }, [rows, shown]);
     const chunks = [];
     for (let first = start; first < end; first += TREE_CHUNK)
         chunks.push(first);
@@ -655,6 +663,9 @@ function placementLabel(comment, diff) {
         return `Different target · ${targetLabel(comment.base)}`;
     if (!anchorMatchesComment(comment))
         return "Anchor metadata needs review";
+    // A file listed without its patch has no revision of its own until it is read.
+    if (diff.files.some((file) => file.deferred && filePathForSide(file, comment.side) === comment.path))
+        return "Shown when its file is read";
     const revision = sourceRevisionFor(diff, comment.path, comment.side);
     if (!revision)
         return "Source revision unavailable";
@@ -1279,13 +1290,13 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             value: compareOpen ? "compare" : target.kind === "compare" ? (preset ?? "compare") : target.kind,
             onChange: chooseTarget,
             options: [
-                { value: "workingTree", label: "Working tree" },
-                { value: "staged", label: "Staged" },
-                { value: "head", label: "HEAD" },
-                { value: "branch", label: branchBase ? `Branch (${branchBase.name} → ${status?.branch || "HEAD"})` : "Branch (no base branch)", disabled: !branchBase },
-                { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot },
-                { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase },
-                { value: "compare", label: "Another ref…" },
+                { value: "workingTree", label: "Working tree", description: "Every change not yet committed" },
+                { value: "staged", label: "Staged", description: "What the next commit will contain" },
+                { value: "head", label: "HEAD", description: "What the last commit changed" },
+                { value: "branch", label: branchBase ? `Branch (${branchBase.name} → ${status?.branch || "HEAD"})` : "Branch (no base branch)", disabled: !branchBase, description: branchBase ? `Everything this branch adds over ${branchBase.name}` : "Everything this branch adds over its base" },
+                { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot, description: "Everything changed since this workspace was opened" },
+                { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase, description: "What the agent changed in its latest turn" },
+                { value: "compare", label: "Another ref…", description: "Compare with a branch, tag or commit you choose" },
             ]
         })
     }));
@@ -1494,17 +1505,17 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             })
         ]
     }));
-    // Where this review's comments go: in the notes bar, beside Preview packet.
+    // Where this review's notes go: in the notes bar, "Send N notes to [session]", beside Preview.
     const sessionPicker = sessions.length > 0 && (
-    /* The packet is sent to this agent session, only on an explicit Send. */
+    /* The packet is sent to this agent session, only on an explicit Send after its preview. */
     _jsxs("label", {
         className: "flex min-w-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0",
         "data-testid": "git-session-picker",
-        title: "Send review comments to this agent session",
+        title: "The agent session these notes are sent to",
         children: [
             _jsx("span", {
                 className: "shrink-0",
-                children: "To"
+                children: `Send ${unresolvedCount} note${unresolvedCount === 1 ? "" : "s"} to`
             }),
             _jsx(Select, {
                 ariaLabel: "Send to agent session",
@@ -1823,7 +1834,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                             onDelete: (comment) => actions.deleteComment(comment.id, comment.version)
                                         })] }))
                             }),
-                            _jsxs("section", {
+                            hasNotes && _jsxs("section", {
                                 className: cn("shrink-0 [border-top:1px_solid_var(--git-border)]", notesShown && "max-h-[40%] overflow-y-auto"),
                                 "data-testid": "git-review-panel",
                                 children: [
@@ -1832,33 +1843,34 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                         children: [
                                             _jsxs("button", {
                                                 type: "button",
-                                                className: "flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none] disabled:cursor-default",
-                                                "aria-expanded": hasNotes ? notesShown : undefined,
-                                                disabled: !hasNotes,
+                                                className: "flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none]",
+                                                "aria-expanded": notesShown,
+                                                "data-testid": "git-notes-fold",
                                                 onClick: () => setNotesOpen(!notesOpen),
                                                 children: [
-                                                    hasNotes && _jsx("span", {
+                                                    _jsx("span", {
                                                         className: "text-[0.6rem] text-subtext-0",
                                                         "aria-hidden": "true",
                                                         children: notesShown ? "▾" : "▸"
                                                     }),
                                                     _jsx("strong", {
-                                                        title: "Comments stay attached to their path and core-derived anchor. Stale or orphaned anchors require an explicit correction before sending.",
-                                                        children: unresolvedCount ? `${unresolvedCount} unresolved note${unresolvedCount === 1 ? "" : "s"}` : "No unresolved notes"
+                                                        title: "Notes stay attached to their path and core-derived anchor. Stale or orphaned anchors require an explicit correction before sending.",
+                                                        children: "Notes"
                                                     })
                                                 ]
                                             }),
-                                            _jsxs("div", {
+                                            unresolvedCount > 0 && _jsxs("div", {
                                                 className: "ml-auto flex min-w-0 items-center gap-[0.6rem]",
                                                 children: [
                                                     sessionPicker,
                                                     _jsx("button", {
                                                         type: "button",
                                                         className: BTN_DEFAULT,
-                                                        disabled: !unresolvedCount || batchBusy,
+                                                        disabled: batchBusy,
+                                                        title: "See exactly what will be sent before sending it",
                                                         onClick: requestBatchPreview,
                                                         "data-testid": "git-review-preview",
-                                                        children: batchBusy ? "Preparing…" : "Preview packet"
+                                                        children: batchBusy ? "Preparing…" : sessions.length > 0 ? "Preview" : `Preview ${unresolvedCount} note${unresolvedCount === 1 ? "" : "s"}`
                                                     })
                                                 ]
                                             })
@@ -1933,7 +1945,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                                                 onClick: sendBatch,
                                                                 disabled: batchSending,
                                                                 "data-testid": "git-review-send",
-                                                                children: batchSending ? "Sending…" : targetSession ? `Send to ${targetSession.title}` : "Send one packet"
+                                                                children: batchSending ? "Sending…" : `Send ${batchPreview.comments.length} note${batchPreview.comments.length === 1 ? "" : "s"}${targetSession ? ` to ${sessionLabel(targetSession)}` : ""}`
                                                             }),
                                                             _jsx("button", {
                                                                 type: "button",

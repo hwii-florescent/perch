@@ -1,0 +1,12 @@
+flowchart TD
+    A["<img src=x onerror=alert(1)>"] --> B["<script>alert(2)</script>"]
+    B --> C[<a href='javascript:alert(3)'>link</a>]
+    C --> D(("<iframe src='https://example.com'></iframe>"))
+    D --> E["<b onmouseover=alert(4)>bold</b>"]
+    click A callback "Tooltip"
+    click B call alert(5)
+    click C href "javascript:alert(6)"
+    click D "https://example.com/track.png" _blank
+    style E fill:url(https://example.com/x.svg#p)
+    classDef evil fill:#f00,background:url(https://example.com/y.png)
+    class E evil

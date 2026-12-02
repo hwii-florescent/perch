@@ -79,6 +79,7 @@ mod worktree_jobs;
 #[cfg(test)]
 use workspace::effective_focus;
 mod agent;
+mod agent_consent;
 mod agent_history;
 mod agent_mail;
 mod agent_open;
@@ -103,6 +104,7 @@ mod overview;
 mod recover;
 mod reporter;
 use agents::{connection_client_identity, lifecycle_status_to_wire};
+mod diagrams;
 mod surfaces;
 mod terminal;
 mod terminal_read;
@@ -318,6 +320,8 @@ struct AppState {
     /// The browser pages each window reports and the agent commands waiting on a window
     /// (`browser_agent::Registry`, capability `browser.agent.v1`).
     browser_agent: Arc<browser_agent::Registry>,
+    /// The person's consent to agents' browser verbs (`agent.consent.v1`), shared with computer use.
+    consent: Arc<agent_consent::Consent>,
     /// Local session ids that finished a turn while unviewed (herdr's `done`
     /// state). Cleared the moment any connection views the session again.
     unseen_sessions: Arc<Mutex<HashSet<String>>>,
@@ -655,6 +659,7 @@ pub async fn run(
         session_viewers: Arc::new(Mutex::new(HashMap::new())),
         mod_diagnostics: Arc::new(Mutex::new(mods::ModDiagnostics::default())),
         browser_agent: Arc::new(browser_agent::Registry::default()),
+        consent: Arc::new(agent_consent::Consent::default()),
         unseen_sessions: Arc::new(Mutex::new(HashSet::new())),
         blocked_sessions: Arc::new(Mutex::new(HashSet::new())),
         stale_sessions: Arc::new(Mutex::new(HashSet::new())),
@@ -784,6 +789,10 @@ pub async fn run(
     // Turn boundaries are recorded from a pty reader thread as well as from
     // async handlers, so `agent_history` needs this state.
     let _ = agent_activity_app.set(state.clone());
+    // The signature a consent answer's sender needs, read from this core's app bundle now rather than when the first
+    // answer comes (`agent_consent::Consent::requirement`).
+    let consent = state.consent.clone();
+    tokio::task::spawn_blocking(move || consent.requirement());
     #[cfg(test)]
     BOOTED.lock().unwrap().push((bound_addr, state.clone()));
     // perch used to archive instead of deleting; nothing archived is ever
@@ -880,6 +889,7 @@ pub async fn run(
     spawn_agent_hibernation_task(state.clone());
     spawn_filesystem_watch_task(state.clone());
     mods::spawn_watch(state.clone());
+    agent_consent::spawn_sweep(state.clone());
 
     let phone_saved = options.phone_access_port.is_some() || state.settings.get().phone_access;
     {
@@ -1057,6 +1067,7 @@ pub async fn run(
         )
         .route(&format!("{base_path}visual"), get(visuals::serve))
         .route(&format!("{base_path}visual/:id"), get(visuals::serve_at))
+        .route(&format!("{base_path}diagram"), get(diagrams::serve))
         .route(
             &format!("{base_path}agent/mod/do"),
             post(agent::mod_do).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
@@ -1104,6 +1115,7 @@ pub async fn run(
             post(mods::data).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
         )
         .route(&format!("{base_path}workspace-file"), get(fs::file_content))
+        .route(&format!("{base_path}git-blob"), get(git::blob_content))
         .with_state(state);
 
     if options.web_dist_dir.is_dir() {
@@ -1150,6 +1162,8 @@ pub async fn run(
         &base_path,
         state_for_login.local_ui.token_for_core_file(),
     );
+    // Windows show and answer agents' consent cards over the consent socket beside it.
+    let _consent_socket = agent_consent::listen(state_for_login.clone(), &crate::daemon::dir());
     // A person running a headless core in a terminal needs a way into the UI. The code is
     // single-use and expires; the token itself is never printed.
     if state_for_login.local_ui.token_for_core_file().is_some()
@@ -2739,6 +2753,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     let event_running = app.running_sessions.clone();
     let event_unseen = app.unseen_sessions.clone();
     let event_blocked = app.blocked_sessions.clone();
+    let event_consent = app.consent.clone();
     let event_stale = app.stale_sessions.clone();
     let event_run_states = app.run_states.clone();
     let event_runtime = app.agent_runtime.clone();
@@ -2758,7 +2773,9 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                     };
                     let running = event_running.lock().unwrap();
                     let unseen = event_unseen.lock().unwrap();
-                    let blocked = event_blocked.lock().unwrap();
+                    // An agent waiting on a consent card waits on the person too (By status).
+                    let mut blocked = event_blocked.lock().unwrap().clone();
+                    blocked.extend(event_consent.table.waiting_sessions());
                     let stale = event_stale.lock().unwrap();
                     let run_states = event_run_states.lock().unwrap();
                     let summary = build_session_summary(
@@ -2826,6 +2843,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                             hub_bots.load(std::sync::atomic::Ordering::Relaxed),
                             hub_browser.load(std::sync::atomic::Ordering::Relaxed),
                         )
+                        || agent_consent::is_consent(&msg)
                     {
                         continue;
                     }
@@ -3016,6 +3034,7 @@ fn foundation_capabilities() -> Vec<String> {
         crate::browser_agent::CAPABILITY,
         // `perch browser console`, `network` and `pdf`, riding `browser.command`.
         crate::browser_agent::capture::CAPABILITY,
+        crate::agent_consent::CAPABILITY,
         crate::browser_notes::CAPABILITY,
         crate::browser_notes::BRIDGE_CAPABILITY,
         "instructions.v1",
@@ -3038,6 +3057,8 @@ fn foundation_capabilities() -> Vec<String> {
         "storage.v1",
         // `perch show`: transcripts list `visuals`, served by `GET visual?id=`.
         "chat.visuals.v1",
+        // Mermaid diagrams and display math drawn as path-only pictures by `GET diagram`.
+        "chat.diagrams.v1",
         "fs.tree",
         "fs.search",
         "fs.search.recent.v1",
@@ -4273,7 +4294,7 @@ mod boot_smoke_tests {
         let marker = root.join("ran");
         let touch = format!("#!/bin/sh\necho \"$0\" >> '{}'\n", marker.display());
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::source_control::git_command()
                 .current_dir(&project)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)

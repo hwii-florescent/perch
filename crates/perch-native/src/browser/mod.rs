@@ -18,12 +18,16 @@ pub mod address;
 #[cfg(target_os = "macos")]
 mod capture;
 pub mod design;
+pub mod everyday;
 #[cfg(target_os = "macos")]
 pub mod keys;
+pub mod shelf;
 pub mod slot;
 #[cfg(target_os = "macos")]
 pub mod view;
 pub mod visual;
+#[cfg(target_os = "macos")]
+mod webkit;
 
 use address::{address_rows, browser_address, AddressRow, HistoryEntry};
 use perch_core::protocol::BrowserPageReport;
@@ -66,6 +70,19 @@ pub enum PageEvent {
         request: String,
         result: Result<Value, String>,
     },
+    /// The page opened a popup (`everyday.rs`): its view waits in the factory as `key` ([`PageFactory::adopt`]), at
+    /// `url`.
+    Popup { key: String, url: String },
+    /// The page, a popup, closed itself (`window.close()`).
+    Closed,
+    /// A load of the page failed, or (None) another load started.
+    Load(Option<everyday::Failure>),
+    /// What Find found for `query`.
+    Found { query: String, found: bool },
+    /// A download the page started.
+    Download(everyday::DownloadNews),
+    /// The page committed its first document of its own: a popup's tab shows from then on (`everyday.rs`).
+    Shown,
 }
 
 /// One native page view. Calls never block on the page.
@@ -108,13 +125,98 @@ pub trait PageView {
     }
     /// Whether Safari's Web Inspector may attach to the page (Settings > General > Browser, macOS 13.3 and later).
     fn set_inspectable(&mut self, _on: bool) {}
+    /// Find `query` in the page, the next match or (`backwards`) the one before; answers [`PageEvent::Found`].
+    fn find(&mut self, _query: &str, _backwards: bool) {}
+    /// The page is called `key` from now on (a popup adopted as a tab).
+    fn rename(&mut self, _key: &str) {}
+    /// When the person last pressed a key in the page, clicked it or scrolled it (`keys.rs` stamps it).
+    fn person_input_at(&self) -> Option<std::time::Instant> {
+        None
+    }
+    /// An agent is about to act on the page: from now on it holds the keyboard only when the person gives it
+    /// (`keys.rs`).
+    fn agent_acted(&mut self) {}
+    /// Whether the page may keep the keyboard it has (`keys::may_hold`).
+    fn may_hold_keyboard(&self) -> bool {
+        true
+    }
+    /// The page is seen without the keyboard.
+    fn lost_keyboard(&mut self) {}
+    /// `where`: the page script's answer, with where Back and Forward would go (`back`, `forward`).
+    fn locate(&mut self, request: &str, script: &str) {
+        self.evaluate(request, script);
+    }
+    /// Where Back and Forward would go now, from WebKit's own history of the page.
+    fn history(&self) -> (Option<String>, Option<String>) {
+        (None, None)
+    }
     /// End the page and its WebKit content process.
     fn close(self: Box<Self>);
+}
+
+/// The page script for an agent's command, built here from the call the core sent (`args.call`,
+/// `browser.own-scripts.v1`). This window runs only the script it ships, never code a core sends, and refuses a call
+/// that does not fit `verb` (`bad_request`). What an action may do is the window's to say from the page `url` it
+/// shows: the site it acts on (a page elsewhere does nothing), typing into a secret field only on a local page, and the
+/// site its address goes to.
+fn own_script(verb: &str, call: &Value, url: &str) -> Result<String, &'static str> {
+    use perch_core::browser_agent::{self as rules, Verb};
+    let mut call = call.as_object().cloned().ok_or("bad_request")?;
+    let said = call
+        .get("verb")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let said = said.as_str();
+    let fits = match verb {
+        "where" | "snapshot" | "text" | "console" | "network" => said == verb,
+        "shot" | "pdf" => said == "box",
+        _ => {
+            Verb::parse(verb).is_some_and(|v| v.acts() && v != Verb::Open)
+                && said == "act"
+                && call.get("action").and_then(Value::as_str) == Some(verb)
+        }
+    };
+    if !fits {
+        return Err("bad_request");
+    }
+    if !matches!(said, "act" | "where") {
+        call.insert(
+            "at".into(),
+            serde_json::json!(rules::origin(url).unwrap_or_else(|| "null".into())),
+        );
+    }
+    if said == "act" {
+        let destination = call
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(rules::origin);
+        call.insert(
+            "origin".into(),
+            serde_json::json!(rules::origin(url).unwrap_or_default()),
+        );
+        call.insert(
+            "secretOk".into(),
+            serde_json::json!(rules::is_loopback(url)),
+        );
+        call.insert("destination".into(), serde_json::json!(destination));
+    }
+    Ok(rules::page_script(&Value::Object(call)))
 }
 
 /// Makes views; `url` is where the new page starts (always one [`navigable`] allows).
 pub trait PageFactory {
     fn create(&mut self, key: &str, url: &str, frame: Frame, zoom: f64) -> Box<dyn PageView>;
+    /// The view WebKit made for popup `key` ([`PageEvent::Popup`]), handed over once.
+    fn adopt(&mut self, _key: &str) -> Option<Box<dyn PageView>> {
+        None
+    }
+    /// Ask each active download how far it is ([`PageEvent::Download`]).
+    fn poll_downloads(&mut self) {}
+    /// Cancel download `id`.
+    fn cancel_download(&mut self, _id: u64) {}
+    /// Show a downloaded file in Finder.
+    fn reveal(&mut self, _path: &std::path::Path) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +321,8 @@ struct Page {
     shown_at: Option<u64>,
     /// It had the keyboard when hidden: give it back on return.
     focus_back: bool,
+    /// Its failed load, Find and own zoom (`everyday.rs`).
+    everyday: everyday::PageState,
 }
 
 impl Page {
@@ -240,6 +344,7 @@ impl Page {
             focus_pending: false,
             shown_at: None,
             focus_back: false,
+            everyday: everyday::PageState::default(),
         }
     }
     fn started(&self) -> bool {
@@ -282,6 +387,8 @@ pub struct Browsers {
     /// Design mode's latest request number, for every page of the window: an answer meant for an earlier Design mode
     /// on a page (turned off and on again) never matches a new request.
     requests: u64,
+    /// The window's downloads shelf (`everyday.rs`).
+    downloads: shelf::Shelf,
 }
 
 /// Milliseconds since the epoch.
@@ -305,6 +412,7 @@ impl Browsers {
             window_is_active: false,
             designs: HashMap::new(),
             requests: 0,
+            downloads: shelf::Shelf::default(),
         }
     }
 
@@ -334,7 +442,9 @@ impl Browsers {
             pages: self
                 .pages
                 .iter()
-                .filter(|(_, page)| page.started())
+                .filter(|(_, page)| page.started() && !page.everyday.waiting())
+                // An agent's page is never kept: a client that restores it would open it with the person's logins.
+                .filter(|(key, _)| !key.contains(perch_core::browser_agent::AGENT_TAB))
                 .map(|(key, page)| (key.clone(), page.meta.clone()))
                 .collect(),
         };
@@ -451,6 +561,9 @@ impl Browsers {
                 view.close();
             }
         }
+        for popup in self.waiting_popups_of(key) {
+            self.close(&popup);
+        }
         self.save();
     }
 
@@ -487,6 +600,8 @@ impl Browsers {
         let mut changed = false;
         let inspectable = self.prefs.inspectable;
         for (key, page) in self.pages.iter_mut() {
+            // The page's own zoom on top of the window's (`everyday.rs`).
+            let zoom = zoom * page.everyday.zoom();
             let was = page.visible;
             let covered = cover || page.address.open;
             let frame = page.painted.filter(|f| !f.tiny());
@@ -541,7 +656,10 @@ impl Browsers {
 
     /// A view's later answer.
     pub fn on_event(&mut self, key: &str, event: PageEvent) {
+        self.keep_keyboard_out();
         let Some(page) = self.pages.get_mut(key) else {
+            // A download of a page closed since.
+            self.everyday_event(key, &event);
             return;
         };
         match event {
@@ -578,6 +696,9 @@ impl Browsers {
                     }
                     self.save();
                 }
+            }
+            event => {
+                self.everyday_event(key, &event);
             }
         }
     }
@@ -672,9 +793,87 @@ impl Browsers {
             "shot" => view.picture(request, script, zoom),
             "pdf" => view.pdf(request, script),
             "network" => view.network(request, script),
+            "where" => view.locate(request, script),
             _ => view.evaluate(request, script),
         }
         Ok(())
+    }
+
+    /// An agent's command as the window runs it, through [`Browsers::command`] (answered when the page answers). An
+    /// action (any verb that is not a read) within `perch_core::browser_agent::QUIET` of the person's own input to the
+    /// page is refused (`person_is_using_page`; the core asks again). A navigation runs in the page's script too, so
+    /// its check of where the page is and going elsewhere are one step; `goto` must still name an address the window
+    /// would open itself.
+    pub fn agent_command(
+        &mut self,
+        key: &str,
+        request: &str,
+        verb: &str,
+        args: &Value,
+    ) -> Result<(), &'static str> {
+        let reads = matches!(
+            verb,
+            "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where"
+        );
+        let url = self.url(key);
+        if !reads {
+            let page = self.pages.get_mut(key).ok_or("page_not_shown")?;
+            let view = page.view.as_mut().ok_or("page_not_shown")?;
+            if view
+                .person_input_at()
+                .is_some_and(|at| at.elapsed() < perch_core::browser_agent::QUIET)
+            {
+                return Err("person_is_using_page");
+            }
+        }
+        let call = &args["call"];
+        let script = own_script(verb, call, &url)?;
+        if verb == "goto"
+            && !call["url"]
+                .as_str()
+                .is_some_and(|url| navigable(url) && url != "about:blank")
+        {
+            return Err("bad_request");
+        }
+        if !reads {
+            if let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) {
+                view.agent_acted();
+            }
+        }
+        self.command(key, request, verb, Some(&script))
+    }
+
+    /// The address page `key` shows now, as the window knows it (empty for none).
+    pub fn url(&self, key: &str) -> String {
+        self.pages
+            .get(key)
+            .map(|page| page.meta.url.clone())
+            .unwrap_or_default()
+    }
+
+    /// Where Back and Forward would go from page `key` now (`PageView::history`).
+    pub fn history(&self, key: &str) -> (Option<String>, Option<String>) {
+        self.pages
+            .get(key)
+            .and_then(|page| page.view.as_ref())
+            .map_or((None, None), |view| view.history())
+    }
+
+    /// WebKit hands a page the window's keyboard when its script focuses an element, whenever that runs: a page an agent
+    /// acted on that has it without the person giving it gives it back (`keys::may_hold`), and a page without it is
+    /// noted so. Called on every page event and frame; the key monitor (`keys.rs`) also keeps keys from it meanwhile.
+    pub fn keep_keyboard_out(&mut self) {
+        for view in self
+            .pages
+            .values_mut()
+            .filter_map(|page| page.view.as_mut())
+        {
+            if !view.has_focus() {
+                view.lost_keyboard();
+            } else if !view.may_hold_keyboard() {
+                view.release_focus();
+            }
+        }
     }
 
     /// Ask every shown page where it is now (the web polls each second while shown).
@@ -889,6 +1088,14 @@ pub mod fake {
     pub struct Calls {
         pub log: Vec<String>,
         pub focused: Option<String>,
+        /// Popups WebKit made, waiting to be adopted.
+        pub popups: Vec<String>,
+        /// The person's last input to any page.
+        pub input_at: Option<std::time::Instant>,
+        /// The page holds a keyboard the person did not give it (`keys::may_hold` says no).
+        pub grabbed: bool,
+        /// Every script a page ran, in order.
+        pub scripts: Vec<String>,
     }
 
     pub struct FakePage {
@@ -946,8 +1153,9 @@ pub mod fake {
         fn poll_location(&mut self) {
             self.note("poll".into());
         }
-        fn evaluate(&mut self, request: &str, _: &str) {
+        fn evaluate(&mut self, request: &str, script: &str) {
             self.note(format!("evaluate {request}"));
+            self.calls.borrow_mut().scripts.push(script.to_string());
         }
         fn picture(&mut self, request: &str, _: &str, zoom: f64) {
             self.note(format!("picture {request} zoom {zoom}"));
@@ -967,6 +1175,20 @@ pub mod fake {
         fn set_inspectable(&mut self, on: bool) {
             self.note(format!("inspectable {on}"));
         }
+        fn find(&mut self, query: &str, backwards: bool) {
+            let way = if backwards { "backwards" } else { "forward" };
+            self.note(format!("find {query} {way}"));
+        }
+        fn rename(&mut self, key: &str) {
+            self.note(format!("rename {key}"));
+            self.key = key.into();
+        }
+        fn person_input_at(&self) -> Option<std::time::Instant> {
+            self.calls.borrow().input_at
+        }
+        fn may_hold_keyboard(&self) -> bool {
+            !self.calls.borrow().grabbed
+        }
         fn close(self: Box<Self>) {
             self.note("close".into());
         }
@@ -984,6 +1206,30 @@ pub mod fake {
                 key: key.into(),
                 calls: self.0.clone(),
             })
+        }
+        fn adopt(&mut self, key: &str) -> Option<Box<dyn PageView>> {
+            let mut calls = self.0.borrow_mut();
+            let at = calls.popups.iter().position(|made| made == key)?;
+            calls.popups.remove(at);
+            Some(Box::new(FakePage {
+                key: key.into(),
+                calls: self.0.clone(),
+            }))
+        }
+        fn poll_downloads(&mut self) {
+            self.0.borrow_mut().log.push("poll downloads".into());
+        }
+        fn cancel_download(&mut self, id: u64) {
+            self.0
+                .borrow_mut()
+                .log
+                .push(format!("cancel download {id}"));
+        }
+        fn reveal(&mut self, path: &std::path::Path) {
+            self.0
+                .borrow_mut()
+                .log
+                .push(format!("reveal {}", path.display()));
         }
     }
 
@@ -1049,6 +1295,113 @@ mod tests {
                 "u inspectable false"
             ]
         );
+    }
+
+    #[test]
+    fn an_agents_action_waits_for_the_persons_quiet_and_a_navigation_checks_where_the_page_is() {
+        let (mut b, calls) = browsers();
+        let key = "w1\n\0browser\nhttp://localhost:3000/";
+        b.ensure(key, "http://localhost:3000/");
+        let act = |action: &str, url: Option<&str>| serde_json::json!({ "call": { "verb": "act", "action": action, "url": url } });
+        let click = act("click", None);
+        assert_eq!(
+            b.agent_command(key, "r", "click", &click),
+            Err("page_not_shown")
+        );
+        frame(&mut b, &[(key, F)], false);
+        take(&calls);
+        calls.borrow_mut().input_at = Some(std::time::Instant::now());
+        assert_eq!(
+            b.agent_command(key, "r1", "click", &click),
+            Err("person_is_using_page")
+        );
+        assert_eq!(
+            b.agent_command(key, "r2", "goto", &act("goto", Some("https://a.test/"))),
+            Err("person_is_using_page")
+        );
+        // Reading never waits.
+        let place = serde_json::json!({ "call": { "verb": "where" } });
+        assert_eq!(b.agent_command(key, "r3", "where", &place), Ok(()));
+        calls.borrow_mut().input_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
+        assert_eq!(b.agent_command(key, "r4", "click", &click), Ok(()));
+        // A navigation runs in the page's script, which checks where the page is; the window takes only an address
+        // it would open itself.
+        assert_eq!(
+            b.agent_command(key, "r5", "goto", &act("goto", Some("https://a.test/"))),
+            Ok(())
+        );
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "about:blank"] {
+            assert_eq!(
+                b.agent_command(key, "r6", "goto", &act("goto", Some(url))),
+                Err("bad_request")
+            );
+        }
+        // Only the script this window ships runs: no call, a call for another verb, or no such verb runs nothing.
+        for (verb, args) in [
+            ("click", serde_json::json!({ "script": "alert(1)" })),
+            ("click", place.clone()),
+            ("where", click.clone()),
+            (
+                "evaluate",
+                serde_json::json!({ "call": { "verb": "act", "action": "evaluate" } }),
+            ),
+            ("open", act("open", Some("https://a.test/"))),
+        ] {
+            assert_eq!(
+                b.agent_command(key, "r7", verb, &args),
+                Err("bad_request"),
+                "{verb} {args}"
+            );
+        }
+        let page = |what: &str| format!("{key} {what}");
+        assert_eq!(
+            take(&calls),
+            [
+                page("evaluate r3"),
+                page("evaluate r4"),
+                page("evaluate r5")
+            ]
+        );
+        // The page took a keyboard the person did not give it: it is given back; one they gave it stays.
+        calls.borrow_mut().focused = Some(key.into());
+        calls.borrow_mut().grabbed = true;
+        b.keep_keyboard_out();
+        assert_eq!(take(&calls), [page("release")]);
+        calls.borrow_mut().focused = Some(key.into());
+        calls.borrow_mut().grabbed = false;
+        b.keep_keyboard_out();
+        assert!(take(&calls).is_empty(), "the person gave it the keyboard");
+    }
+
+    #[test]
+    fn an_action_acts_only_as_the_page_the_window_shows_allows() {
+        let call = serde_json::json!({
+            "verb": "act", "action": "type", "text": "x", "url": "https://elsewhere.test/a",
+            "origin": "http://localhost:3000", "secretOk": true, "destination": "http://localhost:3000",
+        });
+        let script = own_script("type", &call, "https://shop.test/cart").unwrap();
+        let built = perch_core::browser_agent::call_of(&script).unwrap();
+        assert_eq!(
+            built["origin"], "https://shop.test",
+            "the site the page shows"
+        );
+        assert_eq!(
+            built["secretOk"], false,
+            "no secret field on a page that is not local"
+        );
+        assert_eq!(built["destination"], "https://elsewhere.test");
+        assert_eq!(built["text"], "x");
+        let local = own_script("type", &call, "http://localhost:3000/login").unwrap();
+        let built = perch_core::browser_agent::call_of(&local).unwrap();
+        assert_eq!(built["secretOk"], true);
+        // A read is pinned to the site the window shows: a page that moved on before the window saw it is not read.
+        let read = |url| {
+            let script = own_script("text", &serde_json::json!({ "verb": "text" }), url).unwrap();
+            perch_core::browser_agent::call_of(&script).unwrap()["at"].clone()
+        };
+        assert_eq!(read("http://localhost:3000/"), "http://localhost:3000");
+        assert_eq!(read("about:blank"), "null");
     }
 
     #[test]

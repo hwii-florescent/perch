@@ -70,7 +70,8 @@ fn option_side_of_flags(flags: u64) -> OptionSide {
 /// Which Option key the system says is down. GPUI reports only that Option is, so this asks the
 /// HID system's modifier state at key time: a key a program posts without the hardware has no
 /// side, and neither has one the person let go of before this ran. Test mode
-/// (`PERCH_NATIVE_TEST=1`) never asks, so a headless run does not depend on the real keyboard.
+/// (`PERCH_NATIVE_TEST=1`, in a build that honours it) never asks, so a headless run does not depend on the real
+/// keyboard.
 #[cfg(target_os = "macos")]
 pub fn held_option_side() -> OptionSide {
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -80,7 +81,9 @@ pub fn held_option_side() -> OptionSide {
     }
     /// `kCGEventSourceStateHIDSystemState`.
     const HID_SYSTEM_STATE: i32 = 1;
-    if std::env::var_os("PERCH_NATIVE_TEST").is_some_and(|v| v == "1") {
+    if cfg!(any(debug_assertions, feature = "test-mode"))
+        && std::env::var_os("PERCH_NATIVE_TEST").is_some_and(|v| v == "1")
+    {
         return OptionSide::None;
     }
     // SAFETY: a plain query of the system's modifier state; it takes no pointers.

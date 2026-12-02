@@ -6,6 +6,7 @@
 //! supplies the native window chrome.
 
 mod browser;
+mod everyday;
 #[cfg(target_os = "macos")]
 mod glass;
 #[cfg(target_os = "macos")]
@@ -304,7 +305,10 @@ fn main() {
             browser::browser_action,
             browser::browser_url,
             browser::browser_info,
-            browser::browser_shortcuts
+            browser::browser_shortcuts,
+            everyday::browser_status,
+            everyday::browser_find,
+            everyday::browser_download
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]

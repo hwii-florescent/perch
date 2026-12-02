@@ -28,6 +28,15 @@ export function browserCall<T = null>(command: string, args: Record<string, unkn
   return run;
 }
 
+/** A key the page with the keyboard keeps for itself: the app's zoom keys zoom only that page, and Find in the
+ * terminal's key finds in it. `keybinds.ts` hands it to the page's view, which registers here by its id. */
+export type PageKey = "find" | "in" | "out" | "reset";
+export const browserPageKeys = new Map<string, (key: PageKey) => void>();
+/** A page's own zoom levels (the native client's), on top of the app's zoom; `levels[normal]` is 100%. */
+export const PAGE_ZOOM = { levels: [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3], normal: 5 } as const;
+/** Each page's own zoom level by browser id, while its page lives (a view swapped out keeps it; a closed page's goes). */
+export const browserPageZooms = new Map<string, number>();
+
 /** Native focus notices are validated by keybinds.ts before reaching this module. */
 let focusedBrowser: string | null = null;
 let focusRevision = 0;
@@ -94,6 +103,7 @@ useFileTabs.subscribe((state, previous) => {
     const key = fileTabKey(tab);
     if (tab.kind !== "browser" || open.has(key)) continue;
     useBrowserPages.getState().forget(key);
+    browserPageZooms.delete(browserId(key));
     void browserCall("close", { id: browserId(key) });
   }
 });

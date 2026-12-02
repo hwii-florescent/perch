@@ -18,7 +18,7 @@ import { getRelayDiagnostics, reportConnection } from "./diagnostics";
 const LINK_KEY = "perch.relay.link";
 const tokenKey = (room: string) => `perch.relay.token.${room}`;
 /** The routes `host.rs` will carry; the same set, by name under the base path. */
-const ROUTES = new Set(["pair", "ws", "workspace-file", "clipboard-image", "upload", "visual", "mods/package", "mods/data"]);
+const ROUTES = new Set(["pair", "ws", "workspace-file", "clipboard-image", "upload", "visual", "diagram", "git-blob", "mods/package", "mods/data"]);
 const ROOM = /^[A-Za-z0-9_-]{43}$/;
 
 interface Link {
@@ -272,12 +272,12 @@ export async function relayBlobUrl(url: string): Promise<string> {
 }
 
 /** `url` itself on the LAN; in relay mode an object URL once fetched (null
- * until then, and `onError` if it cannot be). */
-export function useRelayUrl(url: string, onError: () => void): string | null {
+ * until then, and `onError` if it cannot be). A null `url` asks for nothing. */
+export function useRelayUrl(url: string | null, onError: () => void): string | null {
   const relay = isRelayMode();
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!relay) return;
+    if (!relay || !url) return;
     let live = true;
     let made: string | null = null;
     setBlobUrl(null);

@@ -1,0 +1,13 @@
+flowchart TD
+    A[Agent writes reply] --> B{Has a mermaid fence?}
+    B -->|yes| C[Split into segments]
+    B -->|no| D[Plain Markdown]
+    C --> E{Fence closed?}
+    E -->|no| F[Show source while streaming]
+    E -->|yes| G[Convert to SVG]
+    G --> H{Converted?}
+    H -->|yes| I[Draw as a picture]
+    H -->|no| J[Show source with a note]
+    I --> K[Done]
+    J --> K
+    D --> K

@@ -40,6 +40,13 @@ export function getClipboardImageUploadUrl(ext: string): string {
   return `${window.location.origin}${getBasePath()}clipboard-image?ext=${encodeURIComponent(ext)}`;
 }
 
+/** `GET {base}git-blob?workspaceId=&target=&path=&side=`: one side of a changed picture in a comparison, served with the
+ * workspace-file sandbox headers (local workspaces only). */
+export function getGitBlobUrl(workspaceId: string, target: unknown, path: string, side: "old" | "new"): string {
+  const query = new URLSearchParams({ workspaceId, target: JSON.stringify(target), path, side });
+  return `${window.location.origin}${getBasePath()}git-blob?${query}`;
+}
+
 /** `GET {base}visual?id=`: the core's copy of a picture an agent showed in the chat (`perch show`). */
 export function getVisualUrl(id: string): string {
   return `${window.location.origin}${getBasePath()}visual?id=${encodeURIComponent(id)}`;
@@ -48,6 +55,12 @@ export function getVisualUrl(id: string): string {
 /** `GET {base}visual/<id>`: a page an agent showed, at an address of its own (a frame policy can name it exactly). */
 export function getVisualPageUrl(id: string): string {
   return `${window.location.origin}${getBasePath()}visual/${encodeURIComponent(id)}`;
+}
+
+/** `GET {base}diagram?lang=&theme=&source=`: a Mermaid diagram or a display formula, drawn by the core as a path-only SVG
+ * for the light or dark side of the theme (capability `chat.diagrams.v1`). */
+export function getDiagramUrl(lang: string, theme: "light" | "dark", source: string): string {
+  return `${window.location.origin}${getBasePath()}diagram?lang=${encodeURIComponent(lang)}&theme=${theme}&source=${encodeURIComponent(source)}`;
 }
 
 /** `GET {base}upload?path=`: a picture the core staged, by the absolute path it gave back (a sent message's attachment). */

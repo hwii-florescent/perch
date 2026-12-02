@@ -45,6 +45,8 @@ pub(super) struct Browsing {
     /// The titles of visual tabs kept from an earlier run, which their cards show until Open.
     pub(super) kept_visual_titles: HashMap<String, String>,
     pub(super) visual_core: std::sync::Arc<std::sync::Mutex<Option<Core>>>,
+    /// The window is the key one (of the app in front): only then does a popup come forward (`browser_everyday.rs`).
+    pub(super) window_active: bool,
 }
 
 /// What follows a browser tab id's workspace (`fileTabKey`'s kind marker).
@@ -107,6 +109,7 @@ impl Workspace {
                 let polled = this.update(cx, |this, _| {
                     if let Some(pages) = &this.browsing.pages {
                         pages.borrow_mut().poll();
+                        pages.borrow_mut().poll_downloads();
                     }
                 });
                 if polled.is_err() {
@@ -151,6 +154,9 @@ impl Workspace {
     /// history once per change, a new address counting as a visit (the web's `recordPage`).
     pub fn page_event(&mut self, key: &str, event: PageEvent, cx: &mut Context<Self>) {
         if let PageEvent::Answer { request, result } = event {
+            if let Some(pages) = &self.browsing.pages {
+                pages.borrow_mut().keep_keyboard_out();
+            }
             if request.starts_with(crate::browser::design::REQUEST) {
                 self.design_answered(key, &request, result, cx);
                 return;
@@ -162,6 +168,9 @@ impl Workspace {
         let Some(pages) = self.browsing.pages.clone() else {
             return;
         };
+        if self.popup_event(key, &event, cx) {
+            return;
+        }
         let location = matches!(event, PageEvent::Location { .. });
         pages.borrow_mut().on_event(key, event);
         if location {
@@ -199,6 +208,10 @@ impl Workspace {
         let Some(pages) = self.pages_in(window, cx) else {
             return;
         };
+        for (key, (_, url)) in &self.consent.opened {
+            pages.borrow_mut().ensure(key, url);
+        }
+        pages.borrow_mut().keep_keyboard_out();
         pages.borrow_mut().begin_frame();
         pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
         pages.borrow_mut().window_active(window.is_window_active());
@@ -250,22 +263,55 @@ impl Workspace {
             request_id,
             key,
             verb,
-            script,
+            args,
+            session_id,
             ..
         } = message
         else {
-            return;
+            return self.on_agent_consent(message, cx);
         };
-        let refused = match &self.browsing.pages {
-            Some(pages) => pages
-                .borrow_mut()
-                .command(key, request_id, verb, script.as_deref())
-                .err(),
-            None => Some("no_page"),
+        // Stopped here (this window's Stop, or the session's grants gone) after the core sent it: nothing runs.
+        let stopped = session_id
+            .as_ref()
+            .is_some_and(|session| self.consent.stopped.contains(session));
+        // This window's own say, whatever the core says: what the person allowed in it, for the page as it shows it.
+        let permitted = self.browsing.pages.as_ref().map(|pages| {
+            let pages = pages.borrow();
+            let url = pages.url(key);
+            let (back, forward) = pages.history(key);
+            let destination = match verb.as_str() {
+                "goto" => args["call"]["url"].as_str().map(str::to_string),
+                "back" => back,
+                "forward" => forward,
+                _ => None,
+            };
+            self.consent
+                .permits(session_id.as_deref(), verb, &url, destination.as_deref())
+                .map(|()| url)
+        });
+        let now = match (&self.browsing.pages, permitted) {
+            _ if stopped => Err("stopped".to_string()),
+            (Some(pages), Some(Ok(url))) => {
+                let ran = pages
+                    .borrow_mut()
+                    .agent_command(key, request_id, verb, args)
+                    .map_err(String::from);
+                if ran.is_ok() && verb == "upload" {
+                    if let Some(session) = session_id {
+                        self.consent.uploaded(session, &url);
+                    }
+                }
+                ran
+            }
+            (Some(_), Some(Err(code))) => Err(code.to_string()),
+            _ => Err("no_page".into()),
         };
-        if let Some(code) = refused {
-            let frame = crate::client::browser_result_frame(request_id, Err(code.into()));
-            self.send_to_core(frame, cx);
+        // A refusal is answered at once; the rest when the page answers.
+        if let Err(code) = now {
+            self.send_to_core(
+                crate::client::browser_result_frame(request_id, Err(code)),
+                cx,
+            );
         }
     }
 
@@ -290,6 +336,7 @@ impl Workspace {
         let parent = handle.ns_view.as_ptr() as *mut objc2::runtime::AnyObject;
         let (taken, mut heard) = futures::channel::mpsc::unbounded::<Keystroke>();
         let (said, mut told) = futures::channel::mpsc::unbounded::<(String, DesignInput)>();
+        let (kept, mut page_keys) = futures::channel::mpsc::unbounded();
         let keys = self.browsing.keys.clone();
         let (picking, design_keys) = (self.browsing.picking.clone(), said.clone());
         let take = Rc::new(move |keystroke: &Keystroke, (x, y): (f64, f64)| {
@@ -324,6 +371,29 @@ impl Workspace {
                 resize: *resize,
             };
             let hit = keymap.resolve(keystroke, context);
+            // The app's zoom keys zoom the page, and Find in the terminal's key finds in it.
+            if !*leader {
+                let name = |hit: &Option<Hit>| match hit {
+                    Some(Hit::Run { name, .. }) => Some(name.clone()),
+                    Some(_) => Some(String::new()),
+                    None => None,
+                };
+                let terminal = keymap.resolve(
+                    keystroke,
+                    KeyContext {
+                        in_terminal: true,
+                        ..context
+                    },
+                );
+                let page_key = crate::browser::everyday::page_key(
+                    name(&hit).as_deref(),
+                    name(&terminal).as_deref(),
+                );
+                if let Some(page_key) = page_key {
+                    let _ = kept.unbounded_send(page_key);
+                    return true;
+                }
+            }
             let take = crate::browser::keys::window_takes(hit.as_ref(), &keystroke.key);
             if take {
                 let _ = taken.unbounded_send(keystroke.clone());
@@ -375,6 +445,14 @@ impl Workspace {
                     }
                 }
             }));
+        self.browsing.tasks.push(cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(key) = page_keys.next().await {
+                if this.update(cx, |this, cx| this.page_key(key, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
         self.browsing
             .tasks
             .push(cx.spawn_in(window, async move |this, cx| {
@@ -446,7 +524,7 @@ impl Workspace {
             let design = self.design_prop(&key, pages.designing(&key), cx);
             let meta = pages.meta(&key);
             let rows = pages.rows(&key);
-            let props = json!({
+            let mut props = json!({
                 "key": key,
                 "native": true,
                 "started": !meta.url.is_empty(),
@@ -456,6 +534,12 @@ impl Workspace {
                 "picked": pages.picked(&key).map_or(-1, |i| i as i64),
                 "design": design,
             });
+            // A failed load, Find, the page's zoom and the downloads shelf (`browser/everyday.rs`).
+            if let (Value::Object(props), Value::Object(more)) =
+                (&mut props, pages.everyday_props(&key))
+            {
+                props.extend(more);
+            }
             ("browser-toolbar", format!("browser-toolbar#{key}"), props)
         });
         wanted.extend(toolbars);
@@ -528,7 +612,24 @@ impl Workspace {
                 .unwrap_or_else(|| b.drawer_open(&workspace));
             drawer_key(&id)
         };
-        Some(self.page_with_toolbar(&pages, &key, cx))
+        // The agent bar sits above the page in the flow, as on a tab's page.
+        let url = pages.borrow().meta(&key).url;
+        let tokens = self.tokens(cx);
+        let bar = self.agent_bar_view(&key, &workspace, &url, &tokens, cx);
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.page_with_toolbar(&pages, &key, cx)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn look(&self, cx: &App) -> Look {
@@ -647,6 +748,11 @@ impl Workspace {
         }
         let pages = self.browsing.pages.clone()?;
         let target = id.to_string();
+        let url = pages.borrow().meta(id).url;
+        let tokens = self.tokens(cx);
+        // The agent bar sits above the page in the flow: the page's native view never covers it.
+        let workspace = id.split_once('\n').map_or("", |(w, _)| w);
+        let bar = self.agent_bar_view(id, workspace, &url, &tokens, cx);
         Some(
             div()
                 .id(format!("pane-{id}"))
@@ -654,12 +760,20 @@ impl Workspace {
                 .overflow_hidden()
                 .rounded_md()
                 .border_1()
-                .border_color(self.tokens(cx).pane_frame(focused))
+                .border_color(tokens.pane_frame(focused))
+                .flex()
+                .flex_col()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.focus_pane(&target, cx)),
                 )
-                .child(self.page_with_toolbar(&pages, id, cx))
+                .children(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.page_with_toolbar(&pages, id, cx)),
+                )
                 .into_any_element(),
         )
     }
@@ -805,6 +919,9 @@ impl Workspace {
             return Some(result);
         }
         if let Some(result) = self.notes_command(name, args, cx) {
+            return Some(result);
+        }
+        if let Some(result) = self.everyday_command(name, args, cx) {
             return Some(result);
         }
         let pages = self.browsing.pages.clone()?;

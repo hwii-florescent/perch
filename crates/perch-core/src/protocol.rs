@@ -546,6 +546,32 @@ pub struct BrowserPageReport {
     pub engine: Option<String>,
 }
 
+/// What an agent's consent card or grant reaches (capability `agent.consent.v1`): `local_pages` (every loopback page of
+/// the run's workspace), `origin` (one site's pages of the workspace), `pictures` (pictures and PDFs of `origin`'s pages,
+/// which Perch cannot fully check), or `upload` (one file of the workspace into a page of `origin`,
+/// asked every time). Computer use adds its own kinds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentTarget {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+/// One live grant of one agent run (`agent.consent.grants`): it ends with the run, or on Stop.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentGrant {
+    pub session_id: String,
+    pub agent: String,
+    pub workspace_id: String,
+    pub target: ConsentTarget,
+    /// When the person allowed it, in milliseconds since the epoch.
+    pub since: u64,
+}
+
 /// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
 /// a Slack member id, GitHub's numeric account id, a Linear user id), never a display name (capability `bots.v1`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -2009,7 +2035,8 @@ pub enum ClientMessage {
         #[serde(default)]
         pages: Vec<BrowserPageReport>,
         /// What the window does beyond reading: `browser.capture.v1` (it records its pages' console and requests and
-        /// makes PDFs). An older window says none and is sent no `console`, `network` or `pdf`.
+        /// makes PDFs) and `browser.act.v1` (it carries out agents' actions with their safeguards). An older window says
+        /// none and is sent no `console`, `network`, `pdf` or action.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         capabilities: Vec<String>,
     },
@@ -2026,6 +2053,25 @@ pub enum ClientMessage {
         value: Option<serde_json::Value>,
         #[serde(default)]
         error: Option<String>,
+    },
+
+    /// This viewer shows agents' consent cards and bars (capability `agent.consent.v1`: a client sends it only to a
+    /// core that advertises it). The core answers with every waiting `agent.consent.request` and the
+    /// `agent.consent.grants`, and from then on sends this connection the consent family. A phone's is ignored.
+    #[serde(rename = "agent.consent.watch")]
+    AgentConsentWatch {},
+
+    /// The person's answer to a consent card: `allow` or `not_now`. The first answer from a watching viewer wins;
+    /// a later one, or one for a card that has closed, does nothing.
+    #[serde(rename = "agent.consent.answer", rename_all = "camelCase")]
+    AgentConsentAnswer { request_id: String, answer: String },
+
+    /// Stop on an agent bar: every grant of `sessionId`'s run ends at once and its waiting cards close (no id: every
+    /// run's).
+    #[serde(rename = "agent.consent.revoke", rename_all = "camelCase")]
+    AgentConsentRevoke {
+        #[serde(default)]
+        session_id: Option<String>,
     },
 
     /// The index of a Project's memory files on this core (capability `memory.v1`). Answered
@@ -2939,6 +2985,9 @@ pub enum ClientMessage {
         context_lines: Option<u32>,
         #[serde(default)]
         path: Option<String>,
+        /// With `path`: a renamed file's old path, so it reads as one rename.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_path: Option<String>,
     },
 
     /// Stage exact authorized paths or one validated patch. Exactly one of
@@ -3747,10 +3796,25 @@ pub enum ServerMessage {
         /// The window's own key for the page, as its `browser.pages` named it.
         key: String,
         verb: String,
+        /// The verb's arguments; for a window that runs only the page script it ships (`browser.own-scripts.v1`),
+        /// the script's JSON call too (`call`).
         #[serde(default)]
         args: serde_json::Value,
+        /// The page script, for a window that does not build its own; absent for one that does.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script: Option<String>,
+        /// The agent's session it is for: a window that saw that session stopped runs nothing of it (`stopped`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+
+    /// The core took a Stop of `session_id`'s runs (every run's, without one), told to each window that acts behind
+    /// every `browser.command` it sent that window before: a window that holds the session's commands since its own Stop
+    /// lets later ones run, which the core sent only once the person allowed the run again.
+    #[serde(rename = "browser.stopped", rename_all = "camelCase")]
+    BrowserStopped {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
     },
 
     /// What an agent did in a page, for the person's windows: only connections that sent `browser.pages` get it.
@@ -3762,6 +3826,52 @@ pub enum ServerMessage {
         verb: String,
         summary: String,
         at: u64,
+    },
+
+    /// An agent's `perch browser open` made browser tab `key` in its workspace (capability `browser.agent.v1`, only to
+    /// connections that sent `browser.pages` with capability `browser.act.v1`, before the tab reaches the shared tabs, and again to one
+    /// that first sends it later): the window starts it at `url`, in a WebKit data store that keeps nothing and shares
+    /// nothing with the person's logins.
+    #[serde(rename = "browser.agent.open", rename_all = "camelCase")]
+    BrowserAgentOpen {
+        key: String,
+        workspace_id: String,
+        session_id: String,
+        url: String,
+        /// The window answers `browser.result` under it: ok when it makes the page, else why not
+        /// (`no_window_grant`: the person allowed the run that site nowhere in this window). Absent when a window that
+        /// reports later is told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
+
+    /// A card asking the person to let an agent go on (capability `agent.consent.v1`, only to viewers that sent
+    /// `agent.consent.watch`). The core wrote its words; a viewer draws them as they are, with `allowLabel` and Not now,
+    /// and answers `agent.consent.answer` once. It closes by `agent.consent.closed`, at `expiresAt` at the latest.
+    #[serde(rename = "agent.consent.request", rename_all = "camelCase")]
+    AgentConsentRequest {
+        request_id: String,
+        session_id: String,
+        agent: String,
+        workspace_id: String,
+        target: ConsentTarget,
+        /// `observe`, `act`, `upload` or `pictures`.
+        class: String,
+        title: String,
+        detail: String,
+        allow_label: String,
+        expires_at: u64,
+    },
+
+    /// A card closed everywhere: `allowed`, `not_now`, `not_answered` or `stopped`.
+    #[serde(rename = "agent.consent.closed", rename_all = "camelCase")]
+    AgentConsentClosed { request_id: String, outcome: String },
+
+    /// Every live grant, whole on every change: what the agent bars show (with Stop).
+    #[serde(rename = "agent.consent.grants", rename_all = "camelCase")]
+    AgentConsentGrants {
+        #[serde(default)]
+        grants: Vec<ConsentGrant>,
     },
 
     /// Reply to `browser.history.search`, best match first.

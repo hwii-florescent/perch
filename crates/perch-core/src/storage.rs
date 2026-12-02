@@ -795,13 +795,10 @@ fn used(ctx: &Context, path: &Path) -> bool {
 }
 
 fn git(dir: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = crate::source_control::git_command();
     command
         .arg("-C")
         .arg(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .stderr(Stdio::null());
@@ -1822,7 +1819,7 @@ mod tests {
 
     fn git_init(dir: &Path) {
         fs::create_dir_all(dir).unwrap();
-        let ok = Command::new("git")
+        let ok = crate::source_control::git_command()
             .args(["init", "-q"])
             .current_dir(dir)
             .status()
@@ -1858,7 +1855,7 @@ mod tests {
         let tracked = ctx.home.join("tool");
         git_init(&tracked);
         write(&tracked.join("dist/bin.js"), 10);
-        assert!(Command::new("git")
+        assert!(crate::source_control::git_command()
             .args(["add", "dist/bin.js"])
             .current_dir(&tracked)
             .status()
