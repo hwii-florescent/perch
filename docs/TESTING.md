@@ -622,7 +622,8 @@ three failures for the same reason.
   2000 px wide so each half is a normal terminal.
 - `bot_session_window` runs the same way with a saved bot whose agent is a stand-in script named `claude` first on
   `PATH`, so no turn is paid: Stop with the bot's tab open, the agent's own exit and closing the tab each keep the
-  bot's session, and Start resumes the same conversation in it.
+  bot's session, and Start resumes the same conversation in it. While the bot is stopped, its waiting job, held reply and
+  unsent reply are one Needs you row, answered in Terminal and in Chat, and only a person's press starts it.
 - A plain shell never ends an agent turn, so `unseen` (Done) and the core clearing it on viewing cannot be
   produced against the real core without a paid turn. `terminal_session` checks that viewing a session is
   accepted and the follower keeps following; the Done hold, alerts and needs-you order are unit tests of the

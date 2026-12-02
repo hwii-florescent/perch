@@ -237,7 +237,7 @@ it("a bot's lead is one row of the Bots group, by name, with its jobs, and its h
   storage.set("perch.sidebar.organize", "status");
   root = createRoot(host);
   act(() => root.render(<WorkspaceOverview />));
-  expect(rowsIn("status-project-idle-bots")).toEqual(["zed"]);
+  expect(rowsIn("status-project-idle-bots")).toEqual(["ann", "zed"]);
 });
 
 it("In one list uses plain harness marks and the tree's state badges, with no state claims offline", () => {

@@ -13,8 +13,8 @@ The owner approved the six decisions of `plans/261202-0000-bots-sidebar/plan.md`
 
 - A bot's row says what it needs (job cards, held replies, replies or messages that failed) and counts in Needs you.
   Source problems, refused senders and failed scheduled runs do not count. Amends 2026-11-03.
-- Closing a bot's tab, or its agent ending, keeps its session; the bot runs on, and Stop is explicit. Amends 2026-11-20
-  and the 2026-11-30 close guard.
+- Closing a bot's tab, or its agent ending, keeps its session. After a closed tab the bot runs on; Stop is explicit.
+  Amends 2026-11-20 and the close guard (2026-11-18, and 2026-11-30's `a09bf607`, which has no entry here).
 - Every saved bot has a row; one not running reads Stopped and opens Settings > Bots at that bot.
 - A bot's jobs show under the bot with their Project's name, not under the Project; their tabs stay in the Project's
   strip. Amends 2026-11-26's one row per bot and 2026-11-18's one order.
@@ -22,6 +22,9 @@ The owner approved the six decisions of `plans/261202-0000-bots-sidebar/plan.md`
 - Start, Stop… and a new bot (+) are in the sidebar; editing and Delete stay in Settings.
 - **Every top-level section folds**: Bots, Projects and Quickchat each fold from their header and keep that state, so
   a long list of Projects and bots stays manageable.
+- The native mobile app starts and stops bots as the desktop app does: the saved-bot list, Stopped rows, Start, Stop
+  and +. The web client does not, including the phone's web client used until the native mobile app exists. Nothing
+  is built for this now.
 
 ## 2026-12-02 — The phone answers consent cards fully (owner)
 
@@ -358,6 +361,8 @@ Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and 
   before homes gets one at its next Start; its old lead stays where it was, as a session.
 - **Bots get their own "Bots" group in the sidebar** (owner, 2026-11-26): one row per bot, its lead, which opens its
   chat. The Bots Project never appears in Project lists, pickers, the Projects sidebar section or `perch projects`.
+  **Amended 2026-12-02 (owner):** the group sits above Projects, every saved bot has a row, and a bot's jobs show under
+  its row; see "Bots in the sidebar".
 - **A deleted bot's home is never inherited** (owner, 2026-11-26): it stays on disk with its soul and memory (the
   person's data is never silently deleted), and a new bot with the same name gets a home of its own (`<slug>-2`).
 - **A bot may work in every Project.** Each job names its Project (`perch spawn --project <name|id>`), and
@@ -435,7 +440,8 @@ Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and 
     treat the person's own account as trusted, as 2026-11-22's known limit does.
   - **Deferred:** a saved bot without a lead keeps no row in the Bots group. Orca lists every bot there
     (`src/renderer/src/components/bots/SidebarBotsSection.tsx` `useBots()`), but the approved row is "its lead, which
-    opens its chat"; what a lead-less row opens is the owner's choice.
+    opens its chat"; what a lead-less row opens is the owner's choice. **Decided 2026-12-02 (owner):** it has a row,
+    which reads Stopped and opens Settings > Bots at that bot.
 - **Amended 2026-11-29, decided from the references** (owner, 2026-11-28, delegated to the lead; counsel:
   [report](../plans/reports/counsel-261129-bots-home-convergence.md), round-5 review:
   [report](../plans/reports/adversarial-review-261129-bots-home-round-5.md)). Same Orca and OpenMausBot revisions as above.
@@ -650,6 +656,8 @@ bottom of the pane), which the owner found confusing, hard to use and too tall.
   `PersistentAgentTerminal` already did), so a dropped connection or an unknown state is never an exit. A
   hibernated agent is not an exit either: it keeps its tab and its "sleeping" banner with Resume agent. Retry CLI
   stays for an agent that could not start.
+  **Amended 2026-12-02 (owner):** a bot's session does not end with its agent. Its tab closes as above, and the session
+  stays the bot's for its next Start.
 - **A tab is what runs in it, now.** An agent that exits back to its shell leaves a plain terminal tab, and a
   shell that starts an agent becomes an agent tab. The core looks at the foreground job within about 150 ms of a
   line being entered or a process ending, instead of waiting for its next one-second look.
@@ -687,6 +695,8 @@ children by itself):
 - Closing a lead that has sub-sessions always asks, in Perch's close guard (`stock:close-guard`, both apps),
   even with "Warn before closing an agent" off: **Keep them as sessions** (the default button, Enter) or
   **Close all sub-sessions** (stop them, as before). Cancel keeps everything.
+- **Amended 2026-12-02 (owner):** closing a bot's tab asks nothing and ends nothing. The bot and its jobs run on, and
+  Stop, in the bot's menu or in Settings > Bots, is what asks about its jobs.
 - Kept children are detached: they become top-level sessions, keep running and take the lead's place in the
   order. Their sub-session records go, so `perch list` and reports no longer route to the lead.
 - A lead that exits on its own promotes its children the same way, without asking.
@@ -707,6 +717,8 @@ Amends the shared-tabs entry below (the strip's session order) and the sub-sessi
 - **Amended 2026-12-01 (owner):** Quickchat has the same one order. Its sidebar section lists the strip's order
   (oldest first, each sub-session right after its lead) instead of mirroring it newest first, so a lead's stack
   reads the same in the sidebar and the strip. By status and In one list stay newest first.
+- **Amended 2026-12-02 (owner):** a bot's jobs are the exception. The sidebar shows them under their bot, with their
+  Project's name, and their tabs stay in that Project's strip.
 - Files, review and browser tabs keep the place a person gave them, after the session tab they followed
   (shared through `workspace.tabs`, whose session ids are now only those anchors); one opened since stays last.
 - A lead and its sub-sessions are a stack in the strip, Vivaldi-style. Folded: one tab (the lead, or the
@@ -722,6 +734,7 @@ Amends the shared-tabs entry below (the strip's session order) and the sub-sessi
 ## 2026-11-18 — Sub-sessions sit with their lead everywhere; the status bar follows the tab (owner)
 
 Replaces the separate worktree row for sub-sessions started with `perch spawn --worktree`.
+**Amended 2026-12-02 (owner):** a bot's job sits with its bot in the sidebar only; its tab is in its Project's strip.
 
 - Every sub-session nests under its lead in the sidebar and sits right after it (and its earlier
   sub-sessions) in the tab strip, whatever checkout it runs in (in its lead's stack: see "One order" above).
@@ -1969,7 +1982,8 @@ drifts from the desktop's protocol and the web code stays the one phone UI.
 ## 2026-11-03 — By status replaces Needs You; the core owns sidebar order (owner)
 
 - **By status** is the sidebar's default Organize view, shown as Needs you, Done,
-  Working and Idle with counts. A chat being read stays in Done until you leave
+  Working and Idle with counts. (**Amended 2026-12-02, owner:** a bot with something for the person to settle is in
+  Needs you too; see "Bots in the sidebar".) A chat being read stays in Done until you leave
   it. While the active host is disconnected its chats appear under "Offline: last
   known". By project and In one list remain; a saved choice is respected.
 - **The Needs You button and panel are removed**, on desktop and phone. So are

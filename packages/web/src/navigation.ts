@@ -109,9 +109,10 @@ export function useNavigation(options?: { showTerminals?: boolean; sortByAttenti
   const canReorder = usePerchStore((s) => canReorderHost(s, s.activeHostId));
   usePerchStore((s) => s.serverInfo); // instructions and memory follow the core's capabilities
 
-  // Project terminals stay tabs unless asked; Quickchat always lists every session.
+  // Project terminals stay tabs unless asked; Quickchat always lists every session, and a bot's session is its agent's
+  // even when that could not be told from what runs in it.
   const quickchatIds = new Set(projects.filter(isQuickchatProject).map((project) => project.id));
-  const sessions = allSessions.filter((session) => showTerminals || quickchatIds.has(session.projectId ?? "") || listedInSidebar(session, remembered[session.id]));
+  const sessions = allSessions.filter((session) => showTerminals || quickchatIds.has(session.projectId ?? "") || isBotLead(session) || listedInSidebar(session, remembered[session.id]));
   // A bot's jobs are rows of their bot, not of the Project they run in (DECISIONS 2026-12-02); their tabs stay there.
   const onHost = allSessions.filter((session) => (session.hostId ?? "local") === hostId);
   const botLeads = onHost.filter(isBotLead).sort((a, b) => a.botName!.localeCompare(b.botName!));

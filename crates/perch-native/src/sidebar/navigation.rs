@@ -829,13 +829,15 @@ impl<'a> Builder<'a> {
             .filter(|p| is_chats(p))
             .map(|p| p.id.as_str())
             .collect();
-        // Project terminals stay tabs unless asked; Quickchat lists every session.
+        // Project terminals stay tabs unless asked; Quickchat lists every session, and a bot's session is its
+        // agent's even when that could not be told from what runs in it.
         let sessions: Vec<&SessionSummary> = store
             .sessions
             .iter()
             .filter(|s| {
                 view.show_terminals
                     || s.project_id.as_deref().is_some_and(|p| chats.contains(p))
+                    || is_bot_lead(s)
                     || provider_of(s) != Some(TERMINAL)
             })
             .collect();
@@ -1637,14 +1639,14 @@ mod tests {
             })
             .collect();
         assert!(
-            by_status
-                .iter()
-                .any(|(id, rows)| id == "bots" && rows.contains(&"zed".to_string())),
+            by_status.iter().any(|(id, rows)| id == "bots"
+                && rows.len() == 2
+                && rows.contains(&"ann".to_string())),
             "{by_status:?}"
         );
         assert!(!by_status
             .iter()
-            .any(|(id, rows)| id == "other" && rows.contains(&"zed".to_string())));
+            .any(|(id, rows)| id == "other" && rows.iter().any(|id| id == "zed" || id == "ann")));
     }
 
     /// The web's `navigation.test.ts` has the same cases: a bot's job is listed with the bot and in no list or order of
