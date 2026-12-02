@@ -1,7 +1,8 @@
 //! The sidebar's project list (`WorkspaceOverview`), part of the stock screen `stock:sidebar`. Three ways to see
 //! the active host's work, chosen in the organize menu and kept per device: the tree (Project, its workspaces,
 //! their sessions; the default), By status (sections by what each chat asks of you, each split by project) and
-//! In one list (every chat, newest first). Quickchat sits after the projects. Data and rules come from
+//! In one list (every chat, newest first). In the tree the bots come first and Quickchat last, and each of the three
+//! sections folds from its header. Data and rules come from
 //! `useNavigation` (which sessions are listed, order, attention, the chat held in Done while read); actions are
 //! typed commands. Everything here is arrangement: folding, menus, drag and keys.
 //!
@@ -12,7 +13,7 @@ import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as Re
 import {
   beginReorderDrag, buttonClass, cn, ConfirmDialog, Dialog, FolderBrowser, ghostButton, InstructionsDialog, MemoryDialog, nestSessions, NewSessionMenu,
   pickFolder, rowActionClass, runCommand, segmentClass, Select, SessionDot, SessionMenu, startSession, tip, useAddProject, useAddProjectRequest, useHosts, useNavigation,
-  WorktreeMenu, type ProjectInfo, type SessionInfo, type StatusSection, type WorkspaceInfo,
+  WorktreeMenu, type ProjectInfo, type SavedBotInfo, type SessionInfo, type StatusSection, type WorkspaceInfo,
 } from "@perch/sdk";
 import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, OrganizeIcon, PlusIcon } from "./icons";
 import {
@@ -30,7 +31,7 @@ const FOLD = rowActionClass({ className: "-ml-0.5" });
 const END_SLOT = "absolute inset-y-0 right-0 flex items-center max-[700px]:static [@media(hover:none)]:static";
 const END_MENU = "bg-surface-1 max-[700px]:bg-transparent [@media(hover:none)]:bg-transparent";
 const WORD_AT_REST = "group-hover/row:opacity-0 group-focus-within/row:opacity-0";
-/** A Whisper header (Quickchat, Bots): a faint sentence-case label on the rows' spine, no box; the disclosure triangle
+/** A Whisper header (Bots, Projects, Quickchat): a faint sentence-case label on the rows' spine, no box; the disclosure triangle
  * sits in the gutter before it, shown on hover, on focus or while folded. */
 const WHISPER = "relative flex min-h-8 flex-1 cursor-pointer items-center rounded-[6px] py-1 pr-2 pl-2 text-left text-[13px] font-semibold text-subtext-0 [background:none] [border:0] [font-family:inherit] [line-height:inherit] hover:text-fg focus-visible:text-fg min-[701px]:min-h-7 min-[701px]:text-[12px] min-[701px]:font-medium";
 const WHISPER_TRIANGLE = "absolute top-3 -left-px opacity-0 group-hover/ph:opacity-100 group-focus-within/ph:opacity-100 min-[701px]:top-[10px] [@media(hover:none)]:opacity-100";
@@ -40,7 +41,13 @@ const HEADER_REVEAL = "opacity-0 group-hover/oh:opacity-100 focus-visible:opacit
 const urgentOf = (sessions: SessionInfo[], reachable: boolean) =>
   reachable ? (["needs", "done", "working"] as const).find((key) => sessions.some((session) => session.section === key)) : undefined;
 
-/** Folded projects, and folded sessions (a lead hiding its sub-sessions), each a list of ids kept per device. */
+/** Why a bot that may be running is not started (the core's `UNKNOWN_START`). */
+const UNKNOWN_BOT = "Perch cannot tell whether this bot is running. Open its session, or stop it there, before starting it again.";
+/** The row of a bot that has no session: its id is the bot's, and it opens none. */
+const rowWithoutSession = (bot: SavedBotInfo): SessionInfo =>
+  ({ id: `bot:${bot.id}`, title: bot.name, bot: bot.name, hostId: "local", cwd: "", createdAt: 0, status: "", state: "idle", section: "idle", blocked: false, unseen: false, active: false });
+
+/** Folded projects and sections, and folded sessions (a lead hiding its sub-sessions), each a list of ids kept per device. */
 const COLLAPSED_KEY = "perch.sidebar.collapsedProjects";
 const FOLDED_SESSIONS_KEY = "perch.sidebar.foldedSessions";
 function readIds(key: string): string[] {
@@ -88,10 +95,17 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   const nav = useNavigation({ showTerminals, sortByAttention: attentionSort });
   const hosts = useHosts();
   const adding = useAddProject();
-  const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, bots = [], activeWorkspaceId, activeSessionId: sessionId } = nav;
+  const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, bots = [], savedBots, activeWorkspaceId, activeSessionId: sessionId } = nav;
   // Its row is in the Bots group, so its Project's row does not stand in for it.
   const botShown = bots.some((session) => session.id === sessionId);
   const showNestHints = nav.shortcuts;
+  // The saved bots by name, each as its session and jobs or as a row of its own. A session the list does not name yet is
+  // shown too, as are all of them where there is no list (the web client, another computer).
+  const savedOf = new Map((savedBots ?? []).map((bot) => [bots.some((session) => session.id === bot.sessionId) ? bot.sessionId! : `bot:${bot.id}`, bot]));
+  const botRows = [
+    ...[...savedOf].flatMap(([id, bot]) => (id === bot.sessionId ? bots.filter((session) => session.id === id || session.parentId === id) : [rowWithoutSession(bot)])),
+    ...bots.filter((session) => !savedOf.has(session.id) && !savedOf.has(session.parentId ?? "")),
+  ];
 
   // Which host the Add project dialog registers on; starts as the active one.
   const [addHostId, setAddHostId] = useState(activeHostId);
@@ -216,7 +230,24 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       return target ? [{ label, testId: `workspace-${kind}-move-${key}-${id}`, onSelect: () => moveRow(kind, id, target, step > 0, siblings, flip) }] : [];
     });
   }
+  function botMenu(bot: SavedBotInfo): MenuItem[] {
+    return [
+      ...(bot.state === "running"
+        ? [{ label: bot.subSessions ? "Stop…" : "Stop", testId: `bot-stop-${bot.id}`, onSelect: () => runCommand("bots.stop", { id: bot.id }) }]
+        : bot.state ? [{ label: "Start", testId: `bot-start-${bot.id}`, refused: bot.state === "unknown" ? UNKNOWN_BOT : undefined, onSelect: () => runCommand("bots.start", { id: bot.id }) }] : []),
+      { label: "Bot settings…", testId: `bot-settings-${bot.id}`, onSelect: () => openBotSettings(bot.id) },
+    ];
+  }
+  function openBotSettings(bot: string) {
+    runCommand("app.settings", { page: "bots", bot });
+    onNavigate?.();
+  }
   function openSessionMenu(session: SessionInfo, x: number, y: number, siblings: string[], flip = false) {
+    const bot = savedOf.get(session.id);
+    if (bot) {
+      setMenu({ x, y, label: `${bot.name} actions`, items: botMenu(bot) });
+      return;
+    }
     if (selection.ids.length > 1 && selection.ids.includes(session.id)) {
       const ids = selection.ids;
       setMenu({ x, y, label: "Selected sessions", items: [{ label: `Close ${ids.length} sessions`, testId: "workspace-selection-close-menu", danger: true, onSelect: () => setClosing(ids) }] });
@@ -236,7 +267,14 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   // What a row's handlers do, read when they run: rows are memoised (`SessionRow`) and keep the props they drew with.
   const rowActions = useRef<RowActions>(null!);
   rowActions.current = {
-    pick: (id, keys) => {
+    pick: (id, keys, group) => {
+      // A bot that is not running opens its settings, unless something of its session waits for the person. One that may
+      // be running opens its session, if it has one.
+      const bot = group === "bots" ? savedOf.get(id) : undefined;
+      if (bot && (id !== bot.sessionId || (bot.state === "stopped" && bots.find((session) => session.id === id)?.section !== "needs"))) {
+        openBotSettings(bot.id);
+        return;
+      }
       if ((keys.meta || keys.ctrl || keys.shift) && listedNow.current.includes(id)) {
         setSelection((current) => selectRows(current, id, keys, listedNow.current));
         return;
@@ -256,7 +294,9 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
     const fixed = group === "bots";
     if (!isBot(session)) listed.push(session.id);
     // Folded away, a lead still says what needs you among its sub-sessions.
-    const hidden = folded ? (Object.keys(SECTION_WORDS) as StatusSection[]).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
+    const sections = Object.keys(SECTION_WORDS) as StatusSection[];
+    const hidden = folded ? sections.slice(0, sections.indexOf(session.section) + 1).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
+    const says = fixed ? botSays(session, savedOf.get(session.id)) : {};
     return (
       <SessionRow
         key={session.id}
@@ -264,7 +304,9 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
         siblings={fixed ? "" : siblings.map((other) => other.id).join("\n")}
         group={group}
         variant={variant}
-        detail={detail}
+        detail={says.detail ?? detail}
+        word={says.word}
+        hint={says.hint}
         lead={kids.length > 0}
         folded={folded}
         nested={nested}
@@ -279,6 +321,14 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
         actions={rowActions}
       />
     );
+  }
+  /** What a row of the Bots group says beside its name: a muted reason, and a word in place of its session's state. */
+  function botSays(session: SessionInfo, bot?: SavedBotInfo): { detail?: string; word?: string; hint?: string } {
+    if (!isBot(session)) return {};
+    if (reachable && session.section === "needs") return { detail: session.needReason };
+    if (bot?.state === "unknown") return { word: "Unknown", hint: UNKNOWN_BOT };
+    if (bot?.state === "stopped") return { word: "Stopped" };
+    return { detail: bot?.problem?.label, hint: bot?.problem?.detail };
   }
   /** The rows of a list of chats, each lead followed by its sub-sessions unless it is folded. */
   function sessionList(list: SessionInfo[], group: string, variant: "tree" | "status", detailOf?: (session: SessionInfo) => string): ReactElement[] {
@@ -374,6 +424,9 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
     if (adding.status !== "success") return;
     // The sidebar lists one host at a time: follow the project to its host.
     if (adding.hostId && adding.hostId !== activeHostId) runCommand("host.select", { id: adding.hostId });
+    // A folded list would hide it.
+    const folds = `projects:${adding.hostId ?? activeHostId}`;
+    if (collapsed.includes(folds)) toggleCollapsed(folds);
     setName("");
     setAddOpen(false);
     adding.clear();
@@ -472,7 +525,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
             <Chevron open={!chatsCollapsed} size={8} className={cn(WHISPER_TRIANGLE, chatsCollapsed && "opacity-100")} />
             Quickchat
           </button>
-          {chatsCollapsed && chats.length > 0 && <FoldedCount sessions={chats} reachable={reachable} testId="workspace-chats-rollup" />}
+          {chatsCollapsed && chats.length > 0 && <FoldedCount count={chats.length} noun="chat" sessions={chats} reachable={reachable} testId="workspace-chats-rollup" />}
           {chats.some((chat) => !isBot(chat)) && (
             <button
               type="button"
@@ -514,9 +567,9 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
     );
   })();
 
-  // After Quickchat: one row per bot, its lead, which opens its chat. Bots are managed in Settings > Bots.
+  // Before the projects. A bot is changed and deleted in Settings > Bots.
   const botsKey = `bots:${activeHostId}`;
-  const botsSection = bots.length > 0 && (
+  const botsSection = botRows.length > 0 && (
     <div className="flex flex-col gap-[2px]" data-testid="workspace-bots">
       <div className="group/ph flex items-stretch">
         <button
@@ -529,11 +582,16 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
           <Chevron open={!collapsed.includes(botsKey)} size={8} className={cn(WHISPER_TRIANGLE, collapsed.includes(botsKey) && "opacity-100")} />
           Bots
         </button>
-        {collapsed.includes(botsKey) && <FoldedCount sessions={bots} reachable={reachable} testId="workspace-bots-rollup" />}
+        {collapsed.includes(botsKey) && <FoldedCount count={botRows.filter(isBot).length} noun="bot" sessions={bots} reachable={reachable} testId="workspace-bots-rollup" />}
+        {savedBots && (
+          <button type="button" className={PROJECT_ICON} data-testid="workspace-bots-new" title="New bot" aria-label="New bot" onClick={() => openBotSettings("new")}>
+            <PlusIcon />
+          </button>
+        )}
       </div>
       {!collapsed.includes(botsKey) && (
         <div className="flex flex-col gap-[2px] pt-[2px]">
-          {sessionList(bots, "bots", "tree")}
+          {sessionList(botRows, "bots", "tree")}
         </div>
       )}
     </div>
@@ -770,6 +828,75 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   );
 
   const projectCount = nav.projects.length;
+  const projectsKey = `projects:${activeHostId}`;
+  const projectsFolded = organize === "project" && collapsed.includes(projectsKey) && !showNestHints;
+  const sectionCount = organize !== "project"
+    ? `${nav.sessions.length} session${nav.sessions.length === 1 ? "" : "s"}`
+    : projectCount ? `${projectCount} project${projectCount === 1 ? "" : "s"}` : "No projects";
+  // After the bots it is a row of the scrolling list, so a long list of them scrolls it too.
+  const inList = organize === "project" && !!botsSection;
+  const header = (
+    <div className={cn("group/oh group/ph flex shrink-0 items-stretch justify-between gap-[0.45rem]", inList ? "" : organize === "project" ? "pl-1 min-[701px]:pr-[3px] min-[701px]:pl-[3px]" : "pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-[11px]")} data-testid="workspace-overview-header">
+      {organize === "project" ? <>
+        <button
+          type="button"
+          className={cn(WHISPER, "gap-[0.45rem] text-fg min-[701px]:text-subtext-0", !inList && "py-[0.55rem]")}
+          data-testid="workspace-projects-collapse"
+          aria-expanded={!projectsFolded}
+          onClick={() => toggleCollapsed(projectsKey)}
+        >
+          <Chevron open={!projectsFolded} size={8} className={cn(WHISPER_TRIANGLE, !inList && "top-[15px] min-[701px]:top-[14px]", projectsFolded && "opacity-100")} />
+          <span data-testid="workspace-overview-title">Projects</span>
+          {!projectsFolded && <span className="text-[0.65rem] font-normal whitespace-nowrap text-subtext-0 min-[701px]:hidden">{sectionCount}</span>}
+        </button>
+        {projectsFolded && projectCount > 0 && <FoldedCount count={projectCount} noun="project" sessions={nav.projects.flatMap((project) => project.sessions)} reachable={reachable} needsSaid={nav.needsYou > 0} testId="workspace-projects-rollup" />}
+      </> : (
+        <div className="flex min-w-0 items-center gap-[0.45rem] py-[0.55rem]">
+          <span className="text-[13px] font-semibold text-fg min-[701px]:text-[12px] min-[701px]:font-medium min-[701px]:text-subtext-0" data-testid="workspace-overview-title">Sessions</span>
+          <span className="text-[0.65rem] whitespace-nowrap text-subtext-0 min-[701px]:hidden">{sectionCount}</span>
+        </div>
+      )}
+      <div className="flex shrink-0 items-stretch">
+        {/* Across every project: how many chats need you, and one click to the next. */}
+        {nav.needsYou > 0 && (
+          <button
+            type="button"
+            className={cn("my-[3px] cursor-pointer self-center rounded-ui bg-transparent px-2 py-[0.15rem] text-[0.68rem] font-medium text-accent [border:0] [font-family:inherit] hover:bg-surface-1 [@media(max-width:700px)]:min-h-[2.75rem]", FOCUS)}
+            data-testid="workspace-needs-you"
+            title={tip("Open the next chat that needs you", "global.needsYou")}
+            onClick={() => { runCommand("global.needsYou"); onNavigate?.(); }}
+          >
+            {nav.needsYou} need{nav.needsYou === 1 ? "s" : ""} you
+          </button>
+        )}
+        {organizeButton}
+        <button
+          type="button"
+          className={cn(segmentClass(), HEADER_REVEAL, "gap-1 px-[0.6rem] text-[0.72rem] font-medium min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:min-h-[2.75rem] [@media(max-width:700px)]:px-[0.65rem]")}
+          data-testid="workspace-add-project"
+          title={tip("Add project", "nests.addBirdhouse")}
+          aria-label="Add project"
+          onClick={() => { setAddHostId(activeHostId); setAddOpen((open) => !open); }}
+        >
+          <PlusIcon size={12} />
+          Add
+        </button>
+      </div>
+    </div>
+  );
+  const noProjects = organize === "project" && projectCount === 0 && !nav.loading && !projectsFolded && (
+    <div className="grid justify-items-start gap-[0.32rem] px-3 py-4 text-[0.68rem] text-subtext-0 min-[701px]:px-4">
+      <FolderMark className="mb-[0.15rem] size-5 text-accent" />
+      <strong className="text-[0.77rem] font-semibold text-fg">Add a project</strong>
+      <span>A project keeps its workspaces, sessions and files together.</span>
+      {!addOpen && (
+        <button type="button" className={buttonClass({ variant: "soft", size: "sm", className: "mt-[0.35rem] inline-flex items-center gap-1 rounded-ui text-fg" })} onClick={() => setAddOpen(true)} data-testid="workspace-empty-add">
+          <PlusIcon size={12} />
+          Register folder
+        </button>
+      )}
+    </div>
+  );
   return (
     <section
       className={cn(
@@ -780,42 +907,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       data-testid="workspace-overview"
       aria-label="Projects and workspaces"
     >
-      <div className="group/oh flex shrink-0 items-stretch justify-between gap-[0.45rem] pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-[11px]">
-        <div className="flex min-w-0 items-center gap-[0.45rem] py-[0.55rem]">
-          <span className="text-[13px] font-semibold text-fg min-[701px]:text-[12px] min-[701px]:font-medium min-[701px]:text-subtext-0">{organize === "project" ? "Projects" : "Sessions"}</span>
-          <span className="text-[0.65rem] whitespace-nowrap text-subtext-0 min-[701px]:hidden">
-            {organize !== "project"
-              ? `${nav.sessions.length} session${nav.sessions.length === 1 ? "" : "s"}`
-              : projectCount ? `${projectCount} project${projectCount === 1 ? "" : "s"}` : "No projects"}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-stretch">
-          {/* Across every project: how many chats need you, and one click to the next. */}
-          {nav.needsYou > 0 && (
-            <button
-              type="button"
-              className={cn("my-[3px] cursor-pointer self-center rounded-ui bg-transparent px-2 py-[0.15rem] text-[0.68rem] font-medium text-accent [border:0] [font-family:inherit] hover:bg-surface-1 [@media(max-width:700px)]:min-h-[2.75rem]", FOCUS)}
-              data-testid="workspace-needs-you"
-              title={tip("Open the next chat that needs you", "global.needsYou")}
-              onClick={() => { runCommand("global.needsYou"); onNavigate?.(); }}
-            >
-              {nav.needsYou} need{nav.needsYou === 1 ? "s" : ""} you
-            </button>
-          )}
-          {organizeButton}
-          <button
-            type="button"
-            className={cn(segmentClass(), HEADER_REVEAL, "gap-1 px-[0.6rem] text-[0.72rem] font-medium min-[701px]:my-[3px] min-[701px]:rounded-ui [@media(max-width:700px)]:min-h-[2.75rem] [@media(max-width:700px)]:px-[0.65rem]")}
-            data-testid="workspace-add-project"
-            title={tip("Add project", "nests.addBirdhouse")}
-            aria-label="Add project"
-            onClick={() => { setAddHostId(activeHostId); setAddOpen((open) => !open); }}
-          >
-            <PlusIcon size={12} />
-            Add
-          </button>
-        </div>
-      </div>
+      {!inList && header}
 
       {addOpen && (
         <Dialog title="Add project" onClose={() => setAddOpen(false)} testId="workspace-add-form">
@@ -867,24 +959,14 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
         </div>
       )}
 
-      {organize === "project" && projectCount === 0 && !nav.loading && (
-        <div className="grid justify-items-start gap-[0.32rem] px-3 py-4 text-[0.68rem] text-subtext-0 min-[701px]:px-4">
-          <FolderMark className="mb-[0.15rem] size-5 text-accent" />
-          <strong className="text-[0.77rem] font-semibold text-fg">Add a project</strong>
-          <span>A project keeps its workspaces, sessions and files together.</span>
-          {!addOpen && (
-            <button type="button" className={buttonClass({ variant: "soft", size: "sm", className: "mt-[0.35rem] inline-flex items-center gap-1 rounded-ui text-fg" })} onClick={() => setAddOpen(true)} data-testid="workspace-empty-add">
-              <PlusIcon size={12} />
-              Register folder
-            </button>
-          )}
-        </div>
-      )}
+      {!inList && noProjects}
       <div className="flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto px-[3px] py-[3px] [&>*]:shrink-0" data-testid="project-list">
         {organize !== "project" && !showNestHints ? (organize === "list" ? listView : statusView) : <>
-          {shownProjects.map(renderProject)}
-          {chatsSection}
           {botsSection}
+          {inList && header}
+          {inList && noProjects}
+          {!projectsFolded && shownProjects.map(renderProject)}
+          {chatsSection}
         </>}
       </div>
       {(selection.ids.length > 1 || closeFailures.length > 0) && (
@@ -960,12 +1042,13 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
   );
 }
 
-/** A folded Whisper header's end: how many chats it holds and the most urgent state among them, where a row's word sits. */
-function FoldedCount({ sessions, reachable, testId }: { sessions: SessionInfo[]; reachable: boolean; testId: string }) {
-  const urgent = urgentOf(sessions, reachable);
+/** A folded Whisper header's end: how many `noun`s it holds and the most urgent state among its sessions, where a row's word sits. */
+function FoldedCount({ count, noun, sessions, reachable, needsSaid, testId }: { count: number; noun: string; sessions: SessionInfo[]; reachable: boolean; needsSaid?: boolean; testId: string }) {
+  const most = urgentOf(sessions, reachable);
+  const urgent = needsSaid && most === "needs" ? null : most; // the header's own "N need you" says it
   return (
     <span className="flex shrink-0 items-center gap-1.5 self-center pr-1" data-testid={testId}>
-      <span className="text-[11px] text-subtext-0 tabular-nums" aria-label={`${sessions.length} chats`}>{sessions.length}</span>
+      <span className="text-[11px] text-subtext-0 tabular-nums" aria-label={`${count} ${noun}${count === 1 ? "" : "s"}`}>{count}</span>
       {urgent && <StateBadge section={urgent} />}
     </span>
   );
@@ -973,7 +1056,7 @@ function FoldedCount({ sessions, reachable, testId }: { sessions: SessionInfo[];
 
 /** What a session row asks of the overview, by the time its handler runs (`siblings`: the row's group as listed). */
 type RowActions = {
-  pick: (id: string, keys: HeldKeys) => void;
+  pick: (id: string, keys: HeldKeys, group: string) => void;
   menu: (session: SessionInfo, x: number, y: number, siblings: string[], flip?: boolean) => void;
   fold: (id: string) => void;
   drag: (event: ReactPointerEvent, id: string, group: string, siblings: string[], flip: boolean) => void;
@@ -986,6 +1069,10 @@ type SessionRowProps = {
   group: string;
   variant: "tree" | "status" | "list";
   detail: string;
+  /** Said at the row's end in place of the session's state. */
+  word?: string;
+  /** The row's tooltip, when there is more to say than its name and `detail`. */
+  hint?: string;
   lead: boolean;
   folded: boolean;
   nested: boolean;
@@ -1005,14 +1092,21 @@ type SessionRowProps = {
  * the flat list's (its project's name, then the badge). No row is filled at rest, only the
  * active and the hovered one; each sub-session hangs off an elbow connector, and the lead carries the fold chevron. Memoised: a row whose
  * session and place are unchanged is not rendered again when another row changes. */
-const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, lead, folded, nested, last, active, selected, lit, hiddenKey, hiddenCount, reachable, draggable, actions }: SessionRowProps) {
+const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, group, variant, detail, word, hint, lead, folded, nested, last, active, selected, lit, hiddenKey, hiddenCount, reachable, draggable, actions }: SessionRowProps) {
   const siblings = siblingIds ? siblingIds.split("\n") : [];
   const flip = group.startsWith("status:"); // By status shows newest first
-  const title = session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
+  // Quickchat's and the bots' rows start at their header's label, the other trees' further in.
+  const spine = group === "chats" || group === "bots";
+  // A bot's session is known by the bot's name, whatever its title.
+  const title = (isBot(session) && session.bot) || session.title || (variant === "tree" && group !== "chats" ? "New session" : "New chat");
+  // In the flat list and under a bot a row says its project; a bot's says why it needs you, or what is wrong.
+  const project = variant === "list" || (group === "bots" && nested) ? session.projectName : undefined;
+  const reason = variant === "tree" && !project && detail;
   const wordClass = cn(WORD_AT_REST, active && "opacity-0");
-  const badge = reachable && session.provider !== "terminal" && variant !== "status" && <StateBadge section={session.section} dot={nested} testId={`session-state-${session.id}`} className={wordClass} />;
+  const badge = word ? <span className={cn("shrink-0 px-1.5 py-px text-[11px] leading-4 text-subtext-0", wordClass)} data-state={word.toLowerCase()} data-testid={`session-state-${session.id}`}>{word}</span>
+    : reachable && (session.provider !== "terminal" || isBot(session)) && variant !== "status" && <StateBadge section={session.section} dot={nested} testId={`session-state-${session.id}`} className={wordClass} />;
   const pick = (event?: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) =>
-    actions.current.pick(session.id, { meta: event?.metaKey, ctrl: event?.ctrlKey, shift: event?.shiftKey });
+    actions.current.pick(session.id, { meta: event?.metaKey, ctrl: event?.ctrlKey, shift: event?.shiftKey }, group);
   const openMenu = (x: number, y: number) => actions.current.menu(session, x, y, siblings, flip);
   const press = longPress(openMenu);
   // A chat row's wrapper props: drag within `group`, and a menu (right-click or hold) with Move up/down.
@@ -1020,9 +1114,9 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
   const button = (
     <button
       type="button"
-      className={cn(SESSION, lead && "w-auto min-w-0 flex-initial pr-1", variant === "status" && "min-h-9 py-0", variant === "status" && !nested && "pl-[1.875rem]", variant === "tree" && group !== "chats" && !nested && "pl-[1.525rem]", nested && "pl-1", active ? "workspace-entry__session--active text-fg" : "text-subtext-0")}
+      className={cn(SESSION, lead && "w-auto min-w-0 flex-initial pr-1", variant === "status" && "min-h-9 py-0", variant === "status" && !nested && "pl-[1.875rem]", variant === "tree" && !spine && !nested && "pl-[1.525rem]", nested && "pl-1", active ? "workspace-entry__session--active text-fg" : "text-subtext-0")}
       aria-current={active ? "page" : undefined}
-      title={variant === "tree" ? title : session.cwd}
+      title={variant === "tree" ? hint || [title, project, detail].filter(Boolean).join(" · ") : session.cwd}
       data-testid={`workspace-session-${session.id}`}
       data-session={variant === "status" ? session.id : undefined}
       onClick={(event) => pick(event)}
@@ -1037,10 +1131,12 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
           {detail && <span className="min-w-0 flex-1 truncate text-[0.62rem] text-subtext-0" data-testid="status-row-detail">{detail}</span>}
         </span>
       </> : <>
-        <SessionDot plain id={session.id} className="h-[18px] w-[18px]" />
-        <span className={cn(SESSION_TITLE, lead && "flex-initial", !active && "group-hover/row:text-fg")}>{title}</span>
-        {session.bot && <BotMark name={session.bot} />}
-        {variant === "list" && session.projectName && <span className="min-w-0 max-w-[35%] truncate text-[0.62rem] text-subtext-0" title={session.projectName}>{session.projectName}</span>}
+        {session.id.startsWith("bot:") ? <span className="grid h-[18px] w-[18px] shrink-0 place-items-center"><BotMark name={title} /></span> : <SessionDot plain id={session.id} className="h-[18px] w-[18px]" />}
+        <span className={cn(SESSION_TITLE, (lead || reason) && "flex-initial", !active && "group-hover/row:text-fg")}>{title}</span>
+        {session.bot && group !== "bots" && <BotMark name={session.bot} />}
+        {/* A long reason gives way before the name does. */}
+        {reason && <span className={cn("min-w-0 shrink-[9999] truncate text-[0.62rem] text-subtext-0", !lead && "flex-1")} data-testid="session-row-detail">{reason}</span>}
+        {project && <span className="min-w-0 max-w-[35%] truncate text-[0.62rem] text-subtext-0" title={project} data-testid="session-row-project">{project}</span>}
         {!lead && badge}
       </>}
     </button>
@@ -1065,7 +1161,7 @@ const SessionRow = memo(function SessionRow({ session, siblings: siblingIds, gro
         * down from the lead's icon column (row padding + half the 18px icon) and turns into this row; the rows
         * before the last go on. */}
       {nested && (
-        <span className={cn("-mt-[2px] flex w-2.5 shrink-0 flex-col", variant === "status" ? "ml-[2.375rem]" : group === "chats" || group === "bots" ? "ml-4" : "ml-[2.025rem]")} aria-hidden="true" data-testid={`session-elbow-${session.id}`}>
+        <span className={cn("-mt-[2px] flex w-2.5 shrink-0 flex-col", variant === "status" ? "ml-[2.375rem]" : spine ? "ml-4" : "ml-[2.025rem]")} aria-hidden="true" data-testid={`session-elbow-${session.id}`}>
           <span className="flex-1 rounded-bl-[6px] border-b border-l border-overlay-1" />
           <span className={cn("flex-1", !last && "border-l border-overlay-1")} />
         </span>

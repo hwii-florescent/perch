@@ -101,15 +101,30 @@
         },
         {
           "name": "overview-header",
-          "selector": "[data-testid=\"workspace-overview\"] > div:first-child",
+          "selector": "[data-testid=\"workspace-overview-header\"]",
           "description": "Its header row: title on the left, actions on the right."
         },
         {
           "name": "overview-title",
-          "selector": "[data-testid=\"workspace-overview\"] > div:first-child > div:first-child > span:first-child",
+          "selector": "[data-testid=\"workspace-overview-title\"]",
           "description": "Projects or Sessions.",
           "text": true,
           "textSized": true
+        },
+        {
+          "name": "projects-toggle",
+          "selector": "[data-testid=\"workspace-projects-collapse\"]",
+          "description": "By project: the header's fold button."
+        },
+        {
+          "name": "projects-chevron",
+          "selector": "[data-testid=\"workspace-projects-collapse\"] > svg",
+          "description": "Its fold chevron."
+        },
+        {
+          "name": "projects-rollup",
+          "selector": "[data-testid=\"workspace-projects-rollup\"]",
+          "description": "Folded: how many projects, and the most urgent state in them."
         },
         {
           "name": "needs-you-button",
@@ -433,6 +448,28 @@
           }
         },
         {
+          "name": "session-row-detail",
+          "selector": "[data-testid=\"session-row-detail\"]",
+          "description": "A row of the Bots group: why the bot needs you, or what is wrong with a source.",
+          "text": true,
+          "key": {
+            "closest": "button[data-testid^=\"workspace-session-\"]",
+            "attr": "data-testid",
+            "strip": "workspace-session-"
+          }
+        },
+        {
+          "name": "session-row-project",
+          "selector": "[data-testid=\"session-row-project\"]",
+          "description": "A bot's job says the project it runs in.",
+          "text": true,
+          "key": {
+            "closest": "button[data-testid^=\"workspace-session-\"]",
+            "attr": "data-testid",
+            "strip": "workspace-session-"
+          }
+        },
+        {
           "name": "status-row-title",
           "selector": "button[data-session] span.truncate:not([data-testid])",
           "description": "The session's title in By status.",
@@ -507,6 +544,39 @@
             "attr": "data-testid",
             "strip": "session-rollup-"
           }
+        },
+        {
+          "name": "bots",
+          "selector": "[data-testid=\"workspace-bots\"]",
+          "description": "The Bots section, above the projects."
+        },
+        {
+          "name": "bots-header",
+          "selector": "[data-testid=\"workspace-bots\"] > div:first-child",
+          "description": "Its header row."
+        },
+        {
+          "name": "bots-toggle",
+          "selector": "[data-testid=\"workspace-bots-collapse\"]",
+          "description": "The header's fold button."
+        },
+        {
+          "name": "bots-label",
+          "selector": "[data-testid=\"workspace-bots-collapse\"]",
+          "description": "The word Bots (the text node only).",
+          "textRange": true,
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "bots-chevron",
+          "selector": "[data-testid=\"workspace-bots-collapse\"] > svg",
+          "description": "Its fold chevron."
+        },
+        {
+          "name": "bots-rollup",
+          "selector": "[data-testid=\"workspace-bots-rollup\"]",
+          "description": "Folded: how many bots, and the most urgent state in them."
         },
         {
           "name": "chats",

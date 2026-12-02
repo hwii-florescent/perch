@@ -50,7 +50,8 @@ export const RESTORE = buttonClass({ size: "xs", tone: "warn", className: "mt-0 
 export const HOLDABLE = "select-none [-webkit-touch-callout:none]";
 
 /** `checked`: a row that is on or off, drawn with its check at the right end. */
-export type MenuItem = { label: string; testId: string; onSelect: () => void; danger?: boolean; checked?: boolean } | "divider";
+/** `refused`: why the item cannot be chosen now, its tooltip. */
+export type MenuItem = { label: string; testId: string; onSelect: () => void; danger?: boolean; checked?: boolean; refused?: string } | "divider";
 export type OpenMenu = { x: number; y: number; label: string; items: MenuItem[] };
 
 /** Right-click / ⋯ menu for a project or workspace row (Orca's sidebar context menu, trimmed to what perch does). */
@@ -89,6 +90,8 @@ export function RowMenu({ x, y, label, items, onClose }: OpenMenu & { onClose: (
           role="menuitem"
           className={cn(menuItemClass({ danger: !!item.danger }), "max-[700px]:min-h-11")}
           data-testid={item.testId}
+          disabled={!!item.refused}
+          title={item.refused}
           onClick={() => { onClose(); item.onSelect(); }}
         >
           {item.label}

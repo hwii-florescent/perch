@@ -128,6 +128,34 @@
           { "id": "s-fam-kid-2", "title": "Find hotels", "cwd": "/Users/dev/notes", "createdAt": 1767247320000, "status": "idle", "hostId": "local", "cliProviderId": "claude", "projectId": "p-notes", "workspaceId": "w-notes", "parentSessionId": "s-fam-lead" }
         ]
       }
+    },
+    {
+      "id": "bots",
+      "title": "Bots above the projects: each by its name with its jobs, and why one needs you",
+      "view": {"organize": "project", "sortByAttention": true, "showTerminals": false, "collapsedProjects": ["p-perch", "p-api", "p-site"]},
+      "patch": {
+        "addSessions": [
+          {"id": "s-bot-night", "title": "New session", "cwd": "/Users/dev/.perch/bots/s-bot-night", "createdAt": 1767247260000, "status": "idle", "hostId": "local", "cliProviderId": "claude", "botName": "Night", "blocked": true},
+          {"id": "s-job-flaky", "title": "Fix flaky test", "cwd": "/Users/dev/code/perch", "createdAt": 1767247260000, "status": "running", "hostId": "local", "cliProviderId": "claude", "projectId": "p-perch", "workspaceId": "w-perch-main", "parentSessionId": "s-bot-night"},
+          {"id": "s-job-docs", "title": "Update the docs site after the release", "cwd": "/Users/dev/notes", "createdAt": 1767247320000, "status": "idle", "hostId": "local", "cliProviderId": "claude", "projectId": "p-notes", "workspaceId": "w-notes", "parentSessionId": "s-bot-night"},
+          {"id": "s-bot-support", "title": "Support", "cwd": "/Users/dev/.perch/bots/s-bot-support", "createdAt": 1767247260000, "status": "running", "hostId": "local", "cliProviderId": "codex", "botName": "Support"},
+          {"id": "s-bot-triage", "title": "Triage", "cwd": "/Users/dev/.perch/bots/s-bot-triage", "createdAt": 1767247260000, "status": "idle", "hostId": "local", "cliProviderId": "claude", "botName": "Triage"}
+        ]
+      }
+    },
+    {
+      "id": "sections-folded",
+      "title": "Bots, Projects and Quickchat folded, each with its count and most urgent state",
+      "view": {"organize": "project", "sortByAttention": true, "showTerminals": false, "collapsedProjects": ["bots:local", "projects:local", "p-chats"]},
+      "patch": {
+        "addSessions": [
+          {"id": "s-bot-night", "title": "New session", "cwd": "/Users/dev/.perch/bots/s-bot-night", "createdAt": 1767247260000, "status": "idle", "hostId": "local", "cliProviderId": "claude", "botName": "Night", "blocked": true},
+          {"id": "s-job-flaky", "title": "Fix flaky test", "cwd": "/Users/dev/code/perch", "createdAt": 1767247260000, "status": "running", "hostId": "local", "cliProviderId": "claude", "projectId": "p-perch", "workspaceId": "w-perch-main", "parentSessionId": "s-bot-night"},
+          {"id": "s-job-docs", "title": "Update the docs site after the release", "cwd": "/Users/dev/notes", "createdAt": 1767247320000, "status": "idle", "hostId": "local", "cliProviderId": "claude", "projectId": "p-notes", "workspaceId": "w-notes", "parentSessionId": "s-bot-night"},
+          {"id": "s-bot-support", "title": "Support", "cwd": "/Users/dev/.perch/bots/s-bot-support", "createdAt": 1767247260000, "status": "running", "hostId": "local", "cliProviderId": "codex", "botName": "Support"},
+          {"id": "s-bot-triage", "title": "Triage", "cwd": "/Users/dev/.perch/bots/s-bot-triage", "createdAt": 1767247260000, "status": "idle", "hostId": "local", "cliProviderId": "claude", "botName": "Triage"}
+        ]
+      }
     }
   ]
 }

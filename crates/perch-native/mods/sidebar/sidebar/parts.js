@@ -90,6 +90,8 @@ export function RowMenu({ x, y, label, items, onClose }) {
             role: "menuitem",
             className: cn(menuItemClass({ danger: !!item.danger }), "max-[700px]:min-h-11"),
             "data-testid": item.testId,
+            disabled: !!item.refused,
+            title: item.refused,
             onClick: () => { onClose(); item.onSelect(); },
             children: item.label
         }, item.testId)))
