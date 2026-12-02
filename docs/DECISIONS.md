@@ -7,6 +7,14 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-02 — The phone answers consent cards fully (owner)
+
+The phone may give every answer the Mac app can: Allow, Deny and Stop, for the browser and for computer use. This
+settles the browser plan's D4 and the computer-use plan's question 11. It narrows 2026-12-01's "consent answers only
+from the signed app" to this: answers come from the signed Mac app or from a phone the person paired, and the build
+must show that an agent on the Mac cannot answer as either (it cannot read or make a paired phone's credentials, and
+it cannot pair a phone without the person).
+
 ## 2026-12-02 — Perch's browser in place of Playwright for agents (owner)
 
 The owner approved every recommendation of `plans/261130-2054-browser-agent-integration/research-replace-playwright.md`.
