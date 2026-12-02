@@ -7,6 +7,23 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-02 — Perch's browser in place of Playwright for agents (owner)
+
+The owner approved every recommendation of `plans/261130-2054-browser-agent-integration/research-replace-playwright.md`.
+They change two earlier rules, as noted.
+
+- **An agent's page may work as a background tab nobody looks at**: a normal tab in the strip with the agent's mark,
+  never an invisible page. This replaces "no hidden panes" for agents' pages only.
+- **One Allow may cover a Project's local pages until Perch quits**, as a third answer on the consent card. This widens
+  the grant-per-run rule for local pages only; other sites keep one grant per run.
+- **The browser verbs take the five computer-use points first**: a short, marked first read (no refusal past 256 KiB),
+  act and wait in one call, one error shape, checking a reference before acting, then `do`, built with
+  `perch computer do`.
+- **Perch records the method and status of a local page's own requests**, never their headers or bodies.
+- **No `eval` yet**: `style <ref>` and request status come first.
+- **`open --fresh`** gives a page a fresh, empty store beside the shared Agent profile, which stays the default.
+- **Up to four pages per run** once background pages exist, if memory allows.
+
 ## 2026-12-01 — Links, the Agent profile and computer use for agents (owner)
 
 - **Links open in Perch.** A click on a web link opens it in Perch's browser; Cmd-click opens it in the system's
