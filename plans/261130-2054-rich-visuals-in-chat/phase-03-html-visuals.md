@@ -1,5 +1,8 @@
 # Phase 3: HTML visuals (needs the owner's approval)
 
+Status: final review round done and its findings fixed (2026-12-01; `plans/reports/review-261201-visuals-p3-round-6.md`);
+the owner decided both open points, main merged; one memory gap and one Chromium theme gap open (below)
+
 An agent runs `perch show report.html`. Every client draws a card in the transcript (title, "Page", Open), as
 Claude.ai shows an artifact. Open shows the page beside the chat in a sandbox that may run the page's own scripts
 but reaches no network, no storage, no Perch page and no file. The card keeps a long chat light on every client;
@@ -79,3 +82,18 @@ a page and released when it closes, within the browser pane's budget.
 - WebKit's `srcdoc` and sandbox quirks (Orca retires a frame that reloads without answering a ping,
   `NativeChatVisualFrame.tsx`): serving from the core's route avoids `srcdoc`; keep the retire check.
 - A page can still spin the CPU: the view lives only while open, and closing it ends it.
+
+## Owner decisions (2026-12-01) and the gap left
+
+- WebKit web clients (Safari, the phone, the Tauri desktop): a connection hint a page's script builds
+  (`rel=preconnect`) still makes WebKit resolve a host and open a connection to it, whatever the page policy says.
+  Chromium and native WebKit open none. Accepted by the owner and documented (DECISIONS 2026-12-01): the Tauri app is
+  to be removed and Perch will be one native desktop app and one native mobile app, so the WebKit web clients are not
+  where this has to be sealed. Native stays fully sealed.
+- Memory: Mermaid's tiny build ships (owner, 2026-12-01: no mindmap or architecture diagrams, no math in labels; the
+  agent guide says so). Measured natively after the swap and main's merge (release, window hidden, client plus WebKit
+  helpers over idle; budget +100 MB): Chart.js +57.1 MB, KaTeX +48.5, Mermaid +80.8, all three +122.5 (before:
+  Mermaid +106.6, all three +148.2). Open: a page that uses all three libraries at once is still about 22 MB over
+  while it is open. Figures and method: `docs/evidence/security-gates-2026-11.md`.
+- Theme on Chromium web clients: Chromium gives a page's frame the browser's own `prefers-color-scheme`, not the
+  app's, so there the page follows the browser's scheme (WebKit and native follow the app's, and its changes).

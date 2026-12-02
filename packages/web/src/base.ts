@@ -52,6 +52,11 @@ export function getVisualUrl(id: string): string {
   return `${window.location.origin}${getBasePath()}visual?id=${encodeURIComponent(id)}`;
 }
 
+/** `GET {base}visual/<id>`: a page an agent showed, at an address of its own (a frame policy can name it exactly). */
+export function getVisualPageUrl(id: string): string {
+  return `${window.location.origin}${getBasePath()}visual/${encodeURIComponent(id)}`;
+}
+
 /** `GET {base}diagram?lang=&theme=&source=`: a Mermaid diagram or a display formula, drawn by the core as a path-only SVG
  * for the light or dark side of the theme (capability `chat.diagrams.v1`). */
 export function getDiagramUrl(lang: string, theme: "light" | "dark", source: string): string {

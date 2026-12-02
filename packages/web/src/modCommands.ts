@@ -1,4 +1,5 @@
 import { placeFloat, resetLayoutState, resizeNode, showStackChild, toggleNode } from "./layoutState";
+import { openVisual } from "./visualTabs";
 import { cloneMod, currentMods, openMod, setLayout } from "./mods";
 import { bindKey, inAgentOrder, runCommand, setKeptTerminalsSource, setPanesSource, setTerminalReader } from "./modApp";
 import { keptTerminals } from "./terminalKeeper";
@@ -271,6 +272,12 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
   "mod.clone": { description: "Copy a mod (or an example) as <name>-copy or `as`", args: "{name, as?}", run: clone(false) },
   "key.bind": { description: "Set the key of a command (keys null: back to its default, \"\": none)", args: "{command, keys}", run: (args) => { const { command, keys } = (args ?? {}) as { command?: unknown; keys?: unknown }; if (typeof command !== "string" || !(keys === null || typeof keys === "string")) throw new Error("key.bind needs {command: <id>, keys: \"cmd+shift+y\" | \"\" | null}."); bindKey(command, keys); } },
   "mod.open": { description: "Show a mod's overlay", args: "{name}", run: (args) => openMod(word(args, "name") ?? needsId(args)) },
+  "visual.open": { description: "Open a page an agent showed in the chat (perch show) beside that chat; on a phone, over the screen", args: "{workspaceId, id, title?, sessionId?}", run: (args) => {
+    const workspaceId = word(args, "workspaceId");
+    const id = word(args, "id");
+    if (!workspaceId || !id) throw new Error("visual.open needs {workspaceId, id}.");
+    openVisual({ workspaceId, id, title: word(args, "title"), sessionId: word(args, "sessionId") });
+  } },
   "app.theme": { description: "Choose a theme by name", args: "{name}", run: (args) => usePerchStore.getState().updateSettings({ theme: word(args, "name") ?? "" }) },
   "app.zoom_in": { description: "Zoom in", args: "{}", run: () => zoomIn() },
   "app.zoom_out": { description: "Zoom out", args: "{}", run: () => zoomOut() },

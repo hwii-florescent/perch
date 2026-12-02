@@ -1599,7 +1599,7 @@ pub struct NativeUiSnapshot {
     pub subagents: Vec<NativeUiSubagent>,
 }
 
-/// A picture or SVG an agent put into its conversation with `perch show` (`crate::visuals`, capability
+/// A picture, SVG or HTML page an agent put into its conversation with `perch show` (`crate::visuals`, capability
 /// `chat.visuals.v1`), drawn after the block named in `after`; empty: after the last block. A client fetches the
 /// copy the core kept from `GET visual?id=`, draws only the kinds it knows and shows any other as a quiet row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1607,7 +1607,8 @@ pub struct NativeUiSnapshot {
 pub struct NativeUiVisual {
     pub id: String,
     pub after: String,
-    /// `picture` (PNG, JPEG, GIF or WebP) or `svg`.
+    /// `picture` (PNG, JPEG, GIF or WebP), `svg`, or `html` (a page, drawn as a card that opens it sandboxed; its
+    /// copy is served under `crate::visuals::HTML_CSP`).
     pub kind: String,
     /// Plain text; any control or formatting character is written out.
     pub title: String,

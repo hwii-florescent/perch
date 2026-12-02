@@ -81,9 +81,10 @@ pub const COMMANDS: &str = "
                           focus. Only files of your own Workspace; a path outside it (or a
                           symlink out) is refused. Nothing is edited or saved.
   perch show <path> [--title <text>]
-                          Put a picture into this conversation, where the person reads your
-                          reply (Chat view): a PNG, JPEG, GIF or WebP up to 10 MiB, or an SVG up
-                          to 2 MiB that names no files (embed pictures as data: URLs). The
+                          Put a picture or a page into this conversation, where the person reads
+                          your reply (Chat view): a PNG, JPEG, GIF or WebP up to 10 MiB, an SVG up
+                          to 2 MiB that names no files (embed pictures as data: URLs), or an HTML
+                          page up to 512 KiB that loads nothing (`perch guide showing`). The
                           type is read from the bytes. The file must be in your Workspace or
                           your run's notes folder. Perch keeps a copy, so changing the file
                           later changes nothing shown. A title is up to 120 characters of
@@ -524,6 +525,17 @@ Showing results
   plotting library, graphviz, a headless browser), save a throwaway one in your run's notes
   folder, then `perch show <file> --title \"...\"`: the chat draws it after the step that ran
   the command. Say in words what it shows too; the terminal view does not draw pictures.
+  For something to explore (a chart to hover, a table to sort), write one HTML page instead
+  (UTF-8, starting with <!doctype html>): the chat shows it as a card the person opens beside
+  the chat. Its scripts run sandboxed with no network, files or storage, so put everything in
+  the page: inline <script> and <style>, pictures as data: URLs, and Perch's own libraries as
+  <script src=\"perch:chart.js\"></script> (Chart.js), perch:mermaid.js (Mermaid, without
+  mindmap or architecture diagrams and without math in labels) or perch:katex.js (KaTeX, its
+  styles included). Any other script or stylesheet address is refused. Follow the person's
+  theme with var(--background, #fff), var(--foreground, #222), --surface, --border, --muted,
+  --accent and --font-sans, each with a fallback. Fill the width and size to the content (no
+  100vh). Links open in the person's browser when pressed; forms,
+  popups and leaving the page do nothing.
 ";
 
 /// The rules.

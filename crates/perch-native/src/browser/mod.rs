@@ -25,6 +25,7 @@ pub mod shelf;
 pub mod slot;
 #[cfg(target_os = "macos")]
 pub mod view;
+pub mod visual;
 #[cfg(target_os = "macos")]
 mod webkit;
 
@@ -47,7 +48,7 @@ pub struct Frame {
 
 impl Frame {
     /// Too small to show (the web's `r.width < 2 || r.height < 2`).
-    fn tiny(&self) -> bool {
+    pub(crate) fn tiny(&self) -> bool {
         self.width < 2. || self.height < 2.
     }
 }

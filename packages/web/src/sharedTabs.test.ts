@@ -124,9 +124,10 @@ describe("shared tabs", () => {
     expect(takeClosedTab(() => true)).toMatchObject({ path: "src/y.rs" });
   });
 
-  it("keeps a mod tab and a terminal's tab on this device", () => {
+  it("keeps a mod tab, an agent's page and a terminal's tab on this device", () => {
     expect(shareable("w1", fileX)).toBe(true);
     expect(shareable("w1", "w1\n\0mod\nnotes:1")).toBe(false);
+    expect(shareable("w1", "w1\n\0visual\nv1")).toBe(false);
     expect(shareable("w1", "term:a:L3RtcA\nx")).toBe(false);
     const local = { strip: ["a", "w1\n\0mod\nnotes:1", fileX], sets: [] };
     const remote = { strip: ["a", fileY], sets: [] };

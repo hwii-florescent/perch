@@ -6,9 +6,18 @@
 //! reads only files, through usvg). A copy is taken at show time under `<data dir>/visuals/<session>/<id>` with its
 //! SHA-256, so what the person sees is what the agent showed, and is served only if it still matches.
 //!
-//! Caps: a picture [`crate::uploads::MAX_PICTURE_BYTES`], an SVG [`MAX_SVG_BYTES`], a title [`MAX_TITLE_CHARS`],
-//! and per session [`MAX_PER_SESSION`] visuals or [`MAX_SESSION_BYTES`] (`db/visuals.rs` checks them as it
-//! records). Deleting the session deletes its rows and its folder (`HistoryDb::delete_session`).
+//! Caps: a picture [`crate::uploads::MAX_PICTURE_BYTES`], an SVG [`MAX_SVG_BYTES`], an HTML page [`MAX_HTML_BYTES`],
+//! a title [`MAX_TITLE_CHARS`], and per session [`MAX_PER_SESSION`] visuals or [`MAX_SESSION_BYTES`]
+//! (`db/visuals.rs` checks them as it records). Deleting the session deletes its rows and its folder
+//! (`HistoryDb::delete_session`).
+//!
+//! An HTML page (kind `html`, DECISIONS 2026-12-01) is UTF-8 text that starts `<!doctype html>` or `<html>`. It runs
+//! only where a client opens it, in an opaque-origin sandbox with no network: [`HTML_CSP`], sent as a header by the
+//! core (`server/visuals.rs`), never by the page. What a client is served is [`served_page`]: the page with Perch's
+//! [bootstrap](BOOTSTRAP) put before its markup (after any doctype), the same bytes for every client, and each
+//! `<script src="perch:<name>"></script>` replaced by Perch's own copy of that library ([`LIBRARIES`]), since a page
+//! fetches nothing. A page that loads a script or stylesheet from anywhere else is refused when it is shown, with a
+//! reason the agent can act on.
 
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -25,6 +34,92 @@ pub const MAX_PER_SESSION: u32 = 100;
 pub const MAX_SESSION_BYTES: u64 = 200 * 1024 * 1024;
 /// The most pixels a picture may have (4096 × 4096): what a client decodes at once, at 4 bytes a pixel.
 pub const MAX_PIXELS: u64 = 4096 * 4096;
+/// The largest HTML page shown (Orca's `NATIVE_CHAT_VISUAL_MAX_BYTES`): its own markup, scripts and data. Perch's
+/// libraries, which the page names, are not counted.
+pub const MAX_HTML_BYTES: u64 = 512 * 1024;
+
+/// What a client shows in a page's place when the page is gone (its session deleted, say).
+pub const MISSING_PAGE: &str =
+    "<!doctype html><p style=\"font:13px -apple-system,system-ui,sans-serif;color:#888;\
+text-align:center\">This page is no longer available.</p>";
+
+/// What an HTML page may do, as the core sends it with the page: its own inline scripts and styles in an opaque-origin
+/// sandbox (scripts only: no forms, popups, top navigation or same-origin access), pictures and fonts only from
+/// `data:` or `blob:`, and no network at all (`webrtc 'block'` where a browser knows it; the [bootstrap](BOOTSTRAP)
+/// takes WebRTC away where it does not, and the native view turns it off). Framed only by Perch's own page.
+pub const HTML_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; \
+style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src 'none'; connect-src 'none'; frame-src 'none'; \
+child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; \
+webrtc 'block'; frame-ancestors 'self'";
+
+/// Perch's bootstrap, before a page's own markup: the policy again, as a `<meta>` (for a client that frames a `blob:`
+/// copy, the phone through the relay, where no header arrives; a meta policy only adds to a header's, and cannot carry
+/// `sandbox` or `frame-ancestors`, so the client's frame sets the sandbox), Perch's theme as CSS variables (dark,
+/// and light where the client's frame asks for a light colour scheme), and a script that reports the page's height
+/// (`{perch: "size", height}`) and asks for a pressed https link to another host to be opened (`{perch: "link",
+/// href}`), to the client's frame (`top.postMessage`) or the native view (`window.ipc`). Any other link does nothing:
+/// a page never navigates. The client trusts neither message: it clamps the height and opens a link only after a press,
+/// once. Before any byte of the page, the script also takes WebRTC's constructors out of the page's window for good
+/// (no policy governs WebRTC: neither browser knows `webrtc 'block'` yet), and removes every frame, object or embed
+/// the page adds, in its document or in any shadow root it attaches, before the frame can load (a `srcdoc` frame is a
+/// fresh window with constructors of its own, which no frame policy stops). Its watch uses the DOM's methods as they
+/// were before the page ran; the parsers that would attach a shadow root it cannot see (`document.write`,
+/// `setHTMLUnsafe` and the like) are gone, and [`served_page`] unspells the page's own declarative ones. DNS
+/// prefetching is off.
+pub const BOOTSTRAP: &str = concat!(
+    r#"<meta http-equiv="Content-Security-Policy" content=""#,
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; \
+media-src 'none'; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; \
+manifest-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'",
+    r#""><meta http-equiv="x-dns-prefetch-control" content="off">"#,
+    "<style>:root{--background:#161616;--surface:#262626;--surface-2:#333333;--border:#3a3a3a;--foreground:#d8d8d8;\
+--muted:#9b9b9b;--accent:#c8c8c8;--red:#df8c8c;--green:#7fb685;--yellow:#d3b46a;--blue:#7aa2d7;--mauve:#a993c9;\
+--teal:#7fb8b8;--peach:#d39a6a;--font-sans:-apple-system,BlinkMacSystemFont,\"Segoe UI\",system-ui,sans-serif;\
+--font-mono:ui-monospace,SFMono-Regular,\"SF Mono\",Menlo,Consolas,monospace}\
+@media (prefers-color-scheme:light){:root{--background:#ffffff;--surface:#f3f3f3;--surface-2:#e8e8e8;\
+--border:#d4d4d4;--foreground:#1f1f1f;--muted:#666666;--accent:#3d6fb6;--red:#b3261e;--green:#2e7d32;\
+--yellow:#8a6d00;--blue:#1f5fbf;--mauve:#7b4fa8;--teal:#00796b;--peach:#b5541b}}</style>",
+    "<script>(()=>{\"use strict\";\
+for(const k of[\"RTCPeerConnection\",\"webkitRTCPeerConnection\",\"mozRTCPeerConnection\",\"RTCDataChannel\",\
+\"RTCRtpSender\",\"RTCRtpReceiver\",\"RTCRtpTransceiver\",\"RTCIceCandidate\",\"RTCIceTransport\",\"RTCDtlsTransport\",\
+\"RTCSctpTransport\",\"RTCSessionDescription\",\"RTCCertificate\",\"RTCDTMFSender\",\"RTCRtpScriptTransform\",\
+\"RTCEncodedAudioFrame\",\"RTCEncodedVideoFrame\"])\
+try{Object.defineProperty(window,k,{value:undefined,writable:false,enumerable:false,configurable:false})}catch(e){}\
+const get=(p,k)=>Object.getOwnPropertyDescriptor(p,k).get,ap=Reflect.apply,blank=()=>Object.create(null),\
+added=get(MutationRecord.prototype,\"addedNodes\"),len=get(NodeList.prototype,\"length\"),item=NodeList.prototype.item,\
+typ=get(Node.prototype,\"nodeType\"),nm=get(Node.prototype,\"nodeName\"),rm=Element.prototype.remove,\
+qsa=Element.prototype.querySelectorAll,watch=MutationObserver.prototype.observe,shadow=Element.prototype.attachShadow;\
+const drop=(n)=>{if(ap(typ,n,[])!==1)return;const m=ap(nm,n,[]);\
+if(m===\"IFRAME\"||m===\"FRAME\"||m===\"OBJECT\"||m===\"EMBED\")return ap(rm,n,[]);\
+const l=ap(qsa,n,[\"iframe,frame,object,embed\"]);for(let i=ap(len,l,[])-1;i>=0;i--)ap(rm,ap(item,l,[i]),[])};\
+const all=blank();all.childList=true;all.subtree=true;\
+const frames=new MutationObserver((rs)=>{for(let i=0;i<rs.length;i++){const a=ap(added,rs[i],[]);\
+for(let j=0;j<ap(len,a,[]);j++)drop(ap(item,a,[j]))}});ap(watch,frames,[document,all]);\
+Object.defineProperty(Element.prototype,\"attachShadow\",{value:function attachShadow(o){const i=blank();\
+i.mode=o&&o.mode;i.delegatesFocus=!!(o&&o.delegatesFocus);i.slotAssignment=o&&o.slotAssignment;\
+const s=ap(shadow,this,[i]);ap(watch,frames,[s,all]);return s},writable:false,enumerable:true,configurable:false});\
+for(const[p,k]of[[Element.prototype,\"setHTMLUnsafe\"],[Element.prototype,\"setHTML\"],[ShadowRoot.prototype,\"setHTMLUnsafe\"],\
+[ShadowRoot.prototype,\"setHTML\"],[Document,\"parseHTMLUnsafe\"],[Document,\"parseHTML\"],[Document.prototype,\"write\"],\
+[Document.prototype,\"writeln\"],[URL,\"createObjectURL\"]])delete p[k];\
+const post=(m)=>{try{const ipc=window.ipc;if(ipc&&typeof ipc.postMessage===\"function\")\
+ipc.postMessage(JSON.stringify(m));else if(window.top!==window)window.top.postMessage(m,\"*\")}catch(e){}};\
+let last=0;const size=()=>{const h=Math.ceil(document.documentElement.scrollHeight);\
+if(h!==last){last=h;post({perch:\"size\",height:h})}};\
+try{new ResizeObserver(size).observe(document.documentElement)}catch(e){}\
+addEventListener(\"load\",size);\
+addEventListener(\"click\",(e)=>{if(e.button!==0)return;\
+const a=e.composedPath().find((n)=>n instanceof Element&&n.matches(\"a[*|href],area[href]\"));if(!a)return;let u;\
+try{u=new URL(a.getAttribute(\"href\")??a.getAttributeNS(\"http://www.w3.org/1999/xlink\",\"href\"),document.baseURI)}catch(x){return}\
+const here=u.href.split(\"#\")[0]===location.href.split(\"#\")[0];if(here&&u.hash)return;e.preventDefault();\
+if(!here&&u.host!==location.host&&u.protocol===\"https:\")\
+post({perch:\"link\",href:u.href})},true)})();</script>",
+);
+
+/// Perch's libraries a page may name, `<script src="perch:<name>"></script>`, each put in its place when the page is
+/// served: Chart.js, Mermaid (its tiny build: no mindmap or architecture diagrams, no math in labels, so a page that
+/// uses it stays within the memory budget) and KaTeX (with its auto-render and its stylesheet, fonts inline). Versions and licences:
+/// `assets/visual-libs/` (`scripts/vendor-visual-libs.mjs` refreshes them).
+pub const LIBRARIES: [&str; 3] = ["chart.js", "mermaid.js", "katex.js"];
 
 /// What the bytes are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +173,9 @@ pub fn sniff(bytes: &[u8]) -> Result<Sniffed, String> {
         let riff = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or_default()) as usize;
         return picture("image/webp", webp_size(bytes), riff + 8 <= bytes.len());
     }
+    if let Some(page) = html(bytes) {
+        return page;
+    }
     let size = svg(bytes)?;
     Ok(Sniffed {
         kind: "svg",
@@ -88,7 +186,257 @@ pub fn sniff(bytes: &[u8]) -> Result<Sniffed, String> {
 }
 
 const NOT_SHOWN: &str =
-    "only PNG, JPEG, GIF, WebP and SVG pictures can be shown; make the chart as one of those";
+    "only PNG, JPEG, GIF, WebP and SVG pictures, and HTML pages that start with <!doctype html>, \
+can be shown; make the chart as one of those";
+
+/// The UTF-8 text of `bytes` with no byte order mark, if it is that.
+fn utf8(bytes: &[u8]) -> Option<&str> {
+    std::str::from_utf8(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)).ok()
+}
+
+/// `text` past leading white space and comments.
+fn past_comments(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start();
+        match text
+            .strip_prefix("<!--")
+            .and_then(|after| after.split_once("-->"))
+        {
+            Some((_, after)) => text = after,
+            None => return text,
+        }
+    }
+}
+
+/// Whether `text` starts with `word` in any case, followed by white space, `>` or `/`.
+fn opens(text: &str, word: &str) -> bool {
+    text.get(..word.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(word))
+        && text[word.len()..].starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+}
+
+/// An HTML page's kind, or why it cannot be shown; None for bytes that are no HTML page.
+fn html(bytes: &[u8]) -> Option<Result<Sniffed, String>> {
+    let head = &bytes[..bytes.len().min(MAX_HTML_BYTES as usize)];
+    // The start decides (a page's worth, which may end inside a character): `<!doctype html` or `<html` after comments,
+    // however long they are.
+    let start = String::from_utf8_lossy(head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head));
+    let start = past_comments(&start);
+    if !opens(start, "<!doctype html") && !opens(start, "<html") {
+        return None;
+    }
+    if bytes.len() as u64 > MAX_HTML_BYTES {
+        return Some(Err(format!(
+            "an HTML page is limited to {} KiB of its own; inline only small data, and name Perch's own libraries \
+(<script src=\"perch:chart.js\"></script>, perch:mermaid.js, perch:katex.js) instead of copying them in",
+            MAX_HTML_BYTES / 1024
+        )));
+    }
+    let Some(text) = utf8(bytes) else {
+        return Some(Err("an HTML page must be UTF-8 text".into()));
+    };
+    Some(loads_nothing(text).map(|()| Sniffed {
+        kind: "html",
+        mime: "text/html; charset=utf-8",
+        width: None,
+        height: None,
+    }))
+}
+
+/// What is not markup, as a browser reads it: an HTML comment, or the text of an inline script, a style, a textarea
+/// or a title (a tag written there, `"<!--"` in a script, is not the page's).
+const NOT_MARKUP: &str = r#"(<!--(?:-?>|.*?--!?>)|<script\b[^>]*>.*?</script[\s/>]|<style\b[^>]*>.*?</style[\s/>]|<textarea\b[^>]*>.*?</textarea[\s/>]|<title\b[^>]*>.*?</title[\s/>])"#;
+
+/// A character of a tag, a quoted value (which may hold a `>`) taken whole when it closes.
+const TAG: &str = r#"(?:"[^"]*"|'[^']*'|[^>])"#;
+
+/// `<script src=...>` (or an SVG script's `href` or `xlink:href`), with the address and whether the tag is a whole
+/// `<script src="..."></script>` with nothing else in it (the one form Perch replaces); or what is
+/// [not markup](NOT_MARKUP) (group 5).
+/// ponytail: these scanners are regular expressions over the text, not an HTML tokenizer. A tag they misread is still
+/// held by the page policy (no network), so a miss costs only the agent's reason; a tokenizer is the upgrade if one
+/// misreads pages in practice.
+fn script_sources() -> &'static regex::Regex {
+    static SOURCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    SOURCES.get_or_init(|| {
+        regex::Regex::new(&format!(
+            r#"(?is)<script\b{TAG}*?[\s/](?:src|(?:xlink:)?href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)){TAG}*>(\s*</script\s*>)?|{NOT_MARKUP}"#
+        ))
+        .expect("a valid pattern")
+    })
+}
+
+/// A tag's `rel` value, if it has one.
+fn rel_value(tag: &str) -> Option<&str> {
+    static REL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let rel = REL.get_or_init(|| {
+        regex::Regex::new(r#"(?is)[\s/]rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
+            .expect("a valid pattern")
+    });
+    let found = rel.captures(tag)?;
+    found
+        .iter()
+        .skip(1)
+        .flatten()
+        .next()
+        .map(|value| value.as_str())
+}
+
+/// `<link ... href=...>` of a stylesheet, with its address; or what is [not markup](NOT_MARKUP) (group 4).
+fn stylesheets() -> &'static regex::Regex {
+    static SHEETS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    SHEETS.get_or_init(|| {
+        regex::Regex::new(&format!(
+            r#"(?is)<link\b{TAG}*?[\s/]href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)){TAG}*>|{NOT_MARKUP}"#
+        ))
+        .expect("a valid pattern")
+    })
+}
+
+fn address<'a>(found: &regex::Captures<'a>) -> &'a str {
+    (1..=3)
+        .find_map(|at| found.get(at))
+        .map_or("", |m| m.as_str())
+        .trim()
+}
+
+/// Whether a page names only what it can have: Perch's libraries by name, and no script or stylesheet from anywhere
+/// else, since a page reaches no network. An actionable reason otherwise.
+fn loads_nothing(text: &str) -> Result<(), String> {
+    let offline = "a page shown in the chat has no network: put the script or stylesheet inline, or name one of \
+Perch's libraries, <script src=\"perch:chart.js\"></script> (or perch:mermaid.js, perch:katex.js)";
+    for found in script_sources().captures_iter(text) {
+        if found.get(5).is_some() {
+            continue; // not markup
+        }
+        let src = address(&found);
+        let shown: String = src.chars().take(80).collect();
+        match src.strip_prefix("perch:") {
+            Some(name) if !LIBRARIES.contains(&name) => {
+                return Err(format!(
+                    "{shown:?} is not one of Perch's libraries; they are {}",
+                    LIBRARIES.map(|name| format!("perch:{name}")).join(", ")
+                ))
+            }
+            Some(_) if found.get(4).is_none() => {
+                return Err(format!(
+                    "write Perch's library as <script src={shown:?}></script>, with nothing else in the tag"
+                ))
+            }
+            Some(_) => {}
+            None => return Err(format!("this page loads the script {shown:?}; {offline}")),
+        }
+    }
+    for found in stylesheets().captures_iter(text) {
+        if found.get(4).is_some() {
+            continue; // not markup
+        }
+        let tag = found.get(0).map_or("", |m| m.as_str()).to_ascii_lowercase();
+        let sheet = rel_value(&tag).is_some_and(|rel| {
+            rel.split_ascii_whitespace()
+                .any(|kind| kind == "stylesheet")
+        });
+        if sheet && !address(&found).to_ascii_lowercase().starts_with("data:") {
+            let shown: String = address(&found).chars().take(80).collect();
+            return Err(format!(
+                "this page loads the stylesheet {shown:?}; {offline}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Library `name`'s text, inflated once from the copy built into the core.
+fn library(name: &str) -> Option<&'static str> {
+    use std::sync::OnceLock;
+    fn inflate(cell: &'static OnceLock<String>, gzipped: &[u8]) -> &'static str {
+        cell.get_or_init(|| {
+            let mut text = String::new();
+            flate2::read::GzDecoder::new(gzipped)
+                .read_to_string(&mut text)
+                .expect("a library built into the core inflates");
+            text
+        })
+    }
+    static CHART: OnceLock<String> = OnceLock::new();
+    static MERMAID: OnceLock<String> = OnceLock::new();
+    static KATEX: OnceLock<String> = OnceLock::new();
+    static KATEX_CSS: OnceLock<String> = OnceLock::new();
+    Some(match name {
+        "chart.js" => inflate(&CHART, include_bytes!("../assets/visual-libs/chart.js.gz")),
+        "mermaid.js" => inflate(
+            &MERMAID,
+            include_bytes!("../assets/visual-libs/mermaid.js.gz"),
+        ),
+        "katex.js" => inflate(&KATEX, include_bytes!("../assets/visual-libs/katex.js.gz")),
+        "katex.css" => inflate(
+            &KATEX_CSS,
+            include_bytes!("../assets/visual-libs/katex.css.gz"),
+        ),
+        _ => return None,
+    })
+}
+
+/// What a client is served for HTML page `page` (as kept): a doctype and Perch's [`BOOTSTRAP`] before anything of the
+/// page's (its policy then holds from the first byte the browser parses, however the page opens: an `<!-->` comment
+/// ends where a browser ends it, not where a scan of ours would), then the page with each
+/// `<script src="perch:<name>"></script>` replaced by that library. Each library goes in once, so a page that names
+/// one again and again is served at most its own size and the libraries' once; a later tag is an empty script. A
+/// doctype of the page's own, now after the bootstrap, is ignored, and a page without one is in standards mode too.
+pub fn served_page(page: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(page.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(page));
+    let text = unspelled(&text);
+    let mut inlined = std::collections::HashSet::new();
+    let markup = script_sources().replace_all(&text, |found: &regex::Captures| {
+        let whole = found.get(0).map_or("", |m| m.as_str()).to_string();
+        // A comment or a script's text stays as it is: a tag in it is not the page's, and its library goes where the
+        // page names it.
+        let Some(name) = address(found)
+            .strip_prefix("perch:")
+            .filter(|_| found.get(5).is_none())
+        else {
+            return whole;
+        };
+        match (found.get(4), library(name)) {
+            (Some(_), Some(_)) if !inlined.insert(name.to_string()) => "<script></script>".into(),
+            (Some(_), Some(code)) if name == "katex.js" => format!(
+                "<style>{}</style><script>{code}</script>",
+                library("katex.css").unwrap_or_default()
+            ),
+            (Some(_), Some(code)) => format!("<script>{code}</script>"),
+            _ => whole,
+        }
+    });
+    ["<!DOCTYPE html>", BOOTSTRAP, &markup]
+        .concat()
+        .into_bytes()
+}
+
+/// `page` with an invisible mark (U+200C, zero-width non-joiner) inside each word that would hide markup from the
+/// bootstrap's watch or reach the network: a declarative shadow root's `shadowrootmode` (an attribute name, which no
+/// character reference can spell, so the page's markup attaches none), and the connection hints `preconnect` and
+/// `dns-prefetch`, which WebKit acts on whatever the page policy says. The mark may stand inside a script's name, so
+/// `const shadowRootMode` stays one name (the same everywhere in the page) and the page's scripts still run; only a
+/// DOM property of that name reads as unset. The libraries go in after, as they are.
+/// ponytail: a scan of the whole text, not an HTML tokenizer (a script's foreign-content markup would slip past one
+/// that skipped scripts). The hints are only the plain spelling a page means no harm by: one spelt with a character
+/// reference, or built by a script, still connects on WebKit's web clients (accepted, DECISIONS 2026-12-01); the
+/// native views turn WebKit's hints off instead.
+fn unspelled(page: &str) -> std::borrow::Cow<'_, str> {
+    static WORDS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let words = WORDS.get_or_init(|| {
+        regex::Regex::new(r"(?i-u)shadowrootmode|preconnect|dns-prefetch").expect("a valid pattern")
+    });
+    words.replace_all(page, |found: &regex::Captures| {
+        let word = &found[0];
+        let cut = match word.len() {
+            14 => 10,
+            10 => 3,
+            _ => 7,
+        };
+        format!("{}\u{200C}{}", &word[..cut], &word[cut..])
+    })
+}
 
 /// An SVG document's natural size, if its root says one; an error for anything that is not a whole SVG document or
 /// that names something outside itself.
@@ -476,10 +824,19 @@ mod tests {
             Some(64)
         );
 
-        // HTML named .svg or .png, text, a renamed page with an svg inside: the bytes decide, and they are no picture.
+        // HTML named .svg or .png is a page, never a picture: the bytes decide.
         for bytes in [
             &b"<!doctype html><html><svg></svg></html>"[..],
-            b"<html><body>hi</body></html>",
+            b"\xEF\xBB\xBF <!-- made --> <HTML lang=en><body>hi</body></html>",
+        ] {
+            let page = sniff(bytes).unwrap();
+            assert_eq!((page.kind, page.mime), ("html", "text/html; charset=utf-8"));
+        }
+        // Text, markup that is no whole page, an svg-looking name: none is shown.
+        for bytes in [
+            &b"<body>hi</body>"[..],
+            b"<htmlx>",
+            b"<!doctype htmlx>",
             b"<svgx/>",
             b"hello",
             b"",
@@ -600,6 +957,313 @@ mod tests {
             title(None, &"n".repeat(200)).unwrap().chars().count(),
             MAX_TITLE_CHARS
         );
+    }
+
+    /// A page of `len` bytes.
+    fn page_of(len: usize) -> Vec<u8> {
+        let mut page = b"<!doctype html><p>".to_vec();
+        page.resize(len, b'x');
+        page
+    }
+
+    #[test]
+    fn refuses_html_over_512_kib() {
+        assert_eq!(
+            sniff(&page_of(MAX_HTML_BYTES as usize)).unwrap().kind,
+            "html"
+        );
+        let error = sniff(&page_of(MAX_HTML_BYTES as usize + 1)).unwrap_err();
+        assert!(
+            error.contains("512 KiB") && error.contains("perch:chart.js"),
+            "{error}"
+        );
+        let error = sniff(b"<!doctype html><p>\xff\xfe</p>").unwrap_err();
+        assert!(error.contains("UTF-8"), "{error}");
+    }
+
+    #[test]
+    fn puts_the_bootstrap_before_the_page_and_keeps_its_doctype() {
+        let served = |page: &str| String::from_utf8(served_page(page.as_bytes())).unwrap();
+        let page = "<!-- a chart -->\n<!DOCTYPE html>\n<html lang=\"en\"><head><title>t</title></head><body>hi</body></html>";
+        assert_eq!(served(page), format!("<!DOCTYPE html>{BOOTSTRAP}{page}"));
+        // No doctype: the same; a byte order mark is dropped (the header names UTF-8).
+        assert_eq!(
+            served("\u{FEFF}<html><p>x</p></html>"),
+            format!("<!DOCTYPE html>{BOOTSTRAP}<html><p>x</p></html>")
+        );
+        // A comment a browser ends early (`<!-->`, `--!>`) leaves nothing of the page before the policy, so a copy served
+        // without the header (the relay's `blob:`) has it before its first tag.
+        for page in [
+            "<!--><img src=\"http://127.0.0.1:9/x\">--><!doctype html><p>x</p>",
+            "<!-- a --!><img src=\"http://127.0.0.1:9/x\"> -->\n<html><p>x</p></html>",
+        ] {
+            let out = served(page);
+            assert!(
+                out.starts_with(&format!("<!DOCTYPE html>{BOOTSTRAP}")),
+                "{out}"
+            );
+            assert_eq!(
+                out.find("<img"),
+                Some("<!DOCTYPE html>".len() + BOOTSTRAP.len() + page.find("<img").unwrap())
+            );
+        }
+        // The page's markup cannot come before the policy: it starts the document.
+        assert!(BOOTSTRAP.starts_with("<meta http-equiv=\"Content-Security-Policy\""));
+        // The meta policy is the header's, less what only a header can say.
+        let meta = HTML_CSP
+            .strip_prefix("sandbox allow-scripts; ")
+            .and_then(|rest| rest.strip_suffix("; frame-ancestors 'self'"))
+            .unwrap();
+        assert!(
+            BOOTSTRAP.contains(&format!("content=\"{meta}\">")),
+            "{BOOTSTRAP}"
+        );
+        for word in [
+            "connect-src 'none'",
+            "form-action 'none'",
+            "default-src 'none'",
+        ] {
+            assert!(HTML_CSP.contains(word));
+        }
+        assert!(!HTML_CSP.contains("allow-same-origin") && !HTML_CSP.contains("allow-forms"));
+        // Theme variables, the size report and link requests, and nothing that navigates.
+        for word in [
+            "--background:",
+            "--foreground:",
+            "prefers-color-scheme:light",
+            "perch:\"size\"",
+            "perch:\"link\"",
+            "window.ipc",
+            // Links of any kind, before a handler of the page's can stop the click and let the frame navigate.
+            "a[*|href],area[href]",
+            // In the page's shadow roots too, and an SVG link's `xlink:href` (as Mermaid writes them).
+            "e.composedPath().find(",
+            "a.getAttributeNS(\"http://www.w3.org/1999/xlink\",\"href\")",
+            // No `blob:` address of the page's own, which a relayed copy's frame may load.
+            "[URL,\"createObjectURL\"]",
+            "},true)",
+            // A link to this page (`#`, `""`) or another of its host's is never asked for; only another host's is.
+            "if(here&&u.hash)return",
+            "if(!here&&u.host!==location.host&&u.protocol===\"https:\")",
+            // No WebRTC for the page, for good, and no DNS prefetching.
+            "Object.defineProperty(window,k,{value:undefined,writable:false,enumerable:false,configurable:false})",
+            "\"RTCPeerConnection\",\"webkitRTCPeerConnection\"",
+            "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">",
+            // Every frame the page adds goes before it loads, in a shadow root too; no parser that would hide one.
+            "if(m===\"IFRAME\"||m===\"FRAME\"||m===\"OBJECT\"||m===\"EMBED\")return ap(rm,n,[])",
+            "ap(watch,frames,[document,all])",
+            "const s=ap(shadow,this,[i]);ap(watch,frames,[s,all]);return s",
+            "[Document.prototype,\"write\"]",
+            "[Element.prototype,\"setHTMLUnsafe\"]",
+        ] {
+            assert!(BOOTSTRAP.contains(word), "{word}");
+        }
+    }
+
+    /// The web frames a relayed copy only if it starts as a page the core serves (`PAGE_START` in VisualFrame.tsx).
+    #[test]
+    fn the_web_knows_how_a_served_page_starts() {
+        let web = include_str!("../../../packages/web/src/views/nativeChat/VisualFrame.tsx");
+        let literal = web
+            .split("export const PAGE_START = ")
+            .nth(1)
+            .and_then(|rest| rest.split(";\n").next())
+            .expect("VisualFrame.tsx names PAGE_START");
+        let start: String = serde_json::from_str(literal).expect("a plain string");
+        assert!(start.contains("Content-Security-Policy"), "{start}");
+        let served = String::from_utf8(served_page(b"<p>x</p>")).unwrap();
+        assert!(served.starts_with(&start), "{served}");
+    }
+
+    /// A page's markup attaches no declarative shadow root (a tree the bootstrap's frame watch cannot see into) and
+    /// names no connection hint, however it cases them; the libraries keep their words.
+    #[test]
+    fn a_page_spells_no_shadow_root_or_connection_hint() {
+        let page = "<div><template ShadowRootMode=\"closed\"><iframe srcdoc=\"x\"></iframe></template></div>\
+<link rel=\"PreConnect\" href=\"https://fonts.example\"><link rel=dns-prefetch href=//x.example>\
+<script src=\"perch:mermaid.js\"></script><script>const shadowRootMode = 1; function onPreconnect() {}</script>";
+        let out = String::from_utf8(served_page(page.as_bytes())).unwrap();
+        for word in [
+            "<template ShadowRoot\u{200C}Mode=\"closed\">",
+            "rel=\"Pre\u{200C}Connect\"",
+            "rel=dns-pre\u{200C}fetch",
+            // A script's names keep working: the mark is a character a name may hold.
+            "const shadowRoot\u{200C}Mode = 1; function onPre\u{200C}connect() {}",
+        ] {
+            assert!(out.contains(word), "{word}");
+        }
+        let page_part = &out[out.find("<div>").unwrap()..];
+        let page_part = &page_part[..page_part.find("<script>").unwrap()];
+        assert!(!page_part.to_ascii_lowercase().contains("shadowrootmode"));
+        assert!(!page_part.to_ascii_lowercase().contains("preconnect"));
+        // Mermaid names the attribute in its own code, which goes in unchanged.
+        assert!(library("mermaid.js").unwrap().contains("shadowrootmode"));
+        assert!(out.contains(library("mermaid.js").unwrap()));
+    }
+
+    /// A tag in a comment is not the page's: neither refused nor given the library; the page's own tag is. A script
+    /// tag with `/` before `src` is a tag too, and a long comment before the doctype still opens a page.
+    #[test]
+    fn tags_in_comments_are_not_the_pages() {
+        let page = "<!doctype html><!-- <script src=\"perch:chart.js\"></script> <script src=\"https://cdn.example/x.js\"></script> -->\
+<script src=\"perch:chart.js\"></script><script>new Chart()</script>";
+        assert_eq!(sniff(page.as_bytes()).unwrap().kind, "html");
+        let out = String::from_utf8(served_page(page.as_bytes())).unwrap();
+        assert!(
+            out.contains("<!-- <script src=\"perch:chart.js\"></script>"),
+            "the comment is as it was"
+        );
+        assert!(out.ends_with(&format!(
+            "--><script>{}</script><script>new Chart()</script>",
+            library("chart.js").unwrap()
+        )));
+        // A comment a browser ends at once (`<!-->`) hides nothing after it.
+        let early = "<!doctype html><!--><script src=\"https://cdn.example/x.js\"></script>-->";
+        assert!(sniff(early.as_bytes())
+            .unwrap_err()
+            .contains("loads the script"));
+        let slash = "<!doctype html><script/src=\"https://cdn.example/x.js\"></script>";
+        assert!(sniff(slash.as_bytes())
+            .unwrap_err()
+            .contains("loads the script"));
+        // An inline script's text is not markup: `"<!--"` in it starts no comment, and a tag written in a string is
+        // neither refused nor given a library.
+        let scripted = "<!doctype html><script>const open = \"<!--\";</script><script src=\"perch:chart.js\"></script>\
+<script>const s = '<script src=\"https://cdn.example/x.js\">'; const l = '<link rel=stylesheet href=x.css>'; const shut = \"-->\";</script>";
+        assert_eq!(sniff(scripted.as_bytes()).unwrap().kind, "html");
+        let out = String::from_utf8(served_page(scripted.as_bytes())).unwrap();
+        assert!(out.contains(&format!(
+            "const open = \"<!--\";</script><script>{}</script>",
+            library("chart.js").unwrap()
+        )));
+        assert!(out.ends_with("const shut = \"-->\";</script>"));
+        let banner = format!(
+            "<!-- {} -->\n<!doctype html><p>x</p>",
+            "licence ".repeat(1000)
+        );
+        assert_eq!(sniff(banner.as_bytes()).unwrap().kind, "html");
+    }
+
+    /// A page names Mermaid (3 MB) ten thousand times within its 512 KiB: it is served the library once.
+    #[test]
+    fn a_library_named_again_and_again_is_served_once() {
+        let page = format!(
+            "<!doctype html>{}",
+            "<script src=\"perch:mermaid.js\"></script>".repeat(10_000)
+        );
+        assert!(page.len() as u64 <= MAX_HTML_BYTES);
+        assert_eq!(sniff(page.as_bytes()).unwrap().kind, "html");
+        let out = String::from_utf8(served_page(page.as_bytes())).unwrap();
+        let mermaid = library("mermaid.js").unwrap();
+        assert!(
+            out.len() < page.len() + BOOTSTRAP.len() + mermaid.len() + 64,
+            "{} bytes",
+            out.len()
+        );
+        assert_eq!(out.matches(mermaid).count(), 1);
+    }
+
+    #[test]
+    fn inlines_perch_libraries_and_refuses_other_scripts() {
+        let page = "<!doctype html><script src=\"perch:chart.js\"></script><SCRIPT src='perch:katex.js' ></SCRIPT>\
+<script>new Chart()</script>";
+        assert_eq!(sniff(page.as_bytes()).unwrap().kind, "html");
+        let out = String::from_utf8(served_page(page.as_bytes())).unwrap();
+        assert!(
+            !out.contains("perch:chart.js") && !out.contains("perch:katex.js"),
+            "the libraries replace their tags"
+        );
+        assert!(out.contains(library("chart.js").unwrap()));
+        assert!(out.contains(&format!(
+            "<style>{}</style><script>{}</script>",
+            library("katex.css").unwrap(),
+            library("katex.js").unwrap()
+        )));
+        assert!(out.ends_with("<script>new Chart()</script>"));
+        // A link that is not a stylesheet is not refused for naming the word.
+        for page in [
+            "<!doctype html><link rel=\"icon\" href=\"/stylesheets/icon.png\">",
+            "<!doctype html><link rel=icon title='stylesheet demo' href=x.png>",
+        ] {
+            assert_eq!(sniff(page.as_bytes()).unwrap().kind, "html", "{page}");
+        }
+        // A `>` in a quoted value does not end the tag.
+        let quoted = String::from_utf8(served_page(
+            b"<!doctype html><script data-x=\"1>0\" src=\"perch:chart.js\"></script>",
+        ))
+        .unwrap();
+        assert!(quoted.contains(library("chart.js").unwrap()));
+        for (page, words) in [
+            (
+                "<!doctype html><script src=\"https://cdn.jsdelivr.net/npm/chart.js\"></script>",
+                "no network",
+            ),
+            (
+                "<!doctype html><script data-x=1 src=//cdn.example/x.js></script>",
+                "no network",
+            ),
+            (
+                "<!doctype html><svg><script href=\"https://cdn.example/d3.js\"></script></svg>",
+                "no network",
+            ),
+            (
+                "<!doctype html><svg><script xlink:href='//cdn.example/d3.js'/></svg>",
+                "no network",
+            ),
+            (
+                "<!doctype html><script data-note=\"a>b\" src=\"https://cdn.example/chart.js\"></script>",
+                "no network",
+            ),
+            (
+                "<!doctype html><link title='a>b' rel=stylesheet href=https://cdn.example/k.css>",
+                "stylesheet",
+            ),
+            (
+                "<!doctype html><link rel=\"stylesheet\" href=\"https://cdn.example/k.css\">",
+                "stylesheet",
+            ),
+            (
+                "<!doctype html><script src=\"perch:d3.js\"></script>",
+                "not one of Perch's libraries",
+            ),
+            (
+                "<!doctype html><script src=\"perch:chart.js\">alert(1)</script>",
+                "nothing else in the tag",
+            ),
+        ] {
+            let error = sniff(page.as_bytes()).unwrap_err();
+            assert!(error.contains(words), "{page}: {error}");
+        }
+        // An icon or an inline stylesheet loads nothing to refuse; a data-src is no src.
+        for page in [
+            "<!doctype html><link rel=\"icon\" href=\"x.png\"><style>p{}</style>",
+            "<!doctype html><link rel=stylesheet href=\"data:text/css,p{}\">",
+            "<!doctype html><script data-src=\"https://x\">1</script>",
+        ] {
+            assert!(sniff(page.as_bytes()).is_ok(), "{page}");
+        }
+    }
+
+    /// Each library can sit inside a `<script>` (or `<style>`) element as it is: it never closes the element, and any
+    /// `<!--` in it is closed by `-->` before a `<script`, so the parser never stops reading it as one script.
+    #[test]
+    fn perch_libraries_are_safe_inside_their_element() {
+        for name in LIBRARIES.iter().copied().chain(["katex.css"]) {
+            let text = library(name).unwrap();
+            let lower = text.to_ascii_lowercase();
+            assert!(text.len() > 10_000, "{name}");
+            assert!(
+                !lower.contains("</script") && !lower.contains("</style"),
+                "{name}"
+            );
+            let mut rest = lower.as_str();
+            while let Some(at) = rest.find("<!--") {
+                rest = &rest[at + 4..];
+                let closed = rest.find("-->").unwrap_or(usize::MAX);
+                let script = rest.find("<script").unwrap_or(usize::MAX);
+                assert!(closed < script, "{name}: an open <!-- before <script");
+            }
+        }
     }
 
     #[test]

@@ -219,8 +219,8 @@ function tabInfo(entry: TabEntry, state: TabPaneState, dirtyKeys: ReadonlySet<st
   const tab = entry.tab;
   const page = tab.kind === "browser" ? pages[entry.id] : undefined;
   return {
-    id: entry.id, kind: tab.kind === "review" ? "review" : tab.kind === "browser" ? "browser" : tab.kind === "mod" ? "mod" : "file",
-    label: tabName(tab), title: tab.path, state, dirty: dirtyKeys.has(entry.id), preview: !!tab.preview, path: tab.path, workspaceId: tab.workspaceId,
+    id: entry.id, kind: tab.kind === "review" ? "review" : tab.kind === "browser" ? "browser" : tab.kind === "mod" ? "mod" : tab.kind === "visual" ? "visual" : "file",
+    label: tabName(tab), title: tab.kind === "visual" ? tabName(tab) : tab.path, state, dirty: dirtyKeys.has(entry.id), preview: !!tab.preview, path: tab.path, workspaceId: tab.workspaceId,
     url: page?.url, icon: page?.icon, blank: isBlankBrowser(tab), mod: tab.mod,
   };
 }

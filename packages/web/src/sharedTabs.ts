@@ -33,7 +33,8 @@ export interface TabState {
 export function shareable(workspaceId: string, id: string): boolean {
   const at = id.indexOf("\n");
   if (at < 0) return id.length > 0;
-  return id.slice(0, at) === workspaceId && !id.slice(at + 1).startsWith("\0mod\n");
+  const rest = id.slice(at + 1);
+  return id.slice(0, at) === workspaceId && !rest.startsWith("\0mod\n") && !rest.startsWith("\0visual\n");
 }
 
 /** The tab a shared id opens, if this device can open it. */

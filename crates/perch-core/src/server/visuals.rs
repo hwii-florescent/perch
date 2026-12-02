@@ -1,4 +1,4 @@
-//! `POST {base}agent/show` (`perch show`): an agent puts a picture or an SVG into its own conversation, and
+//! `POST {base}agent/show` (`perch show`): an agent puts a picture, an SVG or an HTML page into its own conversation, and
 //! `GET {base}visual?id=`: the copy a viewer draws (capability `chat.visuals.v1`). The rules about bytes, caps
 //! and copies are `crate::visuals`; this is who may ask and where the file may come from.
 //!
@@ -6,7 +6,9 @@
 //! in the run's notes folder. The visual is placed after the run block that was live when it was shown
 //! (`native_ui::visual_anchor`), and the session's viewers get its snapshot again so it shows at once. The copy is
 //! served to a person's UI or device token only (an agent token opens no route but `/agent/*`), with the
-//! workspace-file headers (`fs::content_response`: CSP sandbox, nosniff, same-origin, no-store).
+//! workspace-file headers (`fs::content_response`: CSP sandbox, nosniff, same-origin, no-store). An HTML page is
+//! served as `crate::visuals::served_page` builds it, under `crate::visuals::HTML_CSP` (scripts in an opaque-origin
+//! sandbox, no network) with no referrer: the header, so nothing in the page can loosen it.
 use super::*;
 use axum::response::Response;
 use axum::Json;
@@ -56,7 +58,7 @@ pub(super) async fn show(
         Err((status, error)) => return refuse(status, error),
     };
     let Some(raw) = body["path"].as_str().map(str::to_string) else {
-        return refuse(StatusCode::BAD_REQUEST, "name a picture file to show");
+        return refuse(StatusCode::BAD_REQUEST, "name a picture or page to show");
     };
     let title = body["title"].as_str().map(str::to_string);
     let workspace = match state.db.get_workspace(&identity.workspace_id) {
@@ -177,7 +179,37 @@ pub(super) async fn show(
     }
 }
 
-/// `GET {base}visual?id=`: the copy, if it is still exactly what was shown.
+/// `GET {base}visual/<id>`: the same as [`serve`], with the id in the path, so that a page's frame policy can name the
+/// page's one address exactly (a policy's address ignores the query, so `visual?id=` would admit every visual).
+pub(super) async fn serve_at(
+    peer: ConnectInfo<SocketAddr>,
+    state: State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Query(mut params): Query<HashMap<String, String>>,
+) -> Response {
+    params.insert("id".into(), id);
+    // Only a page's frame asks here.
+    params.insert("page".into(), "1".into());
+    serve(peer, state, headers, Query(params)).await
+}
+
+/// What a page's frame is answered for anything but a page: a note in the page's place, under a page's policy, never
+/// another kind of visual (an SVG's script would run in a frame that allows scripts, with no policy of its own through
+/// the relay) nor the bare status.
+fn missing_page() -> Response {
+    axum::http::Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header("content-type", "text/html; charset=utf-8")
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", crate::visuals::HTML_CSP)
+        .body(axum::body::Body::from(crate::visuals::MISSING_PAGE))
+        .unwrap_or_else(|_| StatusCode::NOT_FOUND.into_response())
+}
+
+/// `GET {base}visual?id=`: the copy, if it is still exactly what was shown. With `page` (a page's frame, as the relay
+/// carries it): only an HTML page, else [`missing_page`].
 pub(super) async fn serve(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(state): State<AppState>,
@@ -190,7 +222,14 @@ pub(super) async fn serve(
     let Some(id) = params.get("id").cloned() else {
         return (StatusCode::BAD_REQUEST, "a visual's id is required").into_response();
     };
-    let missing = || (StatusCode::NOT_FOUND, "no such visual").into_response();
+    let page = params.contains_key("page");
+    let missing = || {
+        if page {
+            missing_page()
+        } else {
+            (StatusCode::NOT_FOUND, "no such visual").into_response()
+        }
+    };
     let app = state.clone();
     let found = tokio::task::spawn_blocking(move || {
         let row = app.db.visual(&id).ok()??;
@@ -200,12 +239,35 @@ pub(super) async fn serve(
             &row.id,
             &row.sha256,
         )?;
+        // A page is made here too: it may inflate a library of megabytes.
+        let bytes = if row.kind == "html" {
+            crate::visuals::served_page(&bytes)
+        } else {
+            bytes
+        };
         Some((row, bytes))
     })
     .await;
     let Ok(Some((row, bytes))) = found else {
         return missing();
     };
+    if page && row.kind != "html" {
+        return missing();
+    }
+    if row.kind == "html" {
+        let page = bytes;
+        // Not `content_response`: a page is shown, never saved (no attachment), under its own single policy.
+        return axum::http::Response::builder()
+            .header("content-type", "text/html; charset=utf-8")
+            .header("content-length", page.len())
+            .header("cache-control", "private, no-store")
+            .header("x-content-type-options", "nosniff")
+            .header("cross-origin-resource-policy", "same-origin")
+            .header("referrer-policy", "no-referrer")
+            .header("content-security-policy", crate::visuals::HTML_CSP)
+            .body(axum::body::Body::from(page))
+            .unwrap_or_else(|_| missing());
+    }
     super::fs::content_response(Some(&row.mime), &row.title, false, None, bytes.len() as u64)
         .body(axum::body::Body::from(bytes))
         .unwrap_or_else(|_| missing())
@@ -374,7 +436,9 @@ mod tests {
             raw(
                 self.address,
                 format!(
-                    "GET /visual?id={id} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\n\r\n",
+                    // `id`, or `/<id>` for the page's own address.
+                    "GET /visual{} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\n\r\n",
+                    if id.starts_with('/') { id.to_string() } else { format!("?id={id}") },
                     self.address.port()
                 ),
             )
@@ -414,6 +478,20 @@ mod tests {
         ] {
             assert!(head.contains(header), "{header} missing from {head}");
         }
+        // Asked for as a page (its frame's own address, or `&page` through the relay), a picture is not one: the note,
+        // under a page's policy, never the picture in a frame that runs scripts.
+        for asked in [format!("/{id}"), format!("{id}&page=1")] {
+            let (status, as_page_head, as_page) = core.get(&core.person, &asked).await;
+            assert_eq!(
+                (status, as_page),
+                (404, crate::visuals::MISSING_PAGE.as_bytes().to_vec()),
+                "{asked}"
+            );
+            assert!(
+                as_page_head.contains("content-security-policy: sandbox allow-scripts;"),
+                "{as_page_head}"
+            );
+        }
         let rows = core.db.visuals_of("alpha").unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(
@@ -429,6 +507,106 @@ mod tests {
         std::fs::write(&copy, b"tampered").unwrap();
         assert_eq!(core.get(&core.person, &id).await.0, 404);
         assert_eq!(core.get(&core.person, "no-such-id").await.0, 404);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn serves_html_with_the_script_sandbox_and_no_network() {
+        let (_scratch, root) = scratch("html");
+        let core = booted(&root).await;
+        let page = "<!DOCTYPE html><html><head><script src=\"perch:chart.js\"></script></head>\
+<body><script>fetch('http://127.0.0.1:9/x')</script></body></html>";
+        std::fs::write(core.nest.join("report.html"), page).unwrap();
+        let (status, answer) = core
+            .show(
+                &core.alpha,
+                json!({"session": "alpha", "path": "report.html", "title": "Report"}),
+            )
+            .await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["kind"].as_str(), Some("html"));
+        let id = answer["id"].as_str().unwrap();
+        let rows = core.db.visuals_of("alpha").unwrap();
+        assert_eq!(
+            (
+                rows[0].mime.as_str(),
+                rows[0].width,
+                rows[0].source_path.as_deref()
+            ),
+            ("text/html; charset=utf-8", None, Some("report.html"))
+        );
+        let (status, head, body) = core.get(&core.person, id).await;
+        assert_eq!(status, 200, "{head}");
+        // One policy, the core's, as a header: scripts in an opaque-origin sandbox, nothing reached.
+        assert_eq!(
+            head.matches("content-security-policy:").count(),
+            1,
+            "{head}"
+        );
+        for header in [
+            "content-type: text/html; charset=utf-8".to_string(),
+            format!(
+                "content-security-policy: {}",
+                crate::visuals::HTML_CSP.to_ascii_lowercase()
+            ),
+            "referrer-policy: no-referrer".into(),
+            "x-content-type-options: nosniff".into(),
+            "cross-origin-resource-policy: same-origin".into(),
+            "cache-control: private, no-store".into(),
+        ] {
+            assert!(head.contains(&header), "{header} missing from {head}");
+        }
+        assert!(!head.contains("content-disposition"), "{head}");
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.starts_with(&format!("<!DOCTYPE html>{}", crate::visuals::BOOTSTRAP)));
+        assert!(
+            !body.contains("perch:chart.js"),
+            "Perch's own copy replaces the tag"
+        );
+        assert!(
+            body.ends_with("<body><script>fetch('http://127.0.0.1:9/x')</script></body></html>")
+        );
+        // The page's own address (a frame policy names it exactly) serves the same, to the same callers.
+        let (status, at_head, at_body) = core.get(&core.person, &format!("/{id}")).await;
+        assert_eq!(
+            (status, at_body),
+            (200, body.clone().into_bytes()),
+            "{at_head}"
+        );
+        assert_eq!(at_head.matches("content-security-policy:").count(), 1);
+        assert_eq!(
+            core.get(&core.alpha, &format!("/{id}")).await.0,
+            403,
+            "never an agent's token"
+        );
+        // A page that is gone: its frame shows a note, under a page's policy.
+        let (status, gone_head, gone) = core.get(&core.person, "/no-such-id").await;
+        assert_eq!(
+            (status, gone),
+            (404, crate::visuals::MISSING_PAGE.as_bytes().to_vec())
+        );
+        assert!(
+            gone_head.contains("content-security-policy: sandbox allow-scripts;"),
+            "{gone_head}"
+        );
+        // What was shown is what was kept: the agent's bytes, not the served page.
+        let copy = core.db.visuals_root().unwrap().join("alpha").join(id);
+        assert_eq!(std::fs::read(copy).unwrap(), page.as_bytes());
+        // A page that loads from the web is refused, with what to do instead.
+        std::fs::write(
+            core.nest.join("cdn.html"),
+            "<!doctype html><script src=\"https://cdn.example/chart.js\"></script>",
+        )
+        .unwrap();
+        let (status, answer) = core
+            .show(&core.alpha, json!({"session": "alpha", "path": "cdn.html"}))
+            .await;
+        assert_eq!(status, 400, "{answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains("perch:chart.js"),
+            "{answer}"
+        );
+        // An agent's token reads no page.
+        assert_eq!(core.get(&core.alpha, id).await.0, 403);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -469,12 +647,12 @@ mod tests {
         let (_scratch, root) = scratch("caps");
         let core = booted(&root).await;
         let path = |name: &str| core.nest.join(name).to_string_lossy().into_owned();
-        // A file over the picture cap, and an HTML page named as a picture.
+        // A file over the picture cap, and text named as a picture.
         let big = std::fs::File::create(core.nest.join("big.png")).unwrap();
         big.set_len(crate::visuals::MAX_PICTURE_BYTES + 1).unwrap();
         std::fs::write(
             core.nest.join("page.png"),
-            b"<html><script>alert(1)</script></html>",
+            b"<body><script>alert(1)</script>",
         )
         .unwrap();
         for (name, words) in [

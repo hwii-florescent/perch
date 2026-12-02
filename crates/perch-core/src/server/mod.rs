@@ -1066,6 +1066,7 @@ pub async fn run(
             post(visuals::show).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(&format!("{base_path}visual"), get(visuals::serve))
+        .route(&format!("{base_path}visual/:id"), get(visuals::serve_at))
         .route(&format!("{base_path}diagram"), get(diagrams::serve))
         .route(
             &format!("{base_path}agent/mod/do"),

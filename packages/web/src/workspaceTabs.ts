@@ -152,6 +152,7 @@ export function tabName(tab: FileTab): string {
   if (tab.kind === "review") return "Changes";
   if (tab.kind === "mod" && tab.mod === PROJECT_HOME) return `${String(tab.props?.name ?? "Project")} home`;
   if (tab.kind === "mod") return tab.mod ?? tab.path;
+  if (tab.kind === "visual") return tab.title || "Page";
   if (tab.kind === "browser") {
     const page = useBrowserPages.getState().pages[fileTabKey(tab)];
     const url = page?.url || (isBlankBrowser(tab) ? "" : tab.path);

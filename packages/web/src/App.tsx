@@ -4,6 +4,7 @@ import { activeLayout, currentMods, subscribeMods } from "./mods";
 import { SettingsPage } from "./components/SettingsPage";
 import { Navigator } from "./components/Navigator";
 import { ContextBridge } from "./components/ContextBridge";
+import { VisualSheet } from "./views/nativeChat/VisualFrame";
 import { ModsHost } from "./components/ModsHost";
 import { CloseAgentGuard } from "./components/CloseAgentGuard";
 import { RunConfirm } from "./components/RunConfirm";
@@ -233,6 +234,7 @@ export default function App() {
       <CloseAgentGuard />
       <RunConfirm />
       <ContextBridge />
+      <VisualSheet />
       <ModsHost />
       {isMobile && (
         <MobileSwitcher open={mobileSwitcherOpen} onClose={() => setMobileSwitcherOpen(false)} onPicked={() => setMobilePane("chat")} />

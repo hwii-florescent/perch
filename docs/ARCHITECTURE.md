@@ -269,7 +269,17 @@ Terminal-specific contracts:
   kept, at its first snapshot that holds the run whose `perch show` names its file or title (only the conversation
   that ran it does); until then it is drawn at the end. `GET visual?id=` (a person's token, never an
   agent's) serves the copy only while its hash matches, with the workspace-file headers (sandbox
-  CSP, `nosniff`, same-origin CORP, `no-store`). Deleting the session deletes its rows and copies;
+  CSP, `nosniff`, same-origin CORP, `no-store`). A page (kind `html`: at most 512 KiB of UTF-8 that names no
+  script but Perch's libraries, `<script src="perch:chart.js|mermaid.js|katex.js">` (Mermaid's tiny build: no mindmap or
+  architecture diagrams, no math in labels), and no stylesheet but `data:`) is
+  served with its own single policy, `visuals::HTML_CSP` (scripts in an opaque-origin sandbox, no network), each
+  library inlined once, and a bootstrap before any byte of the page: the same policy as a `<meta>`, the theme's
+  colours as CSS variables, and a script that reports the page's height and asks for a pressed web link. It is also
+  at `GET visual/<id>`, the address a frame policy can name exactly. Clients show a page as a card; Open shows it
+  beside the chat in a tab that is the window's own (`\0visual\n<id>`, never shared): the web and the phone in a
+  sandboxed frame inside a document with no script (`VisualFrame.tsx`), native in a WebKit view of its own with a
+  non-persistent store and the `perch-visual:` scheme (`browser/visual.rs`), made when the tab is first drawn and
+  dropped when it closes. Evidence: docs/evidence/security-gates-2026-11.md. Deleting the session deletes its rows and copies;
   nothing else expires them. `visuals` goes to every viewer as an optional field: clients do not
   advertise capabilities to the core, and an older one ignores it. The hub leaves a remote core's
   `visuals` out of the snapshots it passes on: their copies are served only by that core. The native client draws an SVG

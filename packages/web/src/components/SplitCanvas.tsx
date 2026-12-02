@@ -14,6 +14,7 @@ import { ModPane } from "./ModView";
 import { ProjectHomeTab } from "./ProjectHomeTab";
 import { PROJECT_HOME } from "../projectHome";
 import { StockView } from "./mod-root";
+import { VisualTab } from "../views/nativeChat/VisualFrame";
 import { WorkspaceBrowser } from "./WorkspaceBrowser";
 
 const STEP = 0.02;
@@ -284,7 +285,7 @@ export function SplitCanvas() {
           style={frame(id, id === activeKey)}
           data-pane-id={id}
           data-pane-visible={tileVisible(id)}
-          data-testid={tab.kind === "review" ? "split-pane-review" : tab.kind === "browser" ? "split-pane-browser" : tab.kind === "mod" ? `split-pane-mod-${tab.mod}` : `split-pane-file-${tab.path}`}
+          data-testid={tab.kind === "review" ? "split-pane-review" : tab.kind === "browser" ? "split-pane-browser" : tab.kind === "mod" ? `split-pane-mod-${tab.mod}` : tab.kind === "visual" ? "split-pane-visual" : `split-pane-file-${tab.path}`}
           data-tab-id={id}
           onMouseDownCapture={() => focusResource(tab)}
           onFocusCapture={split ? () => focusResource(tab) : undefined}
@@ -297,6 +298,8 @@ export function SplitCanvas() {
             <ModPane modId={tab.mod ?? ""} props={tab.props} instance={`pane:${id}`} />
           ) : tab.kind === "browser" ? (
             <WorkspaceBrowser tabId={id} initialUrl={isBlankBrowser(tab) ? "" : tab.path} active={id === activeId} />
+          ) : tab.kind === "visual" ? (
+            <VisualTab key={tab.path} workspaceId={tab.workspaceId} visual={{ id: tab.path, title: tab.title || "Page" }} />
           ) : (
             <StockView name="files" props={{ layout: "editor", workspaceId: tab.scope ?? tab.workspaceId, initialPath: tab.path }} instance={`files-pane:${id}`} placeholder={<div className="terminal__notice" role="status">Loading file…</div>} />
           )}

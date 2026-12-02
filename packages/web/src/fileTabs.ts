@@ -8,7 +8,8 @@ import { workspaceRecord } from "./terminalScope";
 
 /** A workspace resource open as a top-row tab, a peer of the workspace's sessions:
  * a file, or (`kind: "review"`) the workspace's change review, or (`kind: "browser"`)
- * a page in perch's browser, whose `path` is its URL. */
+ * a page in perch's browser, whose `path` is its URL, or (`kind: "visual"`) a page an agent showed in the
+ * chat, whose `path` is its visual id (`visualTabs.ts`). */
 export interface FileTab {
   workspaceId: string;
   /** A terminal's Files/Git scope (`terminalScope.ts`), which the file or review is
@@ -16,7 +17,9 @@ export interface FileTab {
   scope?: string;
   /** The file's path; "" for a review. */
   path: string;
-  kind?: "review" | "browser" | "mod";
+  kind?: "review" | "browser" | "mod" | "visual";
+  /** A visual's title, as its tab shows it. */
+  title?: string;
   /** A mod's pane (`kind: "mod"`): the mod it shows and the props it was opened with. */
   mod?: string;
   props?: Record<string, unknown>;
@@ -26,12 +29,12 @@ export interface FileTab {
 }
 
 // NUL cannot occur in a path, so a review never collides with a file.
-export const fileTabKey = (tab: FileTab) => `${tab.scope ?? tab.workspaceId}\n${tab.kind === "review" ? "\0review" : tab.kind === "browser" ? `\0browser\n${tab.path}` : tab.kind === "mod" ? `\0mod\n${tab.path}` : tab.path}`;
+export const fileTabKey = (tab: FileTab) => `${tab.scope ?? tab.workspaceId}\n${tab.kind === "review" ? "\0review" : tab.kind === "browser" ? `\0browser\n${tab.path}` : tab.kind === "mod" ? `\0mod\n${tab.path}` : tab.kind === "visual" ? `\0visual\n${tab.path}` : tab.path}`;
 
 /** The folder a file tab shows, absolute, with its branch when known; a review shows its root. Null for a tab
  * that is no file (a browser page, a mod). A scoped tab is read through its terminal's or chosen directory. */
 export function tabDirectory(state: Parameters<typeof workspaceRecord>[0], tab: FileTab | undefined): { path: string; branch?: string } | null {
-  if (!tab || tab.kind === "browser" || tab.kind === "mod") return null;
+  if (!tab || tab.kind === "browser" || tab.kind === "mod" || tab.kind === "visual") return null;
   const root = workspaceRecord(state, tab.scope ?? tab.workspaceId);
   if (!root) return null;
   const parent = tab.kind === "review" ? "" : tab.path.split("/").slice(0, -1).join("/");
@@ -68,7 +71,7 @@ function loadTabs(): FileTab[] {
   try {
     const parsed: unknown = JSON.parse(readViewerStored(STORAGE_KEY) ?? "[]");
     return Array.isArray(parsed)
-      ? parsed.filter((tab): tab is FileTab => typeof tab?.workspaceId === "string" && typeof tab?.path === "string" && (tab.kind === undefined || tab.kind === "review" || tab.kind === "browser" || (tab.kind === "mod" && typeof tab.mod === "string")))
+      ? parsed.filter((tab): tab is FileTab => typeof tab?.workspaceId === "string" && typeof tab?.path === "string" && (tab.kind === undefined || tab.kind === "review" || tab.kind === "browser" || tab.kind === "visual" || (tab.kind === "mod" && typeof tab.mod === "string")))
       : [];
   } catch {
     return [];
@@ -108,7 +111,8 @@ export const useFileTabs = create<FileTabsState>((set, get) => ({
   )),
   close: (key, record = true) => {
     const closing = get().tabs.find((tab) => fileTabKey(tab) === key);
-    if (record && closing && closing.kind !== "mod") recordClosedFile(closing);
+    const kind = closing?.kind;
+    if (record && closing && kind !== "mod" && kind !== "visual") recordClosedFile({ ...closing, kind });
     set((state) => ({
       tabs: state.tabs.filter((tab) => fileTabKey(tab) !== key),
       active: state.active === key ? null : state.active,
