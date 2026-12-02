@@ -467,6 +467,10 @@ are unchanged"). Built once in `stock-ui/chat`, which both clients run.
 
 - Tabs share the strip's width and shrink evenly (at most 16rem each). A name too long for its tab is cut short;
   below about 7rem a tab shows its icon alone. The focused tab keeps its ×; another tab shows its × on hover.
+  **Amended 2026-12-01 (owner):** icon-only came too early (a dozen tabs hid every name with room to spare). A narrow
+  tab now drops its quiet × before its name, as a browser drops an inactive tab's ×, and shows its icon alone only
+  below about 4rem. The focused tab stops shrinking at about 5.4rem, room for its icon, its name's first letters and
+  its ×; the other tabs share the rest evenly.
 - A tab's tooltip has its whole name and, for a session, its folder, host and agent state.
 - Only when tabs at their least width (3.5rem) still do not fit does the strip scroll. Each edge it hides tabs past
   fades into the strip's background and has a chevron; a press on the chevron scrolls about a strip's width that
