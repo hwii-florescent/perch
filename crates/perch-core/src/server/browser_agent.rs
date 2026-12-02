@@ -113,6 +113,8 @@ struct Inner {
     seen: HashMap<(String, String), Seen>,
     /// The pages each run opened, oldest use first when the run is at `OPEN_MAX`.
     opened: Vec<Opened>,
+    /// Held by a run's `open` until its tab is in ([`Registry::opening`]).
+    opening: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
 /// A page a run opened with `open`.
@@ -124,20 +126,6 @@ struct Opened {
     used_at: u64,
     /// When a window last reported it; never: it still counts (a window may not have made it yet).
     seen_at: Option<u64>,
-    /// It is being closed for another `open`'s page, so it counts no more and is no one else's to take ([`Leaving`]).
-    leaving: bool,
-}
-
-/// The page with a key closes for another's sake; one that did not close is the run's again when this goes.
-struct Leaving<'a>(&'a Registry, String);
-
-impl Drop for Leaving<'_> {
-    fn drop(&mut self) {
-        let mut inner = self.0 .0.lock().unwrap();
-        if let Some(opened) = inner.opened.iter_mut().find(|o| o.key == self.1) {
-            opened.leaving = false;
-        }
-    }
 }
 
 /// Where an `open` goes.
@@ -172,6 +160,25 @@ struct Target {
     background: bool,
     /// The agent's session the command is for: a window that saw it stopped runs nothing of it.
     session: Option<String>,
+}
+
+impl Target {
+    fn of(conn: &String, window: &Window, page: &Page) -> Self {
+        Target {
+            page: page.id.clone(),
+            key: page.report.key.clone(),
+            window: conn.clone(),
+            url: page.report.url.clone(),
+            title: page.report.title.clone(),
+            on_screen: page.report.on_screen,
+            out: window.out.clone(),
+            acts: window.acts,
+            own_scripts: window.own_scripts,
+            checks: window.checks,
+            background: window.background,
+            session: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for Target {
@@ -455,20 +462,17 @@ impl Registry {
                     Refusal::new("no_page", "no window has that page")
                 }
             })?;
-        Ok(Target {
-            page: id,
-            key: page.report.key.clone(),
-            window: conn.clone(),
-            url: page.report.url.clone(),
-            title: page.report.title.clone(),
-            on_screen: page.report.on_screen,
-            out: window.out.clone(),
-            acts: window.acts,
-            own_scripts: window.own_scripts,
-            checks: window.checks,
-            background: window.background,
-            session: None,
-        })
+        Ok(Target::of(conn, window, page))
+    }
+
+    /// The page with `key` in every window that has it.
+    fn everywhere(&self, key: &str) -> Vec<Target> {
+        let inner = self.0.lock().unwrap();
+        let of = |(conn, window): (_, &Window)| {
+            let page = window.pages.iter().find(|p| p.report.key == key)?;
+            Some(Target::of(conn, window, page))
+        };
+        inner.windows.iter().filter_map(of).collect()
     }
 
     /// Sends one command to the target's window and waits for its answer, at most `timeout`.
@@ -594,6 +598,16 @@ impl Registry {
         Some((seen.doc.clone(), options, lines))
     }
 
+    /// One `open` of a run at a time until its tab is in: another would count, or close, a page that is not there yet.
+    async fn opening(&self, run: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = {
+            let mut inner = self.0.lock().unwrap();
+            inner.opening.retain(|_, turn| Arc::strong_count(turn) > 1);
+            inner.opening.entry(run.into()).or_default().clone()
+        };
+        turn.lock_owned().await
+    }
+
     /// Where `run`'s next `open` goes ([`Slot`]). A page no window reports any more (the person closed it) no longer
     /// counts.
     fn open_slot(&self, identity: &AgentIdentity, url: &str, fresh: bool, now: u64) -> Slot {
@@ -626,7 +640,7 @@ impl Registry {
         let lru = inner
             .opened
             .iter_mut()
-            .filter(|o| o.run == run && !o.leaving && o.key.starts_with(&prefix))
+            .filter(|o| o.run == run && o.key.starts_with(&prefix))
             .fold((0, None::<&mut Opened>), |(count, oldest), o| {
                 let keep = match oldest {
                     Some(kept) if kept.used_at <= o.used_at => Some(kept),
@@ -639,7 +653,6 @@ impl Registry {
             if count >= rules::OPEN_MAX {
                 // A fresh page's store is its own: it never takes another address for another `open`.
                 if fresh || rules::is_fresh_key(&oldest.key) {
-                    oldest.leaving = true;
                     instead = Some(oldest.key.clone());
                 } else {
                     oldest.used_at = now;
@@ -659,7 +672,6 @@ impl Registry {
             key: key.clone(),
             used_at: now,
             seen_at: None,
-            leaving: false,
         });
         Slot::New { key, instead }
     }
@@ -2006,23 +2018,21 @@ async fn close(
 /// person uses it (as an action: waited out for `QUIET_WAIT`); a window that cannot say (a page that hangs, a window that
 /// went) is no reason to keep it.
 async fn close_page(ctx: &Ctx<'_>, identity: &AgentIdentity, key: &str) -> Result<(), Refusal> {
-    let page = rules::page_id(key);
     let live = || ctx.host.run_live(&identity.incarnation);
     if !live() {
         return Err(consent::Outcome::Stopped.refusal());
     }
-    if let Ok(mut target) = ctx
-        .registry
-        .target(&identity.workspace_id, Some(&page), false)
-    {
-        if !target.background {
-            return Err(too_old());
-        }
+    // The tab goes from every window that has it, so each says whether the person uses it there.
+    let mut targets = ctx.registry.everywhere(key);
+    if targets.iter().any(|target| !target.background) {
+        return Err(too_old());
+    }
+    let until = tokio::time::Instant::now() + rules::QUIET_WAIT;
+    for target in &mut targets {
         target.session = Some(identity.session_id.clone());
-        let until = tokio::time::Instant::now() + rules::QUIET_WAIT;
         loop {
             let ask = ctx.registry.ask_if(
-                &target,
+                target,
                 Verb::Close.name(),
                 json!({}),
                 None,
@@ -2083,6 +2093,7 @@ async fn open(
             "the Perch window is an older one that gives no page a store of its own, so nothing was opened: update Perch",
         )));
     }
+    let turn = ctx.registry.opening(&identity.incarnation).await;
     let slot = ctx
         .registry
         .open_slot(identity, &url, request.fresh, now_millis());
@@ -2090,7 +2101,6 @@ async fn open(
         Slot::New { key, instead } => (key, false, instead),
         Slot::Reuse(key) => (key, true, None),
     };
-    let instead = instead.map(|key| Leaving(ctx.registry, key));
     let page = rules::page_id(&key);
     let told = ServerMessage::BrowserAgentOpen {
         key: key.clone(),
@@ -2100,6 +2110,7 @@ async fn open(
         request_id: None,
     };
     if reused {
+        drop(turn);
         let mut target = ctx
             .registry
             .target(&identity.workspace_id, Some(&page), false)?;
@@ -2169,7 +2180,7 @@ async fn open(
     if !allowed() {
         return Err(stopped());
     }
-    if let Some(Leaving(_, oldest)) = &instead {
+    if let Some(oldest) = &instead {
         if let Err(refusal) = close_page(ctx, identity, oldest).await {
             ctx.registry.unslot(&key);
             let oldest = rules::page_id(oldest);
@@ -2193,11 +2204,17 @@ async fn open(
             ctx.registry.unslot(&key);
             nothing(refusal)
         })?;
+    drop(turn);
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     // Live is enough, whether or not anyone looks; one beside a viewed tab is given a moment to come on screen, so the
     // answer says where it is. An older window has no page live out of sight, and reports one that is not on screen.
     let soon = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
     let (on_screen, live) = loop {
+        // Stopped as it opens: it is taken back, though what it loaded by then was loaded.
+        if !allowed() {
+            let _ = ctx.host.close_tab(&identity.workspace_id, &key);
+            return Err(stopped().sent(Sent::Unknown));
+        }
         let now = tokio::time::Instant::now();
         let reported = ctx.registry.reported(&key);
         let done = match reported {
@@ -3440,22 +3457,85 @@ mod tests {
         );
     }
 
-    #[test]
-    fn two_fresh_pages_opened_at_once_take_the_place_of_two_pages() {
-        let registry = Registry::default();
-        let open = |now| match registry.open_slot(&agent(), "http://localhost:3000/", true, now) {
-            Slot::New { key, instead } => (key, instead),
-            Slot::Reuse(key) => panic!("a fresh page never reuses one: {key}"),
-        };
-        let first: Vec<String> = (0..rules::OPEN_MAX as u64).map(|at| open(at).0).collect();
-        // Both are still closing theirs.
-        let (a, b) = (open(10).1.unwrap(), open(11).1.unwrap());
-        assert_eq!((&a, &b), (&first[0], &first[1]));
-        // One closed; the other did not, and is the run's oldest again.
-        registry.unslot(&a);
-        drop(Leaving(&registry, a));
-        drop(Leaving(&registry, b.clone()));
-        assert_eq!(open(12).1, Some(b));
+    #[tokio::test(start_paused = true)]
+    async fn opens_at_once_leave_no_more_than_the_pages_a_run_may_have() {
+        let (fx, _heard, mut sent) = unseen();
+        // A window that takes its time to say it will make each page.
+        let slow = format!("{LINK}B");
+        let pages = fx.host.pages.lock().unwrap().clone();
+        fx.registry.report(&slow, &fx.host.out, pages);
+        let registry = fx.registry.clone();
+        tokio::spawn(async move {
+            while let Some((frame, _)) = sent.recv().await {
+                let frame: Value = serde_json::from_str(&frame).unwrap();
+                if let Some(id) = frame["requestId"].as_str() {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    registry.answer("A", id, Ok(json!({ "ok": true })));
+                    registry.answer(&slow, id, Ok(json!({ "ok": true })));
+                }
+            }
+        });
+        let open = json!({ "verb": "open", "fresh": "http://localhost:3000/a" });
+        let opens: Vec<_> = (0..rules::OPEN_MAX + 2)
+            .map(|_| fx.run(open.clone()))
+            .collect();
+        for open in opens {
+            open.await.unwrap().unwrap();
+        }
+        let added = fx.host.added.lock().unwrap().clone();
+        assert_eq!(added.len(), rules::OPEN_MAX + 2);
+        assert_eq!(
+            *fx.host.closed.lock().unwrap(),
+            added[..2],
+            "each past the cap closed a page that was there"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_before_the_page_is_there_takes_its_tab_back() {
+        let (mut fx, _heard, sent) = fixture(true);
+        Arc::get_mut(&mut fx).unwrap().host.shown = false;
+        window(fx.registry.clone(), sent, |_, _| Ok(json!({ "ok": true })));
+        let opening = fx.run(json!({ "verb": "open", "url": "http://localhost:3000/a" }));
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        fx.consent.table.stop(Some("s1"));
+        let refused = opening.await.unwrap().unwrap_err();
+        assert_eq!(
+            (refused.code, refused.sent.word()),
+            ("stopped", "unknown"),
+            "{}",
+            refused.message
+        );
+        let added = fx.host.added.lock().unwrap().clone();
+        assert_eq!((added.len(), &*fx.host.closed.lock().unwrap()), (1, &added));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_the_person_uses_in_one_window_is_not_closed_from_another() {
+        let (fx, _heard, sent) = unseen();
+        window(fx.registry.clone(), sent, |_, _| Ok(json!({ "ok": true })));
+        let opened = fx
+            .run(json!({ "verb": "open", "url": "http://localhost:3000/a" }))
+            .await
+            .unwrap()
+            .unwrap();
+        // Window B has it too, and the person types in it there.
+        let (out, mut theirs) = crate::ws_outbox::channel();
+        let pages = fx.host.pages.lock().unwrap().clone();
+        fx.registry.report("B", &out, pages);
+        let registry = fx.registry.clone();
+        tokio::spawn(async move {
+            while let Some((frame, _)) = theirs.recv().await {
+                let frame: Value = serde_json::from_str(&frame).unwrap();
+                if let Some(id) = frame["requestId"].as_str() {
+                    registry.answer("B", id, Err("person_is_using_page".into()));
+                }
+            }
+        });
+        let close = json!({ "verb": "close", "page": opened["page"] });
+        let refused = fx.run(close).await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "person_is_using_page");
+        assert!(fx.host.closed.lock().unwrap().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

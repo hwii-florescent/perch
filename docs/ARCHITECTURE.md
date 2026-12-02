@@ -1190,7 +1190,10 @@ in the strip with the agent's mark, and the window makes its view as the tab arr
 `open` answers once the page is `live` in `browser.pages` and says whether it is on screen. It never takes the keyboard,
 the front tab or the app's activation (wry activates the app for each view it makes; that is held back for these, and a
 parked page's scripts cannot take the window's keyboard: WebKit's own switch). The Allow is checked again just before the
-tab is added and before the window makes the view, so a Stop while `open` waits opens nothing. When
+tab is added and before the window makes the view, so a Stop while `open` waits opens nothing; one that comes before the
+page is live takes the tab out again and answers `stopped`, `sent: unknown`, as for any command that was already sent
+when the Stop came. A run opens one page at a time, so opens at once keep to the cap. `close` asks every window that has
+the page whether the person uses it there. When
 its tab leaves every strip the page ends, so nothing runs that the person cannot find. A page the person opened still
 gets its view when it is first shown. Off screen, the view is parked past the window's edge and not hidden, with WebKit's
 occlusion check off for it, because WebKit slows a hidden page's timers to about one a second and stops its animation
@@ -1208,7 +1211,8 @@ quits" (`allow_project`); an older window is told of no Project and its `allow_p
 local means every port on this Mac. The answer is kept in memory twice, by the core (`Consents`: a run of that Project,
 sub-sessions too, is given the local pages grant as it first needs it, `enter`) and by the window that answered, which
 gives the sessions it lists in that Project the same grant (`admit`) and so checks every command as for any other Allow. A
-card that only another window shows is answered there. It never covers
+card that only another window shows is answered there, and a page that only another window has asks once more there: no
+window acts on an answer it did not see the person give, whatever the core says (as for every Allow). It never covers
 an upload, another site, a site's pictures or another Project. It ends when the window that gave it goes or loses its
 link, on Stop for any run of the Project, and by "Ask again" in Settings > General > Browser (`agent.consent.revoke` with
 `projectId`), with every grant it gave. Computer use asks through the same table and cards; this answer is for local pages
