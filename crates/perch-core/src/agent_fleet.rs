@@ -1658,7 +1658,8 @@ impl AgentLifecycleRegistry {
         at_ms: u64,
     ) -> Result<AgentTransition, LifecycleError> {
         let starts_turn = matches!(signal, ProviderSignal::TurnStarted);
-        let output = matches!(signal, ProviderSignal::Output { .. });
+        // What is read from the terminal, and so can be read after the exit.
+        let read = starts_turn || matches!(signal, ProviderSignal::Output { .. });
         let (state, reason, activity) = match signal {
             ProviderSignal::Started => (AgentState::Working, "provider started".to_string(), true),
             ProviderSignal::TurnStarted => {
@@ -1688,11 +1689,10 @@ impl AgentLifecycleRegistry {
             .agents
             .get_mut(key)
             .ok_or_else(|| LifecycleError::NotFound(key.clone()))?;
-        // The last of a process's output can be read after its exit: it ended all the same.
-        let state = match record.state {
-            AgentState::Exited if output => AgentState::Exited,
-            _ => state,
-        };
+        if read && record.state == AgentState::Exited {
+            // It ended all the same; a new process says Started first.
+            return transition_record(record, record.state, reason, at_ms, self.history_limit);
+        }
         let transition = transition_record(record, state, reason, at_ms, self.history_limit)?;
         if activity && record.last_activity_ms != at_ms {
             record.last_activity_ms = at_ms;
@@ -3172,6 +3172,7 @@ mod tests {
             ProviderSignal::Started,
             ProviderSignal::ProcessExited { code: Some(0) },
             ProviderSignal::Output { bytes: 11 },
+            ProviderSignal::TurnStarted,
         ] {
             registry.signal(&key, signal, 2_000).unwrap();
         }
