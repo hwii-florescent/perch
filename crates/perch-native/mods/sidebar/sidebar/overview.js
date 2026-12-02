@@ -941,7 +941,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         children: [
             organize === "project" ? _jsxs(_Fragment, { children: [_jsxs("button", {
                         type: "button",
-                        className: cn(WHISPER, "gap-[0.45rem] text-fg min-[701px]:text-subtext-0", !inList && "py-[0.55rem]"),
+                        className: cn(WHISPER, "gap-[0.45rem]", !inList && "py-[0.55rem] text-fg min-[701px]:text-subtext-0"),
                         "data-testid": "workspace-projects-collapse",
                         "aria-expanded": !projectsFolded,
                         onClick: () => toggleCollapsed(projectsKey),
@@ -949,7 +949,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                             _jsx(Chevron, {
                                 open: !projectsFolded,
                                 size: 8,
-                                className: cn(WHISPER_TRIANGLE, !inList && "top-[15px] min-[701px]:top-[14px]", projectsFolded && "opacity-100")
+                                className: cn(WHISPER_TRIANGLE, inList ? "top-[21px]" : "top-[18px] min-[701px]:top-[14px]", projectsFolded && "opacity-100")
                             }),
                             _jsx("span", {
                                 "data-testid": "workspace-overview-title",

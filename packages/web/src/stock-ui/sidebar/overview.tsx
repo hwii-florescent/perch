@@ -840,12 +840,12 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
       {organize === "project" ? <>
         <button
           type="button"
-          className={cn(WHISPER, "gap-[0.45rem] text-fg min-[701px]:text-subtext-0", !inList && "py-[0.55rem]")}
+          className={cn(WHISPER, "gap-[0.45rem]", !inList && "py-[0.55rem] text-fg min-[701px]:text-subtext-0")}
           data-testid="workspace-projects-collapse"
           aria-expanded={!projectsFolded}
           onClick={() => toggleCollapsed(projectsKey)}
         >
-          <Chevron open={!projectsFolded} size={8} className={cn(WHISPER_TRIANGLE, !inList && "top-[15px] min-[701px]:top-[14px]", projectsFolded && "opacity-100")} />
+          <Chevron open={!projectsFolded} size={8} className={cn(WHISPER_TRIANGLE, inList ? "top-[21px]" : "top-[18px] min-[701px]:top-[14px]", projectsFolded && "opacity-100")} />
           <span data-testid="workspace-overview-title">Projects</span>
           {!projectsFolded && <span className="text-[0.65rem] font-normal whitespace-nowrap text-subtext-0 min-[701px]:hidden">{sectionCount}</span>}
         </button>

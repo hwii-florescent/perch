@@ -439,7 +439,7 @@ test("the sidebar runs from its stock package; a clone in its place behaves the 
   // Stock, from the build's package, on the SDK alone.
   await expect(page.locator('[data-testid="mod-view-stock:sidebar"]')).toBeAttached({ timeout: 15000 });
   const stockOrder = await sidebarWorks(page, "stock:sidebar", a, b);
-  expect(stockOrder).toEqual([`workspace-session-${b}`, `workspace-session-${a}`]);
+  expect(stockOrder).toEqual([`workspace-session-${a}`, `workspace-session-${b}`]); // the strip's order
   const files = ["main", "content", "overview", "folders", "hosts", "parts", "icons"];
   const shipped = Object.fromEntries(await Promise.all(files.map(async (file) => [file, await (await page.request.get(`/stock-ui/sidebar/${file}.js`)).text()] as const)));
   for (const text of Object.values(shipped)) expect(text).not.toMatch(/from "\.\.?\/[^"]*(store|ws|keybinds|navigation|modCommands|components)/);
