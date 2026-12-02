@@ -23,6 +23,8 @@ const EDGE: f32 = 8.;
 const PADDING: f32 = 0.9 * 16.;
 /// The app's scrollbar (`--scrollbar-size`), beside the rows of a list that scrolls, as on the web.
 const SCROLLBAR: f32 = 6.;
+/// The gap between a row's text and its tick (`gap-3`).
+const ROW_GAP: f32 = 0.75 * 16.;
 /// The stock select cuts its list here (`Math.min(room, 320)`), so a list of more rows scrolls.
 const MAX_HEIGHT: f32 = 320.;
 
@@ -95,13 +97,31 @@ fn check(
     // The widest row's content (a label, or a label and its tick) ends one row padding (and the scrollbar of a list
     // that scrolls) before the list's edge: the list is not stretched to a wide field.
     let last = frames.last().unwrap();
-    let content = last
-        .iter()
-        .filter(|(name, _)| {
-            name.starts_with("select-option-label:") || name.starts_with("select-option-check:")
-        })
-        .map(|(_, r)| right(&r.bounds))
-        .fold(f32::MIN, f32::max);
+    // Each row's own width: its text (label, and a description's second line) and, on the chosen row, the gap and the tick.
+    // The tick is not taken where it is drawn: a row is as wide as the list, and the tick sits at that row's far end, so
+    // its place says where the list ends, not how much the rows need.
+    let mut rows_need: BTreeMap<&str, f32> = BTreeMap::new();
+    for (name, r) in last {
+        for part in ["select-option-label:", "select-option-description:"] {
+            if let Some(value) = name.strip_prefix(part) {
+                let need = rows_need.entry(value).or_insert(f32::MIN);
+                *need = need.max(right(&r.bounds));
+            }
+        }
+    }
+    assert!(
+        !rows_need.is_empty(),
+        "{state}: the options' text is probed"
+    );
+    for (name, r) in last {
+        if let Some(need) = name
+            .strip_prefix("select-option-check:")
+            .and_then(|v| rows_need.get_mut(v))
+        {
+            *need += ROW_GAP + f32::from(r.bounds.size.width);
+        }
+    }
+    let content = rows_need.values().copied().fold(f32::MIN, f32::max);
     // The list scrolls when its rows (and the menu's inset above and below them) are taller than it: the Compare list's
     // seven rows now carry a description each and come to 320.5 px, past the 320 px the list is cut at. `Some` is a list
     // that must (or must not) scroll; `None` takes what its rows need, which this reads from their own boxes.
@@ -154,7 +174,7 @@ fn main() {
 
     let demo = parity_screens::select_demo_mods();
     let select = parity_screens::ScreenFixture::load("select");
-    for state in ["open", "right-edge"] {
+    for state in ["open", "right-edge", "described"] {
         check(&mut cx, &select, state, &demo, 1280., Some(false), &out);
     }
     let _ = std::fs::remove_dir_all(&demo);
