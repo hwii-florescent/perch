@@ -1,13 +1,16 @@
 ---
 phase: 3
 title: "Bots in the sidebar's data"
-status: pending
+status: done
 priority: P2
 effort: "2d"
 dependencies: []
 ---
 
 # Phase 3: Bots in the sidebar's data
+
+Status: done, reviewed by the code-review skill (REQUEST_CHANGES, round 3; pi had reached its usage limit in every round), every
+finding fixed, the last round's fixes not reviewed again, 2026-12-02
 
 ## Goal
 
@@ -54,8 +57,8 @@ savedBots?: {
    connection the names and ids stay, so no row disappears, and `state` and `problem` are left out until the next answer.
 3. **Web** gives no `savedBots`. The shared screen then draws the group as today, with jobs. The web client is being
    retired (2026-12-01, two apps), and the phone keeps its lead rows.
-4. **Commands** on native: `bots.start {id}`, `bots.stop {id, stopSubSessions, subSessions}`, which send the core's
-   existing requests and show its refusal as the window's notice; and `app.settings {page?, bot?}`, where `bot` is an id or
+4. **Commands** on native: `bots.start {id}`, `bots.stop {id}`, which send the core's
+   existing requests and show its refusal as the window's notice (Stop of a bot with jobs asks first, in the window's close guard); and `app.settings {page?, bot?}`, where `bot` is an id or
    `"new"`. `open_screen("settings", {page})` already takes a page. An id that no longer exists opens the plain Bots page.
    Settings > Bots keeps one draft (`settings:bots:draft`) for a new bot and for edits alike, and this is the first way to
    reach another bot while it is kept. A kept draft is never replaced. If it is another bot's, or a new bot's, the page opens
@@ -64,6 +67,9 @@ savedBots?: {
 5. **Only a person starts a bot.** `bots.start` and `bots.stop` must be refused to `perch mod do` and to a call without a
    person's press, as `agent.consent.*` is in `run_command`. Find how the window tells the two apart. If it cannot for a
    screen's command, do not add the commands: the row's menu opens the bot's settings instead, and the owner is told.
+   Built: `perch.run` sees the press a screen is handling (`gesture::current`), so it hands
+   these two to the window itself and `run_command` refuses them; the native window has no `perch mod do`. Settings' own
+   Start (`perch.ask`) has the same check.
 6. Raise `SDK_VERSION` to the next minor version and describe the fields and commands in `docs/MOD-SDK.md`.
 
 ## Verification

@@ -203,7 +203,7 @@ it("a bot is in no bulk close: not Close all sessions of a Project, not a select
   expect(closed.sort()).toEqual(["other", "plain"]);
 });
 
-it("a bot's lead is one row of the Bots group, by name, and its home's Project is listed nowhere", () => {
+it("a bot's lead is one row of the Bots group, by name, with its jobs, and its home's Project is listed nowhere", () => {
   storage.set("perch.sidebar.organize", "project");
   // The core sends no Project for the bots' homes: their leads name a Project id the client does not have.
   usePerchStore.setState({ sessions: [
@@ -213,7 +213,22 @@ it("a bot's lead is one row of the Bots group, by name, and its home's Project i
     chat("job", { parentSessionId: "ann", botName: "Ann" }),
   ] });
   act(() => root.render(<WorkspaceOverview />));
-  expect(rowsIn("workspace-bots")).toEqual(["ann", "zed"]);
+  expect(rowsIn("workspace-bots")).toEqual(["ann", "job", "zed"]);
+  expect(get("workspace-session-job")!.parentElement!.hasAttribute("data-sub-session")).toBe(true);
+  expect(rowsIn("workspace-overview").filter((id) => id === "job")).toHaveLength(1);
+  // Their order is by name and age, so no row of the group is dragged.
+  act(() => usePerchStore.setState({ serverInfo: { protocolVersion: 1, capabilities: ["workspace.order.v1"] } as never }));
+  expect(get("workspace-bots")!.querySelector("[data-reorder-id]")).toBeNull();
+  expect(get("workspace-session-plain")!.closest("[data-reorder-id]")).not.toBeNull();
+  act(() => usePerchStore.setState({ serverInfo: null }));
+  // The job shown is lit under its bot, not also as its Project, which has no other session.
+  const filled = () => [...host.querySelectorAll("[class~='group/ph'][class~='bg-surface-1'], [class~='group/ws'][class~='bg-surface-1']")].length;
+  const before = usePerchStore.getState();
+  act(() => usePerchStore.setState({ sessions: before.sessions.filter((s) => s.id !== "plain"), activeWorkspaceId: before.workspaces[0]!.id, sessionId: null }));
+  expect(filled()).toBe(1);
+  act(() => usePerchStore.setState({ sessionId: "job" }));
+  expect(filled()).toBe(0);
+  act(() => usePerchStore.setState({ sessions: before.sessions, activeWorkspaceId: before.activeWorkspaceId, sessionId: before.sessionId }));
   expect(host.textContent).not.toContain("Bots ·");
   act(() => (get("workspace-bots-collapse") as HTMLElement).click());
   expect(rowsIn("workspace-bots")).toEqual([]);

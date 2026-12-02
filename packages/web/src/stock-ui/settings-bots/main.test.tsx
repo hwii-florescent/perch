@@ -40,7 +40,7 @@ function mount(over: Partial<BotsSettingsProps> = {}) {
     act(() => root.unmount());
     host.remove();
   };
-  return { q, button, type, render, actions, done };
+  return { q, button, type, render, actions, done, unmount: () => { root.unmount(); host.remove(); } };
 }
 
 it("a bot is listed with its state; a stopped one offers Start, an unknown one says why it cannot start, and none starts by itself", () => {
@@ -115,6 +115,124 @@ it("a sub-session that appears while Delete asks changes the question, and the a
   act(() => t.q("bot-stop-sub-sessions")!.click());
   expect(t.actions.remove).toHaveBeenCalledWith("b1", true, 1);
   t.done();
+});
+
+it("opens at the bot asked for or at New bot, once the list is there, and at the plain page for one that is gone", () => {
+  const bots = [bot(), bot({ id: "b2", name: "Night" })];
+  const t = mount({ open: "b2", bots: null });
+  expect(t.q("bot-editor")).toBeNull();
+  t.render({ bots });
+  expect(t.q("bot-editor")?.textContent).toContain("Edit Night");
+  act(() => t.button("Done").click());
+  t.render({ bots: [...bots] });
+  expect(t.q("bot-editor")).toBeNull();
+  t.done();
+  const fresh = mount({ open: "new", bots });
+  expect(fresh.q("bot-editor")?.textContent).toContain("New bot");
+  fresh.done();
+  // One that is gone, with nothing unsaved in the editor the page was left with.
+  const left = mount({ open: "b2", bots });
+  act(() => left.unmount());
+  const gone = mount({ open: "b9", bots });
+  expect(gone.q("bot-editor")).toBeNull();
+  expect(gone.q("bot-b2")).not.toBeNull();
+  gone.done();
+});
+
+it("opening another bot or New bot keeps a draft's unsaved changes, says so, and opens it once they are saved or cancelled", async () => {
+  const bots = [bot(), bot({ id: "b2", name: "Night" })];
+  const name = () => [...document.querySelectorAll<HTMLInputElement>("[data-testid=bot-editor] input")].find((input) => /Triage|Night/.test(input.value))!;
+  const left = mount({ bots });
+  act(() => left.button("Edit").click());
+  // The page is left with the editor open, and nothing changed in it: another bot may take its place.
+  act(() => left.unmount());
+  const looked = mount({ open: "b2", bots });
+  expect(name().value).toBe("Night");
+  looked.type(name(), "Night watch");
+  act(() => looked.unmount());
+
+  for (const [open, other] of [["b1", "Triage"], ["new", "a new bot"]]) {
+    const t = mount({ open, bots });
+    expect(name().value).toBe("Night watch");
+    expect(t.q("bot-kept-draft")?.textContent).toBe(`Unsaved changes to Night watch. Save or cancel them to open ${other}.`);
+    act(() => t.unmount());
+  }
+  expect(document.querySelector("[data-testid=bot-editor]")).toBeNull();
+  // The bot it belongs to opens on it, with nothing to say.
+  const own = mount({ open: "b2", bots });
+  expect([name().value, own.q("bot-kept-draft")]).toEqual(["Night watch", null]);
+  act(() => own.unmount());
+
+  const t = mount({ open: "b1", bots });
+  // Typed back to what it was for a moment, it is still the one being edited.
+  t.type(name(), "Night");
+  expect([name().value, t.q("bot-kept-draft")?.textContent]).toEqual(["Night", "Press Done to open Triage."]);
+  t.type(name(), "Night watch");
+  // What is typed while a Save is out stays, and nothing closes the editor until it answers.
+  let answer = (_: object) => {};
+  t.actions.save.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  act(() => t.q("bot-save")!.click());
+  expect(t.button("Cancel").disabled).toBe(true);
+  t.type(name(), "Night owl");
+  await act(async () => answer({}));
+  expect([name().value, t.button("Cancel").disabled]).toEqual(["Night owl", false]);
+  await act(async () => t.q("bot-save")!.click());
+  expect(t.actions.save).toHaveBeenLastCalledWith(expect.objectContaining({ id: "b2", name: "Night owl" }));
+  expect([name().value, t.q("bot-kept-draft")]).toEqual(["Triage", null]);
+  act(() => t.unmount());
+
+  // Triage's editor was left with nothing changed: opened again, it says what the core has by now.
+  const newer = mount({ open: "b1", bots: [bot({ name: "Triage two" }), bots[1]!] });
+  expect(name().value).toBe("Triage two");
+  newer.done();
+});
+
+it("a new bot that was saved has nothing unsaved, however the core keeps it, and one with only its agent chosen has", async () => {
+  const night = bot({ id: "b2", name: "Night" });
+  const agents = [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }];
+  // The form waits for the agents, since a new bot starts with the first.
+  const t = mount({ open: "new", bots: [night], agents: [] });
+  expect(t.q("bot-editor")).toBeNull();
+  t.render({ agents });
+  t.type(document.querySelector<HTMLInputElement>("[data-testid=bot-editor] input")!, " Triage ");
+  await act(async () => t.q("bot-save")!.click());
+  expect(t.actions.save).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude" }));
+  expect(t.button("Done")).toBeDefined();
+  act(() => t.unmount());
+  const other = mount({ open: "b2", bots: [night, bot({ sources: [{ kind: "telegram", config: {} }] })], agents });
+  expect(other.q("bot-editor")?.textContent).toContain("Edit Night");
+  other.done();
+
+  const fresh = mount({ open: "new", bots: [night], agents });
+  expect(fresh.button("Cancel")).toBeDefined();
+  act(() => fresh.q("bot-field-agent")!.click());
+  act(() => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === "Codex")!.click());
+  act(() => fresh.unmount());
+  const after = mount({ open: "b2", bots: [night], agents });
+  expect(after.q("bot-kept-draft")?.textContent).toContain("Unsaved changes to a new bot.");
+  act(() => after.button("Cancel").click());
+  expect(after.q("bot-editor")?.textContent).toContain("Edit Night");
+  after.done();
+});
+
+it("a new bot's Save is sent once, also when the page is left while it is out, and its editor stays until Done", async () => {
+  const night = bot({ id: "b2", name: "Night" });
+  let answer = (_: object) => {};
+  const t = mount({ open: "new", bots: [night] });
+  t.type(t.q("bot-field-name") as HTMLInputElement, "Triage");
+  t.actions.save.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  act(() => t.q("bot-save")!.click());
+  act(() => t.unmount());
+  const back = mount({ open: "b2", bots: [night] });
+  expect([(back.q("bot-save") as HTMLButtonElement).disabled, back.button("Cancel").disabled]).toEqual([true, true]);
+  await act(async () => answer({ id: "b9" }));
+  const both = [night, bot({ id: "b9" })];
+  // The connection drops and returns: only Done opens the bot asked for.
+  for (const bots of [both, null, both]) back.render({ bots });
+  expect(back.q("bot-kept-draft")?.textContent).toBe("Press Done to open Night.");
+  act(() => back.button("Done").click());
+  expect(back.q("bot-editor")?.textContent).toContain("Edit Night");
+  back.done();
 });
 
 it("an older core says it has no bots instead of showing controls", () => {

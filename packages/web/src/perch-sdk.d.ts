@@ -390,7 +390,10 @@ declare module "@perch/sdk" {
   // `workspace.restore {id}`, `workspace.files {id}`, `workspace.git {id}`, `worktree.remove {id}`, `worktree.cancel
   // {id}`, `worktree.retry {id}`, `worktree.dismiss {id}`, `host.select {id}`, `host.enable {id, enabled}`,
   // `host.refresh {id}`, `folder.select {cwd, host?}`, `quickchat.new`, `sessions.new`, `global.needsYou`,
-  // `app.settings`. A missing target throws; a command never acts on another one.
+  // `app.settings`. A missing target throws; a command never acts on another one. In the desktop window, where `savedBots`
+  // lists the bots, also `app.settings {page?, bot?}` (Settings at a section, at a bot by its id, or at New bot: `"new"`),
+  // `bots.start {id}` and `bots.stop {id}`. These two work only while the screen handles the person's own click or key;
+  // Stop asks what becomes of the bot's jobs itself, and what the core refuses is the window's notice.
 
   /** A host's connection: `disabled` is a host turned off in Settings. */
   export type HostState = "connected" | "connecting" | "error" | "disabled";
@@ -541,6 +544,19 @@ declare module "@perch/sdk" {
     sessions: SessionInfo[];
     projects: { id: string; name: string; project: ProjectInfo | null; sessions: SessionInfo[] }[];
   }
+  /** A saved bot, as `Navigation.savedBots` lists it. */
+  export interface SavedBotInfo {
+    id: string;
+    name: string;
+    /** Left out while the core cannot be reached: nothing is claimed. */
+    state?: "running" | "stopped" | "unknown";
+    /** Its session, when it has one. */
+    sessionId?: string;
+    /** Its live jobs: with some, Stop asks first. */
+    subSessions: number;
+    /** The first source that reports a problem, in words ("Slack has a problem"), and what it reports. */
+    problem?: { label: string; detail: string };
+  }
   export interface Navigation {
     hostId: string;
     /** The host is connected, so states are known; otherwise say nothing about them. */
@@ -553,9 +569,13 @@ declare module "@perch/sdk" {
     /** The projects, favourites first, then the order the core keeps (or by attention, when asked). Not Quickchat. */
     projects: ProjectInfo[];
     quickchat: ProjectInfo | null;
-    /** The host's bots, one row each: its lead session, by the bot's name (`SessionInfo.bot`). Their homes' Project is
-     * not one of `projects`. Absent from clients before bots had homes. */
+    /** The host's bots by name: each one's lead session (`SessionInfo.bot`) followed by its jobs, its sub-sessions, which
+     * are in no list of the Project they run in (`nestSessions` puts them under the lead). The bots' homes' Project is not
+     * one of `projects`. Absent from clients before bots had homes. */
     bots?: SessionInfo[];
+    /** Every saved bot on this computer by name, with a session or without. Absent on a remote host, from a core without
+     * `bots.v1`, until listed, and in the web client. */
+    savedBots?: SavedBotInfo[];
     /** Every listed session of the host, newest first. */
     sessions: SessionInfo[];
     /** The listed sessions by status, newest first in each, empty sections left out. */
@@ -2563,6 +2583,8 @@ declare module "@perch/sdk" {
     efforts?: Record<string, string[]>;
     /** Why the last change was refused, in the core's words. */
     error: string | null;
+    /** Open at this bot (its id) or at New bot (`"new"`). A kept draft of another is never replaced. */
+    open?: string;
     actions: {
       /** Saves a bot; resolves with its id, or why it was refused (with its id too when the bot was kept all the same). */
       save(bot: SettingsBotDraft): Promise<{ id?: string; error?: string }>;

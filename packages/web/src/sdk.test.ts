@@ -6,8 +6,8 @@ import { sdkSurface } from "./sdk";
 describe("@perch/sdk", () => {
   // The public surface is versioned: adding or removing an export means changing this list and SDK_VERSION together
   // (a removal or an incompatible change is a new major), and docs/MOD-SDK.md with them.
-  it("exports exactly the 1.19 surface", async () => {
-    expect(SDK_VERSION).toBe("1.19.0");
+  it("exports exactly the 1.20 surface", async () => {
+    expect(SDK_VERSION).toBe("1.20.0");
     expect(Object.keys(sdkSurface()).sort()).toEqual([
       "AgentIcon", "BrowserPage", "ChatVisual", "Chevron", "CloseIcon", "CodeEditor", "ConfirmDialog", "CopyButton", "DecisionsDialog", "Dialog", "DiffView",
       "EllipsisIcon", "FileAsset", "FileEntryMenu", "FileIcon", "FolderBrowser", "GearIcon", "GitMarker", "HostStateDot", "InstructionsDialog",

@@ -72,6 +72,8 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     const hosts = useHosts();
     const adding = useAddProject();
     const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, bots = [], activeWorkspaceId, activeSessionId: sessionId } = nav;
+    // Its row is in the Bots group, so its Project's row does not stand in for it.
+    const botShown = bots.some((session) => session.id === sessionId);
     const showNestHints = nav.shortcuts;
     // Which host the Add project dialog registers on; starts as the active one.
     const [addHostId, setAddHostId] = useState(activeHostId);
@@ -247,13 +249,15 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     function sessionRow(session, siblings, group, variant, detail = "", family = {}) {
         const { kids = [], folded = false, nested = false, last = false } = family;
         const active = session.id === sessionId;
+        // The bots are by name and their jobs oldest first: no row of theirs moves.
+        const fixed = group === "bots";
         if (!isBot(session))
             listed.push(session.id);
         // Folded away, a lead still says what needs you among its sub-sessions.
         const hidden = folded ? Object.keys(SECTION_WORDS).filter((key) => key !== "idle").map((key) => ({ key, count: kids.filter((kid) => kid.section === key).length })).find((one) => one.count > 0) : undefined;
         return (_jsx(SessionRow, {
             session: session,
-            siblings: siblings.map((other) => other.id).join("\n"),
+            siblings: fixed ? "" : siblings.map((other) => other.id).join("\n"),
             group: group,
             variant: variant,
             detail: detail,
@@ -267,7 +271,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             hiddenKey: hidden?.key,
             hiddenCount: hidden?.count ?? 0,
             reachable: reachable,
-            draggable: !!reorderable && !compact && group !== "list",
+            draggable: !!reorderable && !compact && group !== "list" && !fixed,
             actions: rowActions
         }, session.id));
     }
@@ -642,7 +646,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                             },
                             onBlur: () => setRenamingId(null)
                         })) : (_jsxs("div", {
-                            className: cn("group/ws relative flex flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", workspaceActive && workspace.sessions.length === 0 && "bg-surface-1"),
+                            className: cn("group/ws relative flex flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", workspaceActive && !botShown && workspace.sessions.length === 0 && "bg-surface-1"),
                             children: [
                                 _jsxs("button", {
                                     type: "button",
@@ -717,7 +721,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         return (_createElement("div", { ...projectDnd.zone, className: "workspace-project flex flex-col gap-[2px]", key: project.id, "data-testid": `workspace-project-${project.id}` },
             _jsxs("div", {
                 ...withDrag(longPress((x, y) => setMenu({ x, y, label: "Project actions", items: projectMenu(project) })), renamingProjectId === project.id ? {} : projectDnd.handle),
-                className: cn("group/ph relative flex cursor-pointer flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", HOLDABLE, single && "workspace-entry", single && single.id === activeWorkspaceId && (projectCollapsed || project.sessions.length === 0) && "bg-surface-1"),
+                className: cn("group/ph relative flex cursor-pointer flex-wrap items-stretch rounded-[6px] hover:bg-surface-1", HOLDABLE, single && "workspace-entry", single && single.id === activeWorkspaceId && !botShown && (projectCollapsed || project.sessions.length === 0) && "bg-surface-1"),
                 "data-testid": single ? `workspace-entry-${single.id}` : undefined,
                 onClick: (event) => {
                     if (renamingProjectId === project.id || event.target.closest("button, input, a"))

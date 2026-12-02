@@ -85,6 +85,36 @@ pub struct Store {
     /// Sessions the core said it deleted (`session.deleted`) while the window followed it: their
     /// tabs close even when no terminal is attached to hear it.
     pub deleted: Vec<String>,
+    /// This computer's saved bots by name; `None` until the core listed them (`bots.v1`).
+    pub saved_bots: Option<Vec<SavedBot>>,
+}
+
+/// One saved bot, whether or not it has a session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedBot {
+    pub id: String,
+    pub name: String,
+    /// `running`, `stopped` or `unknown`; absent while the core cannot be reached, so nothing is claimed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Its lead session, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// Its live jobs, for the question Stop asks.
+    pub sub_sessions: u32,
+    /// The first source that reports a problem.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<BotProblem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotProblem {
+    /// "Slack has a problem".
+    pub label: String,
+    /// What the source reported.
+    pub detail: String,
 }
 
 /// A computer's agent list while it is not simply answered.
@@ -253,8 +283,11 @@ pub struct Navigation {
     pub reorderable: bool,
     pub projects: Vec<ProjectInfo>,
     pub quickchat: Option<ProjectInfo>,
-    /// The Bots group: one row per bot, its lead, by the bot's name (the web's `bots`).
+    /// The Bots group: each bot's lead by the bot's name, followed by its jobs (the web's `bots`).
     pub bots: Vec<SessionInfo>,
+    /// Every saved bot, on this computer only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_bots: Option<Vec<SavedBot>>,
     pub sessions: Vec<SessionInfo>,
     pub status: Vec<StatusGroup>,
     pub needs_you: usize,
@@ -620,20 +653,6 @@ pub fn workspace_record(store: &Store, id: &str) -> Option<WorkspaceSummary> {
     })
 }
 
-/// `sessionsForWorkspace`: newest first.
-fn sessions_for_workspace<'a>(
-    sessions: &[&'a SessionSummary],
-    workspace: &WorkspaceSummary,
-) -> Vec<&'a SessionSummary> {
-    let mut mine: Vec<&SessionSummary> = sessions
-        .iter()
-        .copied()
-        .filter(|s| in_workspace(s, workspace))
-        .collect();
-    mine.sort_by_key(|s| std::cmp::Reverse(s.created_at));
-    mine
-}
-
 /// The facts `info` needs about attention.
 struct Facts<'a> {
     /// The last of `needsYou`'s events per session, as the web's map keeps it.
@@ -732,6 +751,24 @@ pub fn move_beside(ids: &[String], id: &str, target: &str, after: bool) -> Vec<S
     rest
 }
 
+/// The sidebar's `rows` with `id` moved beside `target`. In one workspace that is a move in its whole strip, as the web's
+/// `moveChat`: the strip also has a bot's jobs, which are no rows there and keep their places.
+pub fn move_row(
+    store: &Store,
+    rows: &[String],
+    id: &str,
+    target: &str,
+    after: bool,
+) -> Vec<String> {
+    let strip = store
+        .sessions
+        .iter()
+        .find(|s| s.id == id)
+        .map(|s| strip_of_workspace(store, s))
+        .filter(|strip| strip.iter().any(|other| other == target));
+    move_beside(strip.as_deref().unwrap_or(rows), id, target, after)
+}
+
 /// Above this many ids, an order written is pruned to the live ones (`PRUNE_ABOVE`).
 const PRUNE_ABOVE: usize = 256;
 
@@ -778,6 +815,8 @@ struct Builder<'a> {
     /// The listed sessions (`sessions` in `navigation.ts`), in the store's order.
     sessions: Vec<&'a SessionSummary>,
     listed: HashSet<&'a str>,
+    /// The bots' jobs (`botJobs`): sub-sessions of a bot's lead, listed with the bot and not in their Project.
+    jobs: HashSet<&'a str>,
     facts: Facts<'a>,
     reachable: bool,
 }
@@ -801,6 +840,22 @@ impl<'a> Builder<'a> {
             })
             .collect();
         let listed: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+        let leads: HashSet<(&str, &str)> = store
+            .sessions
+            .iter()
+            .filter(|s| is_bot_lead(s))
+            .map(|s| (s.host_id.as_str(), s.id.as_str()))
+            .collect();
+        let jobs: HashSet<&str> = store
+            .sessions
+            .iter()
+            .filter(|s| {
+                s.parent_session_id
+                    .as_deref()
+                    .is_some_and(|lead| leads.contains(&(s.host_id.as_str(), lead)))
+            })
+            .map(|s| s.id.as_str())
+            .collect();
         // The hold applies to the session on screen, and only while it is listed.
         let held = store
             .held
@@ -817,6 +872,7 @@ impl<'a> Builder<'a> {
             view,
             sessions,
             listed,
+            jobs,
             facts: Facts { needs, ids, held },
             reachable: reachable(store, &view.host_id),
         }
@@ -924,11 +980,12 @@ impl<'a> Builder<'a> {
         )
     }
 
-    /// A checkout's listed sessions in its strip's order.
+    /// The sessions a checkout lists in the sidebar, in its strip's order: not a bot's jobs, which keep their tab there
+    /// and are rows of their bot.
     fn strip_sessions(&self, workspace: &WorkspaceSummary) -> Vec<&'a SessionSummary> {
         self.strip(workspace)
             .into_iter()
-            .filter(|s| self.listed.contains(s.id.as_str()))
+            .filter(|s| self.listed.contains(s.id.as_str()) && !self.jobs.contains(s.id.as_str()))
             .collect()
     }
 
@@ -1008,12 +1065,7 @@ impl<'a> Builder<'a> {
             }
         }
         if self.view.sort_by_attention {
-            roots.sort_by_key(|w| {
-                (
-                    !w.pinned,
-                    self.urgency(&sessions_for_workspace(&self.sessions, w)),
-                )
-            });
+            roots.sort_by_cached_key(|w| (!w.pinned, self.urgency(&self.strip_sessions(w))));
         }
         let own: Vec<&SessionSummary> = all.iter().flat_map(|w| self.strip_sessions(w)).collect();
         let local = project.host_id == LOCAL;
@@ -1165,7 +1217,7 @@ impl<'a> Builder<'a> {
             .map(|(at, (project, info))| {
                 let urgent = workspaces_for_project(&store.workspaces, &project.id)
                     .iter()
-                    .map(|w| self.urgency(&sessions_for_workspace(&self.sessions, w)))
+                    .map(|w| self.urgency(&self.strip_sessions(w)))
                     .min()
                     .unwrap_or(SECTIONS.len())
                     .min(SECTIONS.len());
@@ -1278,13 +1330,20 @@ impl<'a> Builder<'a> {
             }]
         };
 
-        // The Bots group: every bot's lead on this computer, whatever the terminal filter says, by the bot's name.
-        let mut bots: Vec<&SessionSummary> = store
-            .sessions
-            .iter()
-            .filter(|s| s.host_id == host_id && is_bot_lead(s))
-            .collect();
-        bots.sort_by(|a, b| a.bot_name.cmp(&b.bot_name));
+        // The Bots group: every bot's lead on this computer by the bot's name, each followed by its jobs, oldest first,
+        // whatever the terminal filter says.
+        let on_host = || store.sessions.iter().filter(|s| s.host_id == host_id);
+        let mut leads: Vec<&SessionSummary> = on_host().filter(|s| is_bot_lead(s)).collect();
+        leads.sort_by_cached_key(|s| (s.bot_name.as_ref().map(|n| n.to_lowercase()), &s.id));
+        let mut bots: Vec<SessionInfo> = Vec::new();
+        for lead in leads {
+            let mut jobs: Vec<&SessionSummary> = on_host()
+                .filter(|s| s.parent_session_id.as_deref() == Some(lead.id.as_str()))
+                .collect();
+            jobs.sort_by_key(|s| s.created_at);
+            bots.push(self.info(lead));
+            bots.extend(jobs.into_iter().map(|s| self.info(s)));
+        }
         let snapshot = store.snapshots.get(host_id);
         let can_reorder = self.reachable
             && (host_id != LOCAL || store.hostname.is_some())
@@ -1303,7 +1362,8 @@ impl<'a> Builder<'a> {
             reorderable: can_reorder && !self.view.sort_by_attention,
             projects,
             quickchat,
-            bots: bots.iter().map(|s| self.info(s)).collect(),
+            bots,
+            saved_bots: store.saved_bots.clone().filter(|_| host_id == LOCAL),
             sessions: host_sessions.iter().map(|s| self.info(s)).collect(),
             needs_you: if self.reachable {
                 group(Attention::NeedsYou).len()
@@ -1496,6 +1556,10 @@ mod tests {
         .unwrap()
     }
 
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
     fn session_folders_group_the_shown_computers_sessions_newest_first() {
         let store = Store {
@@ -1538,8 +1602,8 @@ mod tests {
         assert!(folders(&shown)[1].1, "the shown session's folder");
     }
 
-    /// As the web's sidebar test: a bot's lead is one row of the Bots group, by name, terminal or not, and by status
-    /// a lead outside every listed Project is under Bots, not Other; its sub-session is not a row there.
+    /// As the web's sidebar test: a bot's lead is one row of the Bots group, by name, terminal or not, its job straight
+    /// after it, and by status a lead outside every listed Project is under Bots, not Other.
     #[test]
     fn a_bots_lead_is_one_row_of_the_bots_group_by_name() {
         let bot = |id: &str, name: &str, parent: Option<&str>, provider: &str| -> SessionSummary {
@@ -1552,15 +1616,15 @@ mod tests {
         let store = Store {
             sessions: vec![
                 bot("zed", "Zed", None, "claude"),
-                bot("ann", "Ann", None, "terminal"),
-                bot("job", "Ann", Some("ann"), "claude"),
+                bot("ann", "ann", None, "terminal"),
+                bot("job", "ann", Some("ann"), "claude"),
                 session("plain", LOCAL, "/a", 1),
             ],
             ..Store::default()
         };
         let nav = navigation(&store, &View::default());
         let ids: Vec<&str> = nav.bots.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["ann", "zed"]);
+        assert_eq!(ids, ["ann", "job", "zed"]);
         let by_status: Vec<(String, Vec<String>)> = nav
             .status
             .iter()
@@ -1581,6 +1645,120 @@ mod tests {
         assert!(!by_status
             .iter()
             .any(|(id, rows)| id == "other" && rows.contains(&"zed".to_string())));
+    }
+
+    /// The web's `navigation.test.ts` has the same cases: a bot's job is listed with the bot and in no list or order of
+    /// the Project it runs in, until it is an ordinary session there again.
+    #[test]
+    fn a_bots_job_is_listed_with_the_bot_and_not_in_its_project() {
+        let session = |id: &str, workspace: &str, extra: serde_json::Value| -> SessionSummary {
+            let mut value = json!({
+                "id": id, "title": id, "cwd": "/a", "createdAt": 1, "status": "idle", "hostId": LOCAL,
+                "cliProviderId": "claude", "projectId": format!("p-{workspace}"), "workspaceId": workspace,
+            });
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(value).unwrap()
+        };
+        let projects = ["a", "b"].map(|id| -> ProjectSummary {
+            serde_json::from_value(json!({
+                "id": format!("p-{id}"), "hostId": LOCAL, "name": id, "path": format!("/{id}"),
+                "favorite": false, "createdAt": 0, "updatedAt": if id == "a" { 2 } else { 1 },
+            }))
+            .unwrap()
+        });
+        let mut store = Store {
+            connected: true,
+            projects: projects.to_vec(),
+            workspaces: vec![workspace("a", "/a"), workspace("b", "/b")],
+            sessions: vec![
+                session("lead", "home", json!({ "botName": "Ann" })),
+                session("own", "a", json!({})),
+                session("kid", "a", json!({ "parentSessionId": "own" })),
+                session(
+                    "job",
+                    "b",
+                    json!({ "parentSessionId": "lead", "blocked": true }),
+                ),
+            ],
+            ..Store::default()
+        };
+        let by_attention = View {
+            sort_by_attention: true,
+            ..View::default()
+        };
+        let lists = |store: &Store| {
+            let ids = |list: &[SessionInfo]| list.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+            let nav = navigation(store, &by_attention);
+            let projects: Vec<_> = nav
+                .projects
+                .iter()
+                .map(|p| {
+                    (
+                        p.name.clone(),
+                        ids(&p.sessions),
+                        ids(&p.workspaces[0].sessions),
+                        p.top,
+                    )
+                })
+                .collect();
+            (ids(&nav.bots), projects, nav.needs_you, nav.sessions.len())
+        };
+        let own = ids(&["own", "kid"]);
+        assert_eq!(
+            lists(&store),
+            (
+                ids(&["lead", "job"]),
+                vec![
+                    ("a".into(), own.clone(), own.clone(), Some("idle")),
+                    ("b".into(), vec![], vec![], None),
+                ],
+                1,
+                4
+            ),
+            "the job asks in its bot's group only; By status and the count still have it"
+        );
+        // Its lead was closed and it goes on as an ordinary session: its Project's again, and most urgent there.
+        store.sessions[3].parent_session_id = None;
+        assert_eq!(
+            lists(&store),
+            (
+                ids(&["lead"]),
+                vec![
+                    ("b".into(), ids(&["job"]), ids(&["job"]), Some("needs")),
+                    ("a".into(), own.clone(), own, Some("idle")),
+                ],
+                1,
+                4
+            )
+        );
+    }
+
+    /// A move in the sidebar names the rows it lists; the strip keeps the job it does not list in its place.
+    #[test]
+    fn a_move_in_the_sidebar_moves_one_tab_past_a_job_it_does_not_list() {
+        let mut job = session("job", LOCAL, "/a", 2);
+        job.parent_session_id = Some("lead".into());
+        let mut store = Store {
+            sessions: vec![
+                session("one", LOCAL, "/a", 1),
+                job,
+                session("two", LOCAL, "/a", 3),
+            ],
+            ..Store::default()
+        };
+        for core in [vec![], ids(&["one", "job", "two"])] {
+            store.order.insert(LOCAL.into(), (vec![], core.clone()));
+            let rows = move_row(&store, &ids(&["one", "two"]), "two", "one", false);
+            let order = write_scope(&core, &rows, None);
+            store.order.insert(LOCAL.into(), (vec![], order));
+            assert_eq!(
+                strip_of_workspace(&store, &store.sessions[0]),
+                ids(&["two", "one", "job"])
+            );
+        }
     }
 
     fn workspace(id: &str, path: &str) -> WorkspaceSummary {
