@@ -9,6 +9,8 @@ dependencies: [1]
 
 # Phase 2: The focus ring
 
+Status: done, reviewed by claude opus via claude -p (pi's codex model hit its usage limit after round 1 FAIL; rounds 2 and 3 PASS), 2026-12-03
+
 ## Goal
 
 The engine draws CSS `outline`, so the web's focus ring shows natively from the same stylesheet: a 2px accent ring
