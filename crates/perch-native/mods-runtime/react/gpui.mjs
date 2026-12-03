@@ -444,6 +444,8 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   if (node.kind === "input" && !node.disabled) {
     el = el.on_mouse_down("left", (event, cx) => {
       if (event.bounds) handle.setBounds(node.id, event.bounds);
+      // A press, so a box it focuses shows no ring (a field keeps its look, as in a browser).
+      if (handle.document) handle.document.lastInput = "pointer";
       handle.focus(node.id);
       cx.notify();
     });

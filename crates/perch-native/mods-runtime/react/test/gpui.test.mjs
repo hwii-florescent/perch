@@ -637,3 +637,24 @@ test("tabbing from one control to the next moves the ring through kept frames: t
     assert.ok(state.reused > 0, "unchanged parts were kept");
   } finally { handle.unmount(); }
 });
+
+test("a press on a check box focuses it without a focus ring; Tab then shows one", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  const perch = { isMac: true, theme: () => ({ accent: "#ff8800" }), render() {}, error: (e) => { throw e; } };
+  const handle = runtime.mount(perch, () => h("div", {}, h("input", { type: "checkbox", "data-testid": "c", onChange: () => {} })), { container: { width: 200, height: 100 } });
+  await new Promise((r) => setTimeout(r, 0));
+  const ring = () => { handle.describe(); const walk = (n) => (n.meta?.attrs?.["data-testid"] === "c" ? n : (n.children ?? []).map(walk).find(Boolean)); return walk(handle.description.root).outline; };
+  try {
+    const { kit, handlers } = recordingKit();
+    runtime.describeToGpui(handle.description, kit, handle, files);
+    const press = [...handlers].find(([key]) => key.endsWith(":on_mouse_down:left"));
+    press[1]({}, cx());
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(handle.document.activeElement.props["data-testid"], "c", "the press focused it");
+    assert.equal(ring(), undefined, "a press shows no ring");
+    handle.key({ key: "Tab" });
+    handle.key({ key: "Tab", shiftKey: true });
+    assert.ok(ring(), "a key shows it");
+  } finally { handle.unmount(); }
+});

@@ -18544,7 +18544,7 @@ function gk(e, a, r, s, i, c, d, u, m, b, v) {
     r.dispatch(e.id, "scroll", {}), q.notify();
   })), _ && e.meta.attrs["data-keep-place"] !== void 0 && (S = S.keep_place(String(e.meta.attrs["data-keep-place"]))), _ || Fs.has(e)) for (const M of e.children ?? []) M.kind !== "text" && Fs.add(M);
   e.kind === "input" && !e.disabled && (S = S.on_mouse_down("left", (M, q) => {
-    M.bounds && r.setBounds(e.id, M.bounds), r.focus(e.id), q.notify();
+    M.bounds && r.setBounds(e.id, M.bounds), r.document && (r.document.lastInput = "pointer"), r.focus(e.id), q.notify();
   }));
   const N = e.kind === "input" ? e : e.meta?.tag === "label" ? og(e) : null;
   N && !N.disabled && /^(checkbox|radio)$/.test(N.input_type) && (S = S.on_click((M, q) => {
