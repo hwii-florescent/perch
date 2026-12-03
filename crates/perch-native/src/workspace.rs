@@ -72,6 +72,7 @@ mod browsing;
 mod chat;
 mod context_bridge;
 mod links;
+mod regions;
 mod review;
 mod run_ask;
 mod suggestions;
@@ -349,6 +350,9 @@ pub struct Workspace {
     keyboard_held: Option<(String, u64)>,
     /// What had the window's focus when the hold was last looked at (`None`: nothing, or no hold).
     held_focus: Option<gpui::WeakFocusHandle>,
+    /// The in-flow screen that held the keyboard when the modal screens now open came up (`regions.rs`): it takes the
+    /// keyboard back, at the control it left, once the last of them closes.
+    holder_before_modal: Option<(String, u64)>,
     /// A press on a tab of the strip, which may become a drag (`tab.beginDrag`).
     drag: Option<TabDrag>,
     /// A press a mod follows (`pointer.follow`) while it lasts, and the pointer last forwarded
@@ -507,6 +511,7 @@ impl Workspace {
             worktree_requests: 0,
             keyboard_held: None,
             held_focus: None,
+            holder_before_modal: None,
             drag: None,
             follow: None,
             pointer: Value::Null,
@@ -1340,6 +1345,14 @@ impl Workspace {
         } else {
             return;
         };
+        // Another screen took the keyboard than the one it was on its way to: that hand-over is over.
+        if held {
+            if let Some((_, perch)) = screens::mods(cx) {
+                if perch.transfer().is_some_and(|t| t.to != id) {
+                    perch.end_transfer(None);
+                }
+            }
+        }
         if self.keyboard_held != now {
             self.keyboard_held = now;
             cx.notify();
@@ -1378,6 +1391,11 @@ impl Workspace {
     /// Whether a field of an in-flow mod holds the keyboard.
     pub fn keyboard_held(&self) -> bool {
         self.keyboard_held.is_some()
+    }
+
+    /// The key of the in-flow copy that holds the keyboard, if one does.
+    pub fn keyboard_holder(&self) -> Option<&str> {
+        self.keyboard_held.as_ref().map(|(key, _)| key.as_str())
     }
 
     /// A hold whose copy is no longer drawn (`wanted`), or has loaded again, holds nothing: the
@@ -1487,6 +1505,9 @@ impl Workspace {
         };
         if let Some(handle) = open.focus_back {
             handle.focus(window, cx);
+        }
+        if self.screens.top_modal().is_none() {
+            self.give_back_to_holder(window, cx);
         }
         // The modal beneath looks again: one whose source focuses nothing (Settings) takes the keyboard
         // now that nothing is over it (`screen.js`).
@@ -3010,6 +3031,8 @@ impl Workspace {
 
     /// Give the keyboard to the pane the person clicked.
     fn focus_pane(&mut self, id: &str, cx: &mut Context<Self>) {
+        // A press on a pane ends a hand-over of the keyboard to a screen that has not answered yet.
+        self.cancel_transfer(cx);
         if self.tabs.active() != Some(id) && self.tabs.show(id) {
             self.after_change(cx);
         }
@@ -4186,6 +4209,21 @@ impl Workspace {
                 s @ (Side::Right | Side::Down) => self.split(s, cx)?,
                 _ => return Err(r#"{direction} is "right" or "down"."#.into()),
             },
+            "focus.region.next" => self.move_region(true, window, cx),
+            "focus.region.prev" => self.move_region(false, window, cx),
+            // A screen's keyboard left it (its tab order ended, it has no stop, or Escape): where it goes next.
+            "focus.region.leave" => {
+                let from = text("from").ok_or("This command needs {from}.")?;
+                let load = args.and_then(|a| a["load"].as_u64()).unwrap_or(0);
+                self.leave_region(
+                    from,
+                    load,
+                    text("dir").unwrap_or("next"),
+                    number("hops").unwrap_or(0),
+                    window,
+                    cx,
+                );
+            }
             "panes.next" => {
                 self.tabs.cycle(1);
                 self.after_change(cx);
@@ -5975,10 +6013,14 @@ impl gpui::Render for Workspace {
         self.let_go_of_stale_hold(&wanted, cx);
         self.screens.place(wanted.clone(), window, cx);
         self.look_again_when_focus_moves(window, cx);
+        self.watch_transfer(cx);
         self.browser_engine_frame(&wanted, window, cx);
         // A terminal that attaches takes the keyboard when it first draws; the tab that has it in
         // the layout keeps it. A modal screen has the keyboard while it is up.
-        if self.screens.top_modal().is_none() && self.keyboard_held.is_none() {
+        if self.screens.top_modal().is_none()
+            && self.keyboard_held.is_none()
+            && !self.keyboard_on_its_way(cx)
+        {
             let peeked = self
                 .peek
                 .as_ref()

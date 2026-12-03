@@ -39,7 +39,7 @@ export default function PaneHeader({ id, corner }: { id: string; corner?: boolea
       className={cn(
         "flex shrink-0 items-center gap-1.5 bg-panel-bg px-1.5 text-xs text-subtext-0",
         // `hover`: drawn over the terminal while the pointer is on the pane, so the terminal never resizes.
-        look.headerReveal === "hover" && cn("absolute inset-x-0 z-20 opacity-0 transition-opacity group-hover:opacity-100", look.headerAt === "bottom" ? "bottom-0" : "top-0"),
+        look.headerReveal === "hover" && cn("absolute inset-x-0 z-20 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100", look.headerAt === "bottom" ? "bottom-0" : "top-0"),
         look.headerReveal !== "hover" && look.headerAt === "bottom" && "order-last",
       )}
       style={{ height: look.headerHeight }}

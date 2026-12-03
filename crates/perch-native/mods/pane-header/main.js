@@ -10,4 +10,4 @@ import PaneHeader from "./pane-header/main.js";
 /** The box the header fills, as the web lays it on its card. */
 const CARD = { display: "flex", flexDirection: "column", width: "100%", height: "100%", overflow: "hidden", background: "var(--card-bg)", position: "relative" };
 
-export default screen("pane-header", PaneHeader, { container: CARD, props: (raw) => raw });
+export default screen("pane-header", PaneHeader, { container: CARD, props: (raw) => raw, keyboard: "in-flow" });

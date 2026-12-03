@@ -286,6 +286,46 @@ fn window(rig: &mut Rig) {
         .log
         .contains(&format!("{key} highlight none")));
 
+    // F6 from the page gives the keyboard back, and the window's next part takes it; Shift-F6 comes back to the page,
+    // and once more to its toolbar.
+    h.ws(|ws, _| ws.browser_pages().unwrap().borrow_mut().focus(&key));
+    h.wait("the page has the keyboard", |_| {
+        calls.borrow().focused.as_deref() == Some(key.as_str())
+    });
+    let mut region = |h: &mut Harness, command: &str| {
+        h.window
+            .update(&mut h.cx, |ws, window, cx| {
+                ws.run_command(command, None, window, cx)
+            })
+            .unwrap()
+            .unwrap();
+        h.draw();
+        h.wait("the screen answers", |h| {
+            h.ws(|ws, _| ws.keyboard_holder().is_some()) || calls.borrow().focused.is_some()
+        });
+        h.ws(|ws, _| ws.keyboard_holder().map(str::to_string))
+    };
+    assert_eq!(
+        region(&mut h, "focus.region.next").as_deref(),
+        Some("status")
+    );
+    assert_eq!(
+        calls.borrow().focused,
+        None,
+        "the page let go of the keyboard"
+    );
+    assert_eq!(region(&mut h, "focus.region.prev"), None);
+    assert_eq!(
+        calls.borrow().focused.as_deref(),
+        Some(key.as_str()),
+        "the page has it again"
+    );
+    assert_eq!(
+        region(&mut h, "focus.region.prev").as_deref(),
+        Some(toolbar.as_str())
+    );
+    assert_eq!(calls.borrow().focused, None);
+
     // Send: Ask agent opens on the page's notes with their pictures (the drawing for the first); nothing is sent.
     run(
         &mut h,

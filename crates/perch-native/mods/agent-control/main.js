@@ -63,4 +63,4 @@ function props(raw) {
   };
 }
 
-export default screen("agent-control", Controls, { container: PANE, props });
+export default screen("agent-control", Controls, { container: PANE, props, keyboard: "in-flow" });

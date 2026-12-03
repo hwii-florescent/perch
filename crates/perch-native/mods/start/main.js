@@ -13,4 +13,4 @@ import Start from "./start/main.js";
 /** The main area's box: the page is a column that fills it. */
 const AREA = { display: "flex", flexDirection: "column", width: "100%", height: "100%" };
 
-export default screen("start", Start, { container: AREA });
+export default screen("start", Start, { container: AREA, keyboard: "in-flow" });

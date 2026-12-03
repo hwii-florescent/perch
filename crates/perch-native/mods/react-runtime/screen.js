@@ -309,6 +309,31 @@ export function screen(id, Component, options = {}) {
             task.notify();
           });
         }
+        // The window asks this screen to take the keyboard (F6, or Tab out of the part before it). Done after this frame,
+        // and only if the request still stands then (answered, replaced or dropped meanwhile).
+        if (options.keyboard === "in-flow") {
+          const request = copy.host.focusRequest();
+          if (request && request.serial !== this.asked) {
+            this.asked = request.serial;
+            cx.timer.after(0, (task) => {
+              if (copy.closed) return;
+              const standing = copy.host.focusRequest();
+              if (!standing || standing.serial !== request.serial) return;
+              copy.enter();
+              if (this.handle.focusEdge(request.edge)) {
+                // Held and focused in one turn: the window hands the keyboard to a terminal only while nothing is on its way.
+                this.hold(true);
+                this.keys.focus();
+                this.armed = true;
+                copy.host.focusDone(request.serial);
+              } else {
+                // No stop to take it: the window carries on to the next part, or the previous one when it came from behind.
+                copy.host.leaveKeyboard(request.edge === "last" ? "prev" : "next");
+              }
+              task.notify();
+            });
+          }
+        }
         // Nothing of its own is focused any more (its form closed), or the keyboard went elsewhere: it lets go.
         if (this.held && (!focusedHere(this.handle.document) || (this.armed && !ownFocus))) {
           // The keyboard went elsewhere while a field of its own had it: that field loses the focus, as in a page, so
@@ -333,8 +358,14 @@ export function screen(id, Component, options = {}) {
           // A key from an engine inside the screen (its focus is not the screen's own) is the engine's alone.
           if (!this.keys.is_focused()) return;
           const result = this.handle.key(domKey(event));
-          // The end of an in-flow screen's order: the window moves the keyboard on.
-          if (typeof result === "string" && result.startsWith("edge-")) this.edge = result;
+          // The end of an in-flow screen's order, or an Escape with nothing to cancel: the keyboard leaves the screen for
+          // the next or previous part of the window, or for the focused pane. The control it leaves keeps its place
+          // (`blur` notes it) for when the keyboard comes back.
+          if (typeof result === "string" && (result.startsWith("edge-") || result === "escape")) {
+            this.handle.blur();
+            this.hold(false);
+            copy.host.leaveKeyboard(result === "escape" ? "pane" : result === "edge-prev" ? "prev" : "next");
+          }
           if (result) cx.stop_propagation();
           cx.notify();
         }));

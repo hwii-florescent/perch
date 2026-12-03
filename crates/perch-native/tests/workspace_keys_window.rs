@@ -201,6 +201,252 @@ fn rig(user: PathBuf) -> Rig {
     Rig { cx, window, asked }
 }
 
+/// The latest focus report of screen `key` (`{ active, order, describes }`).
+fn focus_of(rig: &mut Rig, key: &str) -> Value {
+    rig.cx.update(|cx| {
+        mods::screens::mods(cx)
+            .expect("mods are running")
+            .1
+            .focus_report(key)
+            .unwrap_or(Value::Null)
+    })
+}
+
+/// The key of the screen that holds the keyboard.
+fn holder(rig: &mut Rig) -> Option<String> {
+    rig.ws(|ws, _, _| ws.keyboard_holder().map(str::to_string))
+}
+
+/// Runs window command `name`, as a key or the palette would.
+fn command(rig: &mut Rig, name: &str, args: Value) -> Result<(), String> {
+    rig.ws(|ws, window, cx| ws.run_command(name, Some(&args), window, cx))
+}
+
+/// Whether a request for a screen's keyboard is on its way.
+fn on_its_way(rig: &mut Rig) -> bool {
+    rig.cx.update(|cx| {
+        mods::screens::mods(cx)
+            .expect("mods are running")
+            .1
+            .transfer()
+            .is_some()
+    })
+}
+
+/// F6 and Shift-F6 walk the parts of the window in the web's order: the drawer's screen, the status bar, the sidebar,
+/// the strip, and the terminal; the terminal does not take the keyboard back from a screen on its way, and Shift-F6 walks
+/// the same way back.
+fn f6_walk(rig: &mut Rig) {
+    rig.open("alpha");
+    rig.ws(|ws, _, cx| ws.show_files("w1", cx));
+    rig.draw();
+    assert!(rig.terminal_focused());
+    for key in ["files#drawer", "status", "sidebar", "tabs"] {
+        assert!(rig.press("f6"), "F6 is the window's");
+        assert_eq!(holder(rig).as_deref(), Some(key));
+        assert!(
+            !rig.terminal_focused(),
+            "the terminal does not take the keyboard from {key}"
+        );
+    }
+    assert!(rig.press("f6"));
+    assert_eq!(holder(rig), None);
+    assert!(
+        rig.terminal_focused(),
+        "the terminal has the keyboard back at its own part"
+    );
+    for key in ["tabs", "sidebar", "status", "files#drawer"] {
+        assert!(rig.press("shift-f6"));
+        assert_eq!(holder(rig).as_deref(), Some(key));
+        assert!(!rig.terminal_focused());
+    }
+    assert!(rig.press("shift-f6"));
+    assert!(rig.terminal_focused() && holder(rig).is_none());
+    // The drawer closed, the status bar is the next part.
+    command(rig, "global.drawer", json!({})).unwrap();
+    rig.draw();
+    assert!(rig.press("f6"));
+    assert_eq!(holder(rig).as_deref(), Some("status"));
+    assert!(rig.press("shift-f6"));
+    assert!(rig.terminal_focused());
+    println!("f6 walk: ok");
+}
+
+/// Tab past a screen's last control carries on into the next part, and Shift-Tab before its first into the previous: the
+/// sidebar to the strip, and back to the status bar's last control; Escape gives the keyboard to the terminal.
+fn tab_into_the_next_part(rig: &mut Rig) {
+    rig.open("alpha");
+    assert!(rig.terminal_focused());
+    assert!(rig.press("f6") && rig.press("f6"));
+    assert_eq!(holder(rig).as_deref(), Some("sidebar"));
+    let stops = focus_of(rig, "sidebar")["order"].as_array().unwrap().len();
+    assert!(stops > 1, "the sidebar has controls to walk");
+    for _ in 1..stops {
+        assert!(rig.press("tab"));
+        assert_eq!(holder(rig).as_deref(), Some("sidebar"));
+    }
+    let last = focus_of(rig, "sidebar")["order"]
+        .as_array()
+        .unwrap()
+        .last()
+        .cloned()
+        .unwrap();
+    assert_eq!(focus_of(rig, "sidebar")["active"], last, "its last control");
+    assert!(rig.press("tab"));
+    assert_eq!(holder(rig).as_deref(), Some("tabs"), "the strip is next");
+    let tabs = focus_of(rig, "tabs");
+    assert_eq!(tabs["active"], tabs["order"][0], "at its first control");
+    assert_eq!(
+        focus_of(rig, "sidebar")["active"],
+        Value::Null,
+        "the sidebar's focus is gone"
+    );
+    // Back: Shift-Tab on the strip's first control is the sidebar's last.
+    assert!(rig.press("shift-tab"));
+    assert_eq!(holder(rig).as_deref(), Some("sidebar"));
+    assert_eq!(
+        focus_of(rig, "sidebar")["active"],
+        last,
+        "at its last control"
+    );
+    // Shift-Tab on the sidebar's first control: the status bar's last control.
+    for _ in 1..stops {
+        assert!(rig.press("shift-tab"));
+        assert_eq!(holder(rig).as_deref(), Some("sidebar"));
+    }
+    let sidebar = focus_of(rig, "sidebar");
+    assert_eq!(sidebar["active"], sidebar["order"][0], "its first control");
+    assert!(rig.press("shift-tab"));
+    assert_eq!(holder(rig).as_deref(), Some("status"));
+    let status = focus_of(rig, "status");
+    assert_eq!(
+        status["active"],
+        status["order"].as_array().unwrap().last().cloned().unwrap()
+    );
+    // Escape, with nothing to cancel, gives the keyboard to the terminal.
+    assert!(rig.press("escape"));
+    assert_eq!(holder(rig), None);
+    assert!(rig.terminal_focused());
+    println!("tab into the next part: ok");
+}
+
+/// A modal opened over the sidebar while it holds the keyboard, then closed with Escape: the sidebar holds again, at the
+/// control it left.
+fn restore_after_modal(rig: &mut Rig) {
+    rig.open("alpha");
+    assert!(rig.press("f6") && rig.press("f6"));
+    assert_eq!(holder(rig).as_deref(), Some("sidebar"));
+    assert!(rig.press("tab"));
+    let before = focus_of(rig, "sidebar")["active"].clone();
+    assert!(before.is_string());
+    assert!(rig.press(if MAC { "cmd-," } else { "ctrl-," }));
+    rig.draw();
+    assert_eq!(holder(rig), None, "the modal has the keyboard");
+    assert!(rig.press("escape"));
+    rig.draw();
+    assert_eq!(
+        holder(rig).as_deref(),
+        Some("sidebar"),
+        "the sidebar holds again"
+    );
+    assert_eq!(
+        focus_of(rig, "sidebar")["active"],
+        before,
+        "at the control it left"
+    );
+    assert!(rig.press("escape"));
+    assert!(rig.terminal_focused());
+    println!("restore after a modal: ok");
+}
+
+/// A request for a screen's keyboard that its screen cannot answer is dropped: its copy loads again, a modal opens, or
+/// a press lands on a pane. The terminal keeps the keyboard it had in each case, or the modal has it.
+fn dropped_requests(rig: &mut Rig) {
+    rig.open("alpha");
+    assert!(rig.terminal_focused());
+    // The status bar's copy loads again between F6 and the next draw.
+    command(rig, "focus.region.next", json!({})).unwrap();
+    assert!(on_its_way(rig));
+    rig.cx.update(|cx| {
+        cx.global::<WindowMods>().perch.module("status");
+    });
+    rig.draw();
+    assert!(!on_its_way(rig));
+    assert_eq!(holder(rig), None);
+    assert!(rig.terminal_focused(), "the terminal keeps the keyboard");
+    // A modal opens between F6 and the next draw.
+    command(rig, "focus.region.next", json!({})).unwrap();
+    command(rig, "global.settings", json!({})).unwrap();
+    rig.draw();
+    assert!(!on_its_way(rig));
+    assert_eq!(holder(rig), None);
+    assert!(rig.press("escape"));
+    rig.draw();
+    assert!(
+        rig.terminal_focused(),
+        "the terminal has it back once the modal closes"
+    );
+    // A press on the terminal between F6 and the next draw.
+    command(rig, "focus.region.next", json!({})).unwrap();
+    assert!(on_its_way(rig));
+    click_at(rig, gpui::point(px(600.), px(300.)));
+    assert!(!on_its_way(rig));
+    assert_eq!(holder(rig), None);
+    assert!(rig.terminal_focused());
+    // A Tab-edge leave of a copy that loaded again since moves nothing.
+    let stale = rig
+        .cx
+        .update(|cx| cx.global::<WindowMods>().perch.loads("sidebar"))
+        - 1;
+    command(
+        rig,
+        "focus.region.leave",
+        json!({"from": "sidebar", "load": stale, "dir": "next"}),
+    )
+    .unwrap();
+    rig.draw();
+    assert_eq!(holder(rig), None);
+    assert!(!on_its_way(rig));
+    assert!(rig.terminal_focused());
+    println!("dropped requests: ok");
+}
+
+/// No tab, as a window starts: F6 from nothing lands on the sidebar, then the strip, then the start page, whose first
+/// control holds. (Run first: the later tests load copies again by hand, which the window's requests do not follow.)
+fn f6_without_a_tab(rig: &mut Rig) {
+    assert!(rig.active().is_none());
+    rig.ws(|_, window, cx| window.blur(cx));
+    for key in ["sidebar", "tabs", "start"] {
+        assert!(rig.press("f6"));
+        assert_eq!(holder(rig).as_deref(), Some(key));
+    }
+    let start = focus_of(rig, "start");
+    assert_eq!(
+        start["active"], start["order"][0],
+        "the start page's first control"
+    );
+    println!("f6 without a tab: ok");
+}
+
+/// A split with the pane headers drawn: F6 reaches the active pane's header.
+fn f6_into_a_pane_header(rig: &mut Rig) {
+    assert_eq!(
+        rig.ws(|ws, _, _| ws.tabs().shown().len()),
+        2,
+        "the split resize left"
+    );
+    let id = rig.active().unwrap();
+    assert!(
+        rig.terminal_focused(),
+        "the active pane's terminal has the keyboard"
+    );
+    assert!(rig.press("shift-f6"));
+    assert_eq!(holder(rig), Some(format!("pane-header#{id}")));
+    assert!(rig.press("f6"));
+    assert!(rig.terminal_focused());
+    println!("f6 into a pane header: ok");
+}
+
 fn history(rig: &mut Rig) {
     let (back, forward) = if MAC {
         ("ctrl--", "ctrl-shift-_")
@@ -1093,10 +1339,16 @@ fn main() {
     let mut rig = rig(scratch.join("native-mods"));
     rig.draw();
 
+    f6_without_a_tab(&mut rig);
     quickchat_before_first(&mut rig);
+    f6_walk(&mut rig);
+    tab_into_the_next_part(&mut rig);
+    restore_after_modal(&mut rig);
+    dropped_requests(&mut rig);
     history(&mut rig);
     next_project(&mut rig);
     resize(&mut rig);
+    f6_into_a_pane_header(&mut rig);
     add_project(&mut rig);
     held_keyboard(&mut rig);
     close_untabbed(&mut rig);

@@ -132,6 +132,9 @@ const WEB_ONLY_BINDINGS: &[&str] = &[
 /// The native window's rows the web's help has not: its wording of New session and its terminal
 /// select-all.
 const NATIVE_ONLY_BINDINGS: &[&str] = &[
+    // F6 moves the keyboard between the window's parts; the web page does that with Tab alone.
+    "Move the keyboard to the next part of the window",
+    "Move the keyboard to the previous part of the window",
     "New session: pick a computer, a project, then an agent or terminal",
     "Select all of the terminal's text",
 ];
