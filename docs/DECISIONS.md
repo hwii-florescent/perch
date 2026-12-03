@@ -7,6 +7,13 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-03 — One top row in the sidebar, and the empty Bots heading's + (owner)
+
+- New session and Search sessions share one row: New session with its label on the left, and Search sessions as a
+  magnifier button at the row's end, named and with its shortcut in its tooltip. Amends 2026-11's Search sessions row.
+- While there are no bots, the Bots heading's + is always shown, not only on hover. With bots it is a hover + again,
+  as on every heading.
+
 ## 2026-12-03 — Keyboard navigation in the native app's screens (owner)
 
 The owner approved the seven decisions of `plans/261202-1818-native-tab-navigation/plan.md` as recommended.
