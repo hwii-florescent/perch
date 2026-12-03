@@ -611,6 +611,12 @@ export const isTextField = (element) =>
 
 /** Whether a press or a key may focus `element`, as a browser's: a field, a button, link or summary, or anything with
  * a `tabIndex`, when it is not disabled. */
+/** The form a radio button belongs to (its own, by id), else null: a group is the radios of one form with one name. */
+export const radioForm = (element) => {
+  for (let n = element.parentElement; n; n = n.parentElement) if (n.tagName === "form") return n.id;
+  return null;
+};
+
 export const focusable = (element) =>
   !element.props.disabled && (/^(button|input|select|textarea|summary)$/.test(element.tagName) || (element.tagName === "a" && element.props.href != null) || element.props.tabIndex != null);
 
@@ -633,25 +639,28 @@ export function tabbables(document, description) {
   for (const overlay of description?.overlays ?? []) read(overlay, false);
   const order = new Map();
   const found = [];
-  const walk = (element) => {
+  // `blocked`: inside a disabled fieldset, outside its first legend, as a browser disables its controls.
+  const walk = (element, blocked = false) => {
     if (!(element instanceof HostElement) || element.props.inert) return;
     order.set(element, order.size);
     const index = Number(element.props.tabIndex ?? 0);
     const node = nodes.get(element.id);
-    if (focusable(element) && !(index < 0) && !(element.tagName === "input" && element.props.type === "hidden") && node && !gone.has(element.id) && node.style?.visibility !== "invisible"
+    // Only a details's first summary is its disclosure button.
+    const disclosure = element.tagName !== "summary" || (element.parentElement?.tagName === "details" && element.parentElement.children.find((c) => c.tagName === "summary") === element);
+    if (!blocked && disclosure && focusable(element) && !(index < 0) && !(element.tagName === "input" && element.props.type === "hidden") && node && !gone.has(element.id) && node.style?.visibility !== "invisible"
       && (element.props["data-perch-engine"] == null || element.props.tabIndex != null)) found.push({ element, index: index || 0 });
     if (element.props["data-perch-engine"] != null) return;
     // A closed `<details>` shows its first summary only.
-    if (element.tagName === "details" && !element.open) { walk(element.children.find((c) => c.tagName === "summary")); return; }
-    for (const child of element.children) walk(child);
+    if (element.tagName === "details" && !element.open) { walk(element.children.find((c) => c.tagName === "summary"), blocked); return; }
+    const shut = element.tagName === "fieldset" && !!element.props.disabled;
+    const legend = shut ? element.children.find((c) => c.tagName === "legend") : null;
+    for (const child of element.children) walk(child, blocked || (shut && child !== legend));
   };
   walk(document.documentElement);
   // Radio buttons of one group (same `name`, same form) are one stop: the checked one, else the first.
   const group = (element) => {
     if (element.tagName !== "input" || element.props.type !== "radio" || !element.props.name) return null;
-    let form = null;
-    for (let n = element.parentElement; n && !form; n = n.parentElement) if (n.tagName === "form") form = n;
-    return `${form?.id ?? ""}|${element.props.name}`;
+    return `${radioForm(element) ?? ""}|${element.props.name}`;
   };
   const kept = new Map();
   for (const { element } of found) {

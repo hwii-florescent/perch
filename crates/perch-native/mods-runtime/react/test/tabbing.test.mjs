@@ -241,3 +241,72 @@ test("the close guard: Return on Cancel cancels, and on its box ticks nothing an
     assert.deepEqual(calls, ["cancel"], "Return on the box confirms nothing");
   } finally { handle.unmount(); }
 });
+
+test("Return after the focused control was removed presses nothing (the focus went with it)", async () => {
+  const { useState } = await import("react");
+  let presses = 0;
+  const { handle } = await mountTree((h) => {
+    const [open, setOpen] = useState(true);
+    return h("div", {}, open ? h("button", { "data-testid": "ok", onClick: () => { presses++; setOpen(false); } }, "ok") : null);
+  });
+  try {
+    tab(handle);
+    handle.key({ key: "Enter" });
+    handle.key({ key: "Enter" });
+    assert.equal(presses, 1);
+  } finally { handle.unmount(); }
+});
+
+test("a blur that sets state and the focus move that follows it are described once", async () => {
+  const { useState } = await import("react");
+  const { handle } = await mountTree((h) => {
+    const [n, setN] = useState(0);
+    return h("div", {}, h("button", { "data-testid": "a", onBlur: () => setN(n + 1) }, "a" + n), h("button", { "data-testid": "b" }, "b"));
+  });
+  try {
+    tab(handle);
+    const before = handle.describes;
+    tab(handle);
+    assert.equal(handle.describes - before, 1);
+    assert.equal(active(handle), "b");
+  } finally { handle.unmount(); }
+});
+
+test("Space on a radio button turns its group's others off; the key press is not a pointer click", async () => {
+  const clicks = [];
+  const { handle } = await mountTree((h) => h("form", {},
+    h("input", { "data-testid": "r1", type: "radio", name: "g", defaultChecked: true, onClick: (e) => clicks.push(e.detail) }),
+    h("input", { "data-testid": "r2", type: "radio", name: "g", onClick: (e) => clicks.push(e.detail) })));
+  try {
+    handle.focus(el(handle, "r2").id);
+    handle.key({ key: " " });
+    assert.equal(el(handle, "r2").checked, true);
+    assert.equal(el(handle, "r1").checked, false);
+    assert.deepEqual(clicks, [0]);
+    assert.deepEqual(walk(handle).slice(0, 1), ["r2"], "the checked one is the stop");
+  } finally { handle.unmount(); }
+});
+
+test("a disabled fieldset's controls are skipped but its first legend's are not; only a details's first summary is a stop", async () => {
+  const { handle } = await mountTree((h) => h("div", {},
+    h("fieldset", { disabled: true },
+      h("legend", {}, h("button", { "data-testid": "legend" }, "l")),
+      h("button", { "data-testid": "inside" }, "i")),
+    h("summary", { "data-testid": "loose" }, "loose"),
+    h("details", { open: true }, h("summary", { "data-testid": "first" }, "1"), h("summary", { "data-testid": "second" }, "2")),
+    h("button", { "data-testid": "end" }, "end")), { tabs: "edge" });
+  try {
+    assert.deepEqual(walk(handle), ["legend", "first", "end"]);
+  } finally { handle.unmount(); }
+});
+
+test("a lone stop that wraps onto itself shows its ring again after a press", async () => {
+  const { handle } = await mountTree((h) => h("button", { "data-testid": "only", className: "focus-visible:outline-2" }, "only"));
+  try {
+    tab(handle);
+    handle.pressFocus(el(handle, "only").id);
+    assert.equal(el(handle, "only").state.pointerFocus, true);
+    tab(handle);
+    assert.equal(el(handle, "only").state.pointerFocus, false);
+  } finally { handle.unmount(); }
+});

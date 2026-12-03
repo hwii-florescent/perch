@@ -295,11 +295,11 @@ export function screen(id, Component, options = {}) {
         // A modal screen has the keyboard from the moment it opens, though its source focuses nothing (Settings): Tab
         // then starts at its first control. Not while another modal is over it, nor while an engine inside it has the
         // keyboard. It checks again when the timer runs: the screen may have closed or been covered meanwhile.
-        if (options.keyboard === true && !ownFocus && !this.entering && !focusedHere(this.handle.document) && copy.host.isTopModal()) {
+        if (options.keyboard === true && !ownFocus && !this.entering && copy.host.isTopModal()) {
           this.entering = true;
           cx.timer.after(0, (task) => {
             this.entering = false;
-            if (copy.closed || !copy.host.isTopModal() || this.keys.is_focused() || focusedEngine(copy.host, this.handle.document) || focusedHere(this.handle.document)) return;
+            if (copy.closed || !copy.host.isTopModal() || this.keys.is_focused() || focusedEngine(copy.host, this.handle.document)) return;
             this.keys.focus();
             task.notify();
           });

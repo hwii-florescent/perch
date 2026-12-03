@@ -12,7 +12,7 @@ import Reconciler from "react-reconciler";
 import { unstable_recoverFromCut } from "scheduler";
 import { ConcurrentRoot, DefaultEventPriority, DiscreteEventPriority, NoEventPriority } from "react-reconciler/constants";
 import { createElement } from "react";
-import { HostElement, HostText, focusable, fromMarkup, installGlobals, isTextField, readStatesWith, submits, tabbables } from "./dom.mjs";
+import { HostElement, HostText, focusable, fromMarkup, installGlobals, isTextField, radioForm, readStatesWith, submits, tabbables } from "./dom.mjs";
 import { describe, documentEvents } from "./describe.mjs";
 import { styleSheet } from "./sheet.mjs";
 
@@ -289,14 +289,19 @@ export function mount(perch, Component, options = {}) {
     };
     return walk(document.documentElement);
   };
+  // Nested events (a blur inside a focus move) commit together, once, when the outermost one is done.
+  let depth = 0;
   const discrete = (fn) => {
     if (!alive()) return undefined;
     const previous = currentPriority;
     currentPriority = DiscreteEventPriority;
+    depth++;
     try { return fn(); } finally {
       currentPriority = previous;
-      reconciler.flushSyncWork();
-      settle();
+      if (--depth === 0) {
+        reconciler.flushSyncWork();
+        settle();
+      }
     }
   };
   /** The id of the element the keyboard last left (`blur`), for `focusEdge("restore")`. */
@@ -324,7 +329,8 @@ export function mount(perch, Component, options = {}) {
     if ((options.tabs ?? "wrap") === "wrap") {
       const wrapped = back ? stops.at(-1) : stops[0];
       if (!wrapped) return false;
-      if (wrapped !== from) moveTo(wrapped);
+      // The same stop again still shows its ring when a press had hidden it (`focus` does nothing else for it).
+      moveTo(wrapped);
       return true;
     }
     return back ? "edge-prev" : "edge-next";
@@ -339,7 +345,7 @@ export function mount(perch, Component, options = {}) {
     if (key === "Enter" && (tag === "button" || tag === "summary" || (tag === "a" && target.props.href != null))) return click();
     if (key === " ") {
       if (tag === "button" || tag === "summary" || target.props.role === "button") return click();
-      if (tag === "input" && /^(checkbox|radio)$/.test(target.props.type)) { handle.toggle(target.id); return true; }
+      if (tag === "input" && /^(checkbox|radio)$/.test(target.props.type)) { handle.toggle(target.id, 0); return true; }
     }
     return false;
   };
@@ -417,7 +423,9 @@ export function mount(perch, Component, options = {}) {
      * deletes the last one, and the field gets `input` and `change` events with its new `value`. Returns whether the
      * source took the key (prevented it, or a field changed). */
     key(init) {
-      const target = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body;
+      // A focused element the source removed no longer has the keyboard (a closed confirmation's button): the body does.
+      const active = document.activeElement;
+      const target = active && active !== document.body && document.documentElement.contains(active) ? active : document.body;
       document.lastInput = "key";
       const typed = handle.dispatch(target, "keydown", init);
       if (!typed) return true;
@@ -490,12 +498,18 @@ export function mount(perch, Component, options = {}) {
     },
     /** A click on a check box or radio button (`id`): the `click` event, then, unless the source prevented it, the
      * box ticked as a browser ticks it (a radio button only on), with `input` and `change` events. */
-    toggle(id) {
+    toggle(id, detail = 1) {
       const target = byId(id);
-      if (!target || target.props.disabled || !handle.dispatch(id, "click", { button: 0, detail: 1 })) return;
+      if (!target || target.props.disabled || !handle.dispatch(id, "click", { button: 0, detail })) return;
       const radio = target.props.type === "radio";
       if (radio && target.checked) return;
       target.checked = radio ? true : !target.checked;
+      // A radio button turns the rest of its group off (same form, same name), as in a browser.
+      if (radio && target.props.name) {
+        for (const peer of document.querySelectorAll('input[type="radio"]')) {
+          if (peer !== target && peer.checked && peer.props.name === target.props.name && radioForm(peer) === radioForm(target)) { peer.checked = false; if (peer.props.checked !== undefined) delete peer.ticked; peer.touch(); }
+        }
+      }
       handle.dispatch(id, "input", {});
       handle.dispatch(id, "change", {});
       // A controlled box shows its props' state from now on; an uncontrolled one keeps the tick.
