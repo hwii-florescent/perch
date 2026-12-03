@@ -451,6 +451,21 @@ function encode(style, tokens) {
   return out;
 }
 
+/** The outline `computed` draws, `{ w, offset, color }` in px, or null. `dashed`, `dotted` and `double` are drawn solid. */
+function outlineOf(computed, report) {
+  const v = computed.values;
+  const style = v["outline-style"];
+  if (!style || style === "none" || style === "hidden") return null;
+  const w = length(v["outline-width"]);
+  if (typeof w !== "number" || !(w > 0)) return null;
+  if (/^(dashed|dotted|double)$/.test(style)) report("approximated", "outline-style", style, computed.sources["outline-style"], "drawn solid");
+  else if (!/^(solid|auto)$/.test(style)) return null;
+  const color = colorOut(v["outline-color"]);
+  if (!color) return null;
+  const offset = length(v["outline-offset"]);
+  return { w, offset: typeof offset === "number" ? offset : 0, color };
+}
+
 /** The keys of `variant` that differ from `base` (a removed key resets to the engine default). */
 function diff(base, variant) {
   const out = {};
@@ -492,7 +507,8 @@ function reportDeclarations(computed, report) {
         if (prop === "overflow-wrap" && value !== "normal") report("approximated", prop, value, source, "lines broken by the translator where the box's width is known (`break_anywhere`)");
         break;
       case "outline-style": case "outline-width": case "outline-color":
-        if (v["outline-style"] !== "none" && prop === "outline-style") report("unsupported", "outline", `${length(v["outline-width"])}px ${v["outline-style"]} ${colorOut(v["outline-color"])?.value ?? ""}`.trim(), source, "no outline in the engine (no focus ring)");
+        // Drawn as an overlay box (`outlineOf`); only a style the engine has no look for is left unsupported.
+        if (prop === "outline-style" && !/^(none|hidden|solid|auto|dashed|dotted|double)$/.test(v["outline-style"])) report("unsupported", "outline", `${length(v["outline-width"])}px ${v["outline-style"]}`, source, "only solid outlines are drawn");
         break;
       case "object-fit":
         // Drawn by the picture itself (`img` below).
@@ -690,6 +706,9 @@ function engineStyles(computed, variants, inheritedText, ctx) {
   const ownText = textStyle(computed, wanted, inheritedText);
   const style = encode({ ...base, ...ownText }, tokens);
   const extra = {};
+  // A focus ring (or any outline): drawn by the engine as an overlay box (`gpui.mjs`), its colour from a theme token like a border's.
+  const ring = outlineOf(computed, report);
+  if (ring) extra.outline = { w: ring.w, offset: ring.offset, color: encode({ outline_color: ring.color }, tokens).outline_color };
   /** What each variant draws, to tell `active` from `hover` (below). */
   const drawn = {};
   for (const [key, variant] of variants) {

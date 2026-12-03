@@ -222,7 +222,7 @@ let retain = null;
 
 /** Everything around a node its elements are built from, besides the node (and its subtree) itself. */
 const retainKey = (node, unseen, color, text, rowItem, hoverIcon, snapped) =>
-  `${+unseen}|${color}|${text.text_size}|${text.line_height}|${text.whitespace}|${text.text_ellipsis}|${+rowItem}|${hoverIcon ? `${hoverIcon.group}|${hoverIcon.color}` : ""}|${+UNDER_POINTER.has(node)}|${+IN_SCROLL.has(node)}|${+IN_DROP.has(node)}|${snapped.get(node)?.flex_basis ?? ""}`;
+  `${+unseen}|${color}|${text.text_size}|${text.line_height}|${text.whitespace}|${text.text_ellipsis}|${+rowItem}|${hoverIcon ? `${hoverIcon.group}|${hoverIcon.color}` : ""}|${+UNDER_POINTER.has(node)}|${+IN_SCROLL.has(node)}|${+IN_DROP.has(node)}|${snapped.get(node)?.flex_basis ?? ""}|${node.outline ? `${node.outline.w}|${node.outline.offset}|${node.outline.color}` : ""}`;
 
 /** The largest subtree (in nodes) kept whole. A kept subtree's elements get new ids in the copy (`kit.reuse`), which the
  * script does not learn, so a node under one cannot be kept on its own in the next build: a larger node is built on its
@@ -288,9 +288,28 @@ export function toGpui(node, kit, handle, files, overlay = false, unseen = false
       return kept;
     }
   }
-  const built = buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowItem, snapped, hoverIcon);
+  const built = withRing(buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowItem, snapped, hoverIcon), node, kit, files);
   if (key !== null) retain.next.set(node, { id: built.__id, key });
   return built;
+}
+
+/** `el` with the node's outline (a focus ring) drawn over it: one more child, absolutely placed outside the box by the
+ * outline's offset and width (a ring of -2px and 2px lies inside the box, as the web's does), a border of that width,
+ * rounded as the box is plus the distance it sits out. No listeners, so it takes no press. While tests probe it is named
+ * `~focus-ring:<data-testid or id>` (the `~` keeps it out of the named elements the parity gate counts), which says which
+ * element has it. */
+function withRing(el, node, kit, files) {
+  const o = node.outline;
+  if (!o || (node.kind === "image" && !node.markup)) return el;
+  const out = o.offset + o.w;
+  const style = { position: "absolute", top: -out, right: -out, bottom: -out, left: -out, border_t: o.w, border_r: o.w, border_b: o.w, border_l: o.w, border_color: o.color };
+  for (const key of ["rounded", "rounded_tl", "rounded_tr", "rounded_br", "rounded_bl"]) {
+    const r = node.style[key];
+    if (typeof r === "number") style[key] = Math.max(0, r + out);
+  }
+  let ring = applyStyle(kit.div(), style);
+  if (files.probing?.()) ring = ring.id(`~focus-ring:${node.meta?.attrs?.["data-testid"] ?? node.id}`);
+  return el.child(ring);
 }
 
 function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowItem, snapped, hoverIcon) {

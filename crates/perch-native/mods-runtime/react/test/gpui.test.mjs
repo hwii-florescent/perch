@@ -576,3 +576,38 @@ test("a press, a click and a right-click carry the keys held, as a browser's ⌘
     handle.unmount();
   }
 });
+
+test("an outline is one absolute box over the node: no listeners, rounded as the node plus its distance out, named while tests probe", () => {
+  const node = { kind: "div", id: 7, style: { rounded: 6 }, meta: { attrs: { "data-testid": "ok" } }, outline: { w: 2, offset: -2, color: "#112233ff" }, children: [{ kind: "text", text: "ok" }] };
+  const { kit } = recordingKit();
+  const ringOf = (built) => built.record.children.at(-1).record;
+  const probed = ringOf(toGpui(node, kit, {}, { ...files, probing: () => true }));
+  assert.deepEqual(probed.styles.map((s) => s.join(":")), ["absolute", "top:0", "right:0", "bottom:0", "left:0", "border_t:2", "border_r:2", "border_b:2", "border_l:2", "border_color:#112233ff", "rounded:6"]);
+  assert.equal(probed.id, "~focus-ring:ok");
+  assert.equal(ringOf(toGpui(node, kit, {}, files)).id, null, "not named unless tests probe");
+  assert.equal(toGpui(node, kit, {}, files).record.children.length, 2, "the text, then the ring");
+  // A ring outside the box (a positive offset) is as much further out, and its corners as much rounder.
+  const out = ringOf(toGpui({ ...node, outline: { w: 2, offset: 1, color: "#112233ff" } }, kit, {}, files));
+  assert.deepEqual(out.styles.filter(([k]) => ["top", "rounded"].includes(k)), [["top", -3], ["rounded", 9]]);
+  // A node with no outline has none.
+  assert.equal(toGpui({ ...node, outline: undefined }, kit, {}, files).record.children.length, 1);
+});
+
+test("a kept subtree does not keep a ring that has gone or miss one that came", () => {
+  const box = (style, children = []) => ({ kind: "div", id: Math.random(), style, children });
+  const kept = box({ h: 10, rounded: 4 }, [box({ w: 5 })]);
+  const page = { root: kept, overlays: [] };
+  const { kit, commit, state } = retainingKit();
+  const handle = {};
+  const draw = () => { const out = plain(describeToGpui(page, kit, handle, files, 2)); commit(); return out; };
+  const scratch = () => plain(describeToGpui(structuredClone(page), retainingKit().kit, {}, files, 2));
+  draw();
+  assert.deepEqual(draw(), scratch());
+  assert.ok(state.reused > 0, "unchanged, it is kept");
+  kept.outline = { w: 2, offset: -2, color: "#112233ff" };
+  assert.deepEqual(draw(), scratch());
+  assert.equal(JSON.stringify(draw()).includes("border_color"), true, "the ring appeared");
+  delete kept.outline;
+  assert.deepEqual(draw(), scratch());
+  assert.equal(JSON.stringify(draw()).includes("border_color"), false, "the ring went");
+});
