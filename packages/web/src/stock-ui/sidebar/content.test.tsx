@@ -8,6 +8,8 @@ import type { SessionSummary } from "@perch/shared";
 
 const socket = vi.hoisted(() => ({ send: () => {}, connect: () => {}, switchSession: (_id: string) => {}, onMessage: () => () => {}, onConnectionChange: () => () => {} }));
 vi.mock("../../ws", () => ({ socket }));
+const ran = vi.hoisted(() => [] as unknown[]);
+vi.mock("../../modApp", async (original) => ({ ...(await original<object>()), runCommand: (...call: unknown[]) => { ran.push(call); return true; } }));
 vi.mock("../../keybinds", async (original) => ({ ...(await original<object>()), useNestShortcutHints: () => [] }));
 const { usePerchStore } = await import("../../store");
 const { SidebarContent } = await import("./content");
@@ -21,6 +23,7 @@ let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
   storage.clear();
+  ran.length = 0;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -50,4 +53,26 @@ it("a host with projects gets the project overview instead", () => {
   act(() => root.render(<SidebarContent />));
   expect(get('[data-testid="workspace-overview"]')).not.toBeNull();
   expect(get('[data-testid="project-row"]')).toBeNull();
+});
+
+it("New session and Search sessions share one row: the label on the left, a named magnifier button at its end", () => {
+  for (const compact of [false, true]) {
+    act(() => root.render(<SidebarContent compact={compact} />));
+    const create = get('[data-testid="new-session-local"]') as HTMLButtonElement;
+    const search = get('[data-testid="sidebar-search-sessions"]') as HTMLButtonElement;
+    expect(create.parentElement).toBe(search.parentElement);
+    expect(create.nextElementSibling).toBe(search);
+    expect(create.textContent).toContain("New session");
+    expect(search.textContent).toBe("");
+    expect(search.getAttribute("aria-label")).toBe("Search sessions");
+    expect(search.title).toMatch(/^Search sessions \(.+\)$/);
+    // 44 px on the phone, the row's own 28 px on the desktop.
+    const classes = search.className.split(" ");
+    expect(classes).toEqual(expect.arrayContaining(["w-11", "min-h-11", "min-[701px]:w-7", "min-[701px]:min-h-7"]));
+    ran.length = 0;
+    act(() => search.click());
+    // app.palette is the Navigator's mod command: it runs global.navigator.
+    expect(ran).toEqual([["global.navigator"]]);
+    act(() => root.render(<></>));
+  }
 });

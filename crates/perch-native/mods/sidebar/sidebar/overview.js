@@ -18,6 +18,8 @@ import { BotMark, Chevron, CheckoutIcon, EllipsisIcon, FolderMark, NewChatIcon, 
 import { BODY, copyText, DOT, ENTRY_BTN, FOCUS, HiddenWorktrees, HOLDABLE, longPress, readFlag, RENAME, RESTORE, Rollup, ROW_BTN, ROW_SHAPE, RowMenu, saveFlag, isBot, keepListed, NO_SELECTION, SECTION_WORDS, SectionHeading, selectRows, SESSION, SESSION_TITLE, StateBadge, STRONG, TRAILING_BRANCH, WORKSPACE_TITLE, WORKSPACE_TREE, WorktreeJobRows, } from "./parts.js";
 // Glyph buttons at the end of a row.
 const PROJECT_ICON = rowActionClass({ reveal: "project" });
+/** The Bots heading's + while there are no bots: shown at rest, so the first bot can be found. */
+const ALWAYS_ICON = rowActionClass();
 const SESSION_MENU = rowActionClass({ reveal: "session" });
 const FOLD = rowActionClass({ className: "-ml-0.5" });
 /** A session row's end slot: its state word at rest; on hover or focus the "…" takes the word's place, drawn over it
@@ -676,7 +678,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                     }),
                     savedBots && (_jsx("button", {
                         type: "button",
-                        className: PROJECT_ICON,
+                        className: botRows.length > 0 ? PROJECT_ICON : ALWAYS_ICON,
                         "data-testid": "workspace-bots-new",
                         title: "New bot",
                         "aria-label": "New bot",

@@ -1,18 +1,18 @@
 // content.tsx of Perch's stock screen "stock:sidebar", exported by scripts/export-stock-ui.mjs. A copy is yours to edit.
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 //! The sidebar's body, part of the stock screen `stock:sidebar`: the host chip (only once there is more than this
-//! machine), New session, Search sessions (the Navigator), then the active host's projects (`WorkspaceOverview`) or, for a host without projects,
+//! machine), one row of New session and a magnifier button for Search sessions (the Navigator), then the active host's projects (`WorkspaceOverview`) or, for a host without projects,
 //! its sessions by folder (`FolderList`). The phone's switcher shows this same body (`compact`: no drag, no key
 //! hint; `onNavigate` once something is chosen, so the panel can close).
 import { useState } from "react";
-import { cn, keyLabel, runCommand, shortcutLabel, useHosts } from "@perch/sdk";
+import { cn, keyLabel, runCommand, tip, useHosts } from "@perch/sdk";
 import { FolderList } from "./folders.js";
 import { HostChip, HostSwitcherPopover } from "./hosts.js";
 import { PlusIcon, SearchIcon } from "./icons.js";
 import { FOCUS } from "./parts.js";
 import { WorkspaceOverview } from "./overview.js";
 /** A top action row (New session): 28 px, faint until hovered, no fill at rest; its key shows only on hover or focus. */
-const ACTION_ROW = cn("group/act flex min-h-11 w-full shrink-0 cursor-pointer items-center gap-2 rounded-[6px] bg-transparent px-2 text-left text-[0.82rem] font-semibold text-subtext-0 [border:0] [font-family:inherit] hover:bg-surface-1 hover:text-fg disabled:cursor-default disabled:opacity-50 min-[701px]:min-h-7 min-[701px]:text-[12.5px] min-[701px]:font-medium", FOCUS);
+const ACTION_ROW = cn("group/act flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-[6px] bg-transparent px-2 text-left text-[0.82rem] font-semibold text-subtext-0 [border:0] [font-family:inherit] hover:bg-surface-1 hover:text-fg disabled:cursor-default disabled:opacity-50 min-[701px]:min-h-7 min-[701px]:text-[12.5px] min-[701px]:font-medium", FOCUS);
 const KEYCAP = "ml-auto shrink-0 text-[11px] font-normal text-subtext-0 opacity-0 group-hover/act:opacity-100 group-focus-within/act:opacity-100";
 export function SidebarContent({ compact = false, onNavigate, onManageHosts }) {
     const hosts = useHosts();
@@ -38,11 +38,11 @@ export function SidebarContent({ compact = false, onNavigate, onManageHosts }) {
                         ]
                     })),
                     _jsxs("div", {
-                        className: "flex shrink-0 flex-col items-stretch px-[3px]",
+                        className: "flex shrink-0 items-stretch px-[3px]",
                         children: [
                             _jsxs("button", {
                                 type: "button",
-                                className: ACTION_ROW,
+                                className: cn(ACTION_ROW, "min-w-0 flex-1"),
                                 "data-testid": `new-session-${hosts.activeId}`,
                                 disabled: !hosts.canCreate,
                                 onClick: () => { runCommand("sessions.new"); onNavigate?.(); },
@@ -55,19 +55,14 @@ export function SidebarContent({ compact = false, onNavigate, onManageHosts }) {
                                     })
                                 ]
                             }),
-                            _jsxs("button", {
+                            _jsx("button", {
                                 type: "button",
-                                className: ACTION_ROW,
+                                className: cn(ACTION_ROW, "w-11 justify-center px-0 min-[701px]:w-7"),
                                 "data-testid": "sidebar-search-sessions",
+                                title: tip("Search sessions", "global.navigator"),
+                                "aria-label": "Search sessions",
                                 onClick: () => { runCommand("app.palette"); onNavigate?.(); },
-                                children: [
-                                    _jsx(SearchIcon, { className: "shrink-0 text-subtext-0" }),
-                                    "Search sessions",
-                                    !compact && _jsx("span", {
-                                        className: KEYCAP,
-                                        children: shortcutLabel("global.navigator") ?? ""
-                                    })
-                                ]
+                                children: _jsx(SearchIcon, { className: "shrink-0 text-subtext-0" })
                             })
                         ]
                     }),

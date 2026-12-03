@@ -23,6 +23,8 @@ import {
 
 // Glyph buttons at the end of a row.
 const PROJECT_ICON = rowActionClass({ reveal: "project" });
+/** The Bots heading's + while there are no bots: shown at rest, so the first bot can be found. */
+const ALWAYS_ICON = rowActionClass();
 const SESSION_MENU = rowActionClass({ reveal: "session" });
 const FOLD = rowActionClass({ className: "-ml-0.5" });
 /** A session row's end slot: its state word at rest; on hover or focus the "…" takes the word's place, drawn over it
@@ -598,7 +600,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }: WorkspaceOver
         </button>
         {collapsed.includes(botsKey) && botRows.length > 0 && <FoldedCount count={botRows.filter(isBot).length} noun="bot" sessions={bots.filter((session) => !botSays(session, savedOf.get(session.id)).word)} reachable={reachable} testId="workspace-bots-rollup" />}
         {savedBots && (
-          <button type="button" className={PROJECT_ICON} data-testid="workspace-bots-new" title="New bot" aria-label="New bot" onClick={() => openBotSettings("new")}>
+          <button type="button" className={botRows.length > 0 ? PROJECT_ICON : ALWAYS_ICON} data-testid="workspace-bots-new" title="New bot" aria-label="New bot" onClick={() => openBotSettings("new")}>
             <PlusIcon />
           </button>
         )}
