@@ -261,6 +261,8 @@ export function screen(id, Component, options = {}) {
             this.taking = true;
             cx.timer.after(0, (task) => {
               this.taking = false;
+              // Not from a modal another opened over this one.
+              if (copy.closed || (options.keyboard === true && !copy.host.isTopModal())) return;
               if (!this.keys.is_focused()) this.keys.focus();
               task.notify();
             });

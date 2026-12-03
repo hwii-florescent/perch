@@ -310,3 +310,50 @@ test("a lone stop that wraps onto itself shows its ring again after a press", as
     assert.equal(el(handle, "only").state.pointerFocus, false);
   } finally { handle.unmount(); }
 });
+
+test("a keydown that removes the focused button leaves its Return unpressed; a blur that removes the next stop lands on the one in its place", async () => {
+  const { useState } = await import("react");
+  let clicks = 0;
+  const first = await mountTree((h) => {
+    const [open, setOpen] = useState(true);
+    return h("div", {}, open ? h("button", { "data-testid": "x", onKeyDown: () => setOpen(false), onClick: () => { clicks++; } }, "x") : null);
+  });
+  try {
+    tab(first.handle);
+    first.handle.key({ key: "Enter" });
+    assert.equal(clicks, 0);
+  } finally { first.handle.unmount(); }
+  const second = await mountTree((h) => {
+    const [shown, setShown] = useState(true);
+    return h("div", {}, h("button", { "data-testid": "a", onBlur: () => setShown(false) }, "a"), shown ? h("button", { "data-testid": "b" }, "b") : null, h("button", { "data-testid": "c" }, "c"));
+  });
+  try {
+    tab(second.handle);
+    tab(second.handle);
+    assert.equal(active(second.handle), "c");
+  } finally { second.handle.unmount(); }
+});
+
+test("a first legend's button is enabled in a disabled fieldset; a lone stop gets one focus event however often Tab wraps onto it; controlled radios see their peers off during change", async () => {
+  const seen = [];
+  let focuses = 0;
+  const { handle } = await mountTree((h) => h("div", {},
+    h("fieldset", { disabled: true }, h("legend", {}, h("button", { "data-testid": "leg", onClick: () => focuses++ }, "l"))),
+    h("form", {},
+      h("input", { "data-testid": "r1", type: "radio", name: "g", checked: true, onChange: () => seen.push(["r1", el(handle, "r1").checked, el(handle, "r2").checked]) }),
+      h("input", { "data-testid": "r2", type: "radio", name: "g", checked: false, onChange: () => seen.push(["r2", el(handle, "r1").checked, el(handle, "r2").checked]) }))));
+  try {
+    handle.focus(el(handle, "leg").id);
+    handle.key({ key: "Enter" });
+    assert.equal(focuses, 1);
+    handle.focus(el(handle, "r2").id);
+    handle.key({ key: " " });
+    assert.deepEqual(seen, [["r2", false, true]]);
+  } finally { handle.unmount(); }
+  let onFocus = 0;
+  const lone = await mountTree((h) => h("button", { "data-testid": "only", onFocus: () => onFocus++ }, "only"));
+  try {
+    tab(lone.handle); tab(lone.handle); tab(lone.handle);
+    assert.equal(onFocus, 1);
+  } finally { lone.handle.unmount(); }
+});

@@ -170,7 +170,13 @@ const NO_BUBBLE = new Set(["scroll", "mouseenter", "mouseleave", "pointerenter",
 const CONTROLS = new Set(["button", "input", "select", "textarea", "fieldset"]);
 /** Whether `node` is a disabled form control or inside one. */
 const insideDisabled = (node) => {
-  for (let n = node; n instanceof HostElement; n = n.parentNode) if (n.props.disabled && CONTROLS.has(n.tagName)) return true;
+  let via = null;
+  for (let n = node; n instanceof HostElement; via = n, n = n.parentNode) {
+    if (!n.props.disabled || !CONTROLS.has(n.tagName)) continue;
+    // A disabled fieldset leaves its first legend's controls enabled.
+    if (n.tagName === "fieldset" && via?.tagName === "legend" && n.children.find((c) => c.tagName === "legend") === via) continue;
+    return true;
+  }
   return false;
 };
 
@@ -325,7 +331,16 @@ export function mount(perch, Component, options = {}) {
       const plain = stops.filter((s) => Number(s.props.tabIndex ?? 0) <= 0);
       next = back ? plain.reverse().find((s) => stops.order.get(s) < place) : plain.find((s) => stops.order.get(s) > place);
     }
-    if (next) { moveTo(next); return true; }
+    if (next) {
+      moveTo(next);
+      // The blur this Tab caused may have removed the stop it moved to: the one now in its place has the focus instead.
+      if (!document.documentElement.contains(next)) {
+        const fresh = tabbables(document, description);
+        const instead = fresh[Math.min(stops.indexOf(next), fresh.length - 1)];
+        if (instead) moveTo(instead); else document.activeElement = document.body;
+      }
+      return true;
+    }
     if ((options.tabs ?? "wrap") === "wrap") {
       const wrapped = back ? stops.at(-1) : stops[0];
       if (!wrapped) return false;
@@ -433,7 +448,9 @@ export function mount(perch, Component, options = {}) {
       if (form) { handle.dispatch(form, "submit", {}); return true; }
       // What a browser does with a key the source left alone: Tab moves the focus, Return and Space press a control.
       if (init.key === "Tab" && !init.ctrlKey && !init.metaKey && !init.altKey) return tab(target, !!init.shiftKey);
-      if (!init.repeat && !init.ctrlKey && !init.metaKey && !init.altKey && !init.isComposing && press(target, init.key)) return true;
+      // A keydown handler may have removed the control: the key's default action went with it.
+      const live = target === document.body || document.documentElement.contains(target);
+      if (live && !init.repeat && !init.ctrlKey && !init.metaKey && !init.altKey && !init.isComposing && press(target, init.key)) return true;
       if (!isTextField(target) || target.props.disabled || target.props.readOnly) return false;
       // Cmd/Ctrl+A selects the whole field: the next character replaces it, Backspace or Delete clears it.
       if ((init.ctrlKey || init.metaKey) && !init.altKey && !init.shiftKey && init.key.toLowerCase() === "a") {
@@ -503,17 +520,19 @@ export function mount(perch, Component, options = {}) {
       if (!target || target.props.disabled || !handle.dispatch(id, "click", { button: 0, detail })) return;
       const radio = target.props.type === "radio";
       if (radio && target.checked) return;
+      const peers = [];
       target.checked = radio ? true : !target.checked;
       // A radio button turns the rest of its group off (same form, same name), as in a browser.
       if (radio && target.props.name) {
         for (const peer of document.querySelectorAll('input[type="radio"]')) {
-          if (peer !== target && peer.checked && peer.props.name === target.props.name && radioForm(peer) === radioForm(target)) { peer.checked = false; if (peer.props.checked !== undefined) delete peer.ticked; peer.touch(); }
+          if (peer !== target && peer.checked && peer.props.name === target.props.name && radioForm(peer) === radioForm(target)) { peer.checked = false; peers.push(peer); }
         }
       }
       handle.dispatch(id, "input", {});
       handle.dispatch(id, "change", {});
       // A controlled box shows its props' state from now on; an uncontrolled one keeps the tick.
       if (target.props.checked !== undefined) delete target.ticked;
+      for (const peer of peers) { if (peer.props.checked !== undefined) delete peer.ticked; peer.touch(); }
       target.touch();
       render();
     },
@@ -536,11 +555,13 @@ export function mount(perch, Component, options = {}) {
     focus(id) {
       const node = byId(id);
       if (!node) return;
+      // A control that has the focus already gets no `focus` event again, as in a browser.
+      const again = document.activeElement === node && node.state.focus;
       discrete(() => {
         const previous = document.activeElement;
         if (previous && previous !== node && previous !== document.body) handle.dispatch(previous, "blur");
         document.focus(node);
-        handle.dispatch(node, "focus");
+        if (!again) handle.dispatch(node, "focus");
       });
       // A commit the focus caused has described the tree already.
       if (document.dirty) render();
