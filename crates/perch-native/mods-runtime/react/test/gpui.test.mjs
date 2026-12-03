@@ -584,10 +584,14 @@ test("an outline is one absolute box over the node: no listeners, rounded as the
   const probed = ringOf(toGpui(node, kit, {}, { ...files, probing: () => true }));
   assert.deepEqual(probed.styles.map((s) => s.join(":")), ["absolute", "top:0", "right:0", "bottom:0", "left:0", "border_t:2", "border_r:2", "border_b:2", "border_l:2", "border_color:#112233ff", "rounded:6"]);
   assert.equal(probed.id, "~focus-ring:ok");
-  assert.equal([...handlers.keys()].some((k) => k.includes("focus-ring")), false, "the ring takes no press");
+  assert.equal(handlers.size, 0, "the ring takes no press");
   // Over a border the ring starts outside the padding box by the border's width.
   const bordered = ringOf(toGpui({ ...node, style: { ...node.style, border_t: 1, border_l: 1 } }, kit, {}, files));
   assert.deepEqual(bordered.styles.filter(([k]) => ["top", "left", "right"].includes(k)), [["top", -1], ["right", 0], ["left", -1]]);
+  // ... and by the border the device pixels made of it.
+  const snappedNode = { ...node, style: { ...node.style, border_t: 1 } };
+  const snapped = new Map([[snappedNode, { border_t: 1.5, border_l: 0.5 }]]);
+  assert.deepEqual(ringOf(toGpui(snappedNode, kit, {}, files, false, false, null, {}, false, snapped)).styles.filter(([k]) => ["top", "left"].includes(k)), [["top", -1.5], ["left", -0.5]]);
   assert.equal(ringOf(toGpui(node, kit, {}, files)).id, null, "not named unless tests probe");
   assert.equal(toGpui(node, kit, {}, files).record.children.length, 2, "the text, then the ring");
   // A ring outside the box (a positive offset) is as much further out, and its corners as much rounder.

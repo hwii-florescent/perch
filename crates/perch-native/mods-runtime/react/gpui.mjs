@@ -288,7 +288,7 @@ export function toGpui(node, kit, handle, files, overlay = false, unseen = false
       return kept;
     }
   }
-  const built = withRing(buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowItem, snapped, hoverIcon), node, kit, files);
+  const built = withRing(buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowItem, snapped, hoverIcon), node, kit, files, snapped);
   if (key !== null) retain.next.set(node, { id: built.__id, key });
   return built;
 }
@@ -302,12 +302,13 @@ export function toGpui(node, kit, handle, files, overlay = false, unseen = false
 // or outside it, as an ancestor would; a raster image, and an inline element merged into its line's text, draw no ring; and
 // the ring keeps the colour, radius and offset of the description it was made in, not a hover's. A ring on a box that
 // clips, an image or a hover-restyled control is the upgrade (the ring on an outer wrapper box, per-variant outlines).
-function withRing(el, node, kit, files) {
+function withRing(el, node, kit, files, snapped) {
   const o = node.outline;
   if (!o || (node.kind === "image" && !node.markup)) return el;
   const out = o.offset + o.w;
   // An absolute box is placed from its parent's padding box (CSS's and Taffy's), the outline from its border box.
-  const inset = (side) => (-out - (typeof node.style[`border_${side}`] === "number" ? node.style[`border_${side}`] : 0)) || 0;
+  const borders = { ...node.style, ...snapped.get(node) };
+  const inset = (side) => (-out - (typeof borders[`border_${side}`] === "number" ? borders[`border_${side}`] : 0)) || 0;
   const style = { position: "absolute", top: inset("t"), right: inset("r"), bottom: inset("b"), left: inset("l"), border_t: o.w, border_r: o.w, border_b: o.w, border_l: o.w, border_color: o.color };
   for (const key of ["rounded", "rounded_tl", "rounded_tr", "rounded_br", "rounded_bl"]) {
     const r = node.style[key];

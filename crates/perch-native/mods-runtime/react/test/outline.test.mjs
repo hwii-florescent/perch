@@ -37,14 +37,31 @@ test("a button the keyboard focused has the web's 2px accent ring inside its box
   } finally { off.unmount(); }
 });
 
-test("a dashed outline is drawn solid and said so; the sidebar's description no longer lists outline as unsupported", async () => {
+test("a dashed outline is drawn solid and said so, and outline is no longer listed as unsupported", async () => {
   const handle = await mountButton({ style: { outline: "3px dashed red", outlineOffset: "1px" } });
   try {
     handle.key({ key: "Tab" });
     const node = find(handle.description.root, "b");
     assert.equal(node.outline.w, 3);
     assert.equal(node.outline.offset, 1);
-    const unsupported = handle.description.unsupported.filter((u) => u.property === "outline");
-    assert.deepEqual(unsupported, []);
+    assert.deepEqual(handle.description.unsupported.filter((u) => u.property === "outline"), []);
+    const approximated = handle.description.unsupported.find((u) => u.property === "outline-style");
+    assert.equal(approximated.kind, "approximated");
+    assert.equal(approximated.value, "dashed");
   } finally { handle.unmount(); }
+});
+
+test("a transparent outline draws nothing and an unreadable colour is reported", async () => {
+  const clear = await mountButton({ style: { outline: "2px solid transparent" } });
+  try {
+    clear.key({ key: "Tab" });
+    assert.equal(find(clear.description.root, "b").outline, undefined);
+    assert.deepEqual(clear.description.unsupported.filter((u) => u.property.startsWith("outline")), []);
+  } finally { clear.unmount(); }
+  const odd = await mountButton({ style: { outline: "2px solid rebeccapurple" } });
+  try {
+    odd.key({ key: "Tab" });
+    assert.equal(find(odd.description.root, "b").outline, undefined);
+    assert.equal(odd.description.unsupported.filter((u) => u.property === "outline-color").length, 1);
+  } finally { odd.unmount(); }
 });
