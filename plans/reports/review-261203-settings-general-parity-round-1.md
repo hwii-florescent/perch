@@ -1,0 +1,9 @@
+The fixture fix is correct. The parity gate exited 0 on the existing Settings captures: General passed in both themes with 66/66 elements and zero failed checks. Only the two already-accepted Keyboard failures remained.
+
+- **Nit — `e2e/native-parity/named-elements.json:3347`.** The gate measures the Profiles row, title, and description, but not the name input. An 18 px collapse that leaves those boxes unchanged would still pass. `crates/perch-native/tests/settings_profile_window.rs:25` and `:50` separately require at least 120 px with one saved profile, but don’t cover a collapse specific to the empty list. This branch leaves that test and the renderer unchanged. I did not rerun the Rust test because it writes captures.
+
+**Cause confirmed.** The native harness feeds the fixture through `settings.current` (`crates/perch-native/tests/common/parity.rs:189,217`). The wire type is `SettingsData`; its `#[serde(default)]` vector (`crates/perch-core/src/protocol.rs:142`) becomes `browserProfiles: []` when the native store serializes it (`crates/perch-native/src/sidebar.rs:831`). The web harness installs the raw fixture (`e2e/native-parity/harness/main.tsx:535,550`), so the shared `Array.isArray` guard (`packages/web/src/stock-ui/settings-general/main.tsx:117`) previously drew the row only on native. The new fixture value matches what a current core sends; it does not change behavior against older cores.
+
+Removing the Profiles row from the web capture **in memory** reproduced 63 web vs. 66 native elements and a **93.38 px** Browser card difference. With matched inputs, the card is **461.06 px web vs. 462 px native**. The comparator still rejected both a missing native Profiles row and a 3 px increase in native card height. The fix aligns the inputs without weakening the layout checks.
+
+VERDICT: APPROVE
