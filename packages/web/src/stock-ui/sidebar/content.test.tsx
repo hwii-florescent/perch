@@ -77,6 +77,7 @@ it("New session and Search sessions share one row: the label on the left, a name
       expect(classes).toContain("min-h-11");
       expect(classes.includes("min-[701px]:min-h-7")).toBe(!compact);
     }
+    expect(create.className.split(" ")).toEqual(expect.arrayContaining(["overflow-hidden", "whitespace-nowrap"]));
     expect(search.className.split(" ")).toContain("w-11");
     expect(search.className.includes("min-[701px]:w-7")).toBe(!compact);
     ran.length = 0;

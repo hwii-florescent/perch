@@ -13,6 +13,8 @@ import { WorkspaceOverview } from "./overview";
 /** A top action row (New session): faint until hovered, no fill at rest; its key shows only on hover or focus. Its height is
  * `rowHeight`'s. */
 const ACTION_ROW = cn("group/act flex shrink-0 cursor-pointer items-center gap-2 rounded-[6px] bg-transparent px-2 text-left text-[0.82rem] font-semibold text-subtext-0 [border:0] [font-family:inherit] hover:bg-surface-1 hover:text-fg disabled:cursor-default disabled:opacity-50 min-[701px]:text-[12.5px] min-[701px]:font-medium", FOCUS);
+// New session never wraps: in the narrowest sidebar (180 px, StockWindow's SIDEBAR_MIN) its hidden keycap is cut before its label
+// wraps and makes the row taller than Search's square.
 /** 44 px for a finger, 28 px on the desktop. The phone's switcher (`compact`) stays 44 px at any width: a short touch screen
  * is wider than 700 px and is still a phone. */
 const rowHeight = (compact: boolean) => (compact ? "min-h-11" : "min-h-11 min-[701px]:min-h-7");
@@ -49,7 +51,7 @@ export function SidebarContent({ compact = false, onNavigate, onManageHosts }: {
         <div className="flex shrink-0 items-stretch px-[3px]">
           <button
             type="button"
-            className={cn(ACTION_ROW, rowHeight(compact), "min-w-0 flex-1")}
+            className={cn(ACTION_ROW, rowHeight(compact), "min-w-0 flex-1 overflow-hidden whitespace-nowrap")}
             data-testid={`new-session-${hosts.activeId}`}
             disabled={!hosts.canCreate}
             onClick={() => { runCommand("sessions.new"); onNavigate?.(); }}
