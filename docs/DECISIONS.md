@@ -32,7 +32,9 @@ The owner approved the six decisions of `plans/261202-0000-bots-sidebar/plan.md`
 - Every saved bot has a row; one not running reads Stopped and opens Settings > Bots at that bot.
 - A bot's jobs show under the bot with their Project's name, not under the Project; their tabs stay in the Project's
   strip. Amends 2026-11-26's one row per bot and 2026-11-18's one order.
-- The Bots group sits above Projects, drawn only when there are bots.
+- The Bots group sits above Projects. In the desktop app it is always drawn: with no bots it is its heading and +, so
+  the first bot can be made from the sidebar (owner, 2026-12-03). The web client, which has no list of saved bots,
+  draws it only when there are bots' sessions.
 - Start, Stop… and a new bot (+) are in the sidebar; editing and Delete stay in Settings.
 - **Every top-level section folds**: Bots, Projects and Quickchat each fold from their header and keep that state, so
   a long list of Projects and bots stays manageable.
