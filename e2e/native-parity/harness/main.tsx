@@ -530,7 +530,7 @@ applyTheme(THEMES[themeName]!);
 
 // The fixture's data, with the state's patch on top. A session's fields by id (`sessions`), only some sessions
 // (`keepSessions`), more sessions (`addSessions`), a host's state by id (`hostStates`); any other key replaces the
-// store's value outright. `fileTabs`, `splitSets` and `browserPages` are the app's other stores, not the main one.
+// store's value outright (`savedBots`, a list the desktop app's host gives the sidebar, goes to the navigation instead). `fileTabs`, `splitSets` and `browserPages` are the app's other stores, not the main one.
 const base = fixture.dataFrom ? fixtures[`../fixtures/${fixture.dataFrom}.json`]!.data : {};
 const data = structuredClone({ ...base, ...fixture.data }) as Json;
 const { sessions: sessionPatch, keepSessions, addSessions, hostStates: hostPatch, fileTabs, splitSets, browserPages, ...rest } = (state.patch ?? {}) as {
@@ -544,6 +544,9 @@ if (addSessions) sessions = [...sessions, ...(addSessions as { id: string }[])];
 if (sessionPatch) sessions = sessions.map((session) => ({ ...session, ...sessionPatch[session.id] }));
 data.sessions = sessions;
 if (hostPatch) data.hostStates = { ...(data.hostStates as object), ...hostPatch };
+// `savedBots` is not the store's: it is what the desktop's host adds to the navigation (`harness/sdk.ts`).
+(window as unknown as { __PARITY_SAVED_BOTS__?: unknown }).__PARITY_SAVED_BOTS__ = data.savedBots;
+delete data.savedBots;
 usePerchStore.setState(data);
 // Nothing here has a core to ask for the host's agents: the fixture's list stands.
 usePerchStore.setState({ fetchAgentManifests: () => null, fetchSettings: () => null, fetchHosts: () => null });

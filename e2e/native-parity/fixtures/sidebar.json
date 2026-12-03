@@ -144,6 +144,15 @@
       }
     },
     {
+      "id": "no-bots",
+      "title": "The desktop app with no saved bots: the Bots heading and its + above Projects, and no rows",
+      "view": {"organize": "project", "sortByAttention": true, "showTerminals": false, "collapsedProjects": ["p-perch", "p-api", "p-site"]},
+      "patch": {
+        "workspaceCapabilities": ["workspace.snapshot", "bots.v1"],
+        "savedBots": []
+      }
+    },
+    {
       "id": "sections-folded",
       "title": "Bots, Projects and Quickchat folded, each with its count and most urgent state",
       "view": {"organize": "project", "sortByAttention": true, "showTerminals": false, "collapsedProjects": ["bots:local", "projects:local", "p-chats"]},

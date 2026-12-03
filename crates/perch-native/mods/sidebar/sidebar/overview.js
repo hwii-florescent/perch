@@ -640,9 +640,12 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
             ]
         }));
     })();
-    // Before the projects. A bot is changed and deleted in Settings > Bots.
+    // Before the projects. A bot is changed and deleted in Settings > Bots. The desktop app (which lists the saved bots) always
+    // draws the group in the tree, as its heading and + while there are none, so the first bot can be made here; the web
+    // client has no list and draws it only for bots' sessions.
     const botsKey = `bots:${activeHostId}`;
-    const botsSection = () => botRows.length > 0 && (_jsxs("div", {
+    const botsShown = botRows.length > 0 || (savedBots !== undefined && organize === "project");
+    const botsSection = () => botsShown && (_jsxs("div", {
         className: "flex flex-col gap-[2px]",
         "data-testid": "workspace-bots",
         children: [
@@ -664,7 +667,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                             "Bots"
                         ]
                     }),
-                    collapsed.includes(botsKey) && _jsx(FoldedCount, {
+                    collapsed.includes(botsKey) && botRows.length > 0 && _jsx(FoldedCount, {
                         count: botRows.filter(isBot).length,
                         noun: "bot",
                         sessions: bots.filter((session) => !botSays(session, savedOf.get(session.id)).word),
@@ -682,7 +685,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                     }))
                 ]
             }),
-            !collapsed.includes(botsKey) && (_jsx("div", {
+            !collapsed.includes(botsKey) && botRows.length > 0 && (_jsx("div", {
                 className: "flex flex-col gap-[2px] pt-[2px]",
                 children: sessionList(botRows, "bots", "tree")
             }))
@@ -947,7 +950,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
         ? `${nav.sessions.length} session${nav.sessions.length === 1 ? "" : "s"}`
         : projectCount ? `${projectCount} project${projectCount === 1 ? "" : "s"}` : "No projects";
     // After the bots it is a row of the scrolling list, so a long list of them scrolls it too.
-    const inList = organize === "project" && botRows.length > 0;
+    const inList = organize === "project" && botsShown;
     const header = (_jsxs("div", {
         className: cn("group/oh group/ph flex shrink-0 items-stretch justify-between gap-[0.45rem]", inList ? "" : organize === "project" ? "pl-1 min-[701px]:pr-[3px] min-[701px]:pl-[3px]" : "pl-[0.75rem] min-[701px]:pr-[3px] min-[701px]:pl-[11px]"),
         "data-testid": "workspace-overview-header",

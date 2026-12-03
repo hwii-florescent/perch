@@ -29,7 +29,7 @@ use perch_core::protocol::ServerMessage;
 use perch_native::mods::perch::{Perch, SidebarSettings};
 use perch_native::mods::theme;
 use perch_native::mods::ModHost;
-use perch_native::sidebar::State;
+use perch_native::sidebar::{Request, State};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -215,6 +215,15 @@ pub fn state_from(data: &Value) -> State {
     if data["settings"].is_object() {
         state.apply(&message(
             json!({ "type": "settings.current", "settings": data["settings"] }),
+        ));
+    }
+    // `savedBots` is the desktop app's list of its bots, answered by a core that has the capability (the web client has
+    // none, so a fixture without it is the web's). Only an empty list is supported: the sessions of bots are the rows.
+    if let Some(saved) = data["savedBots"].as_array() {
+        assert!(saved.is_empty(), "a fixture's savedBots is empty or absent");
+        state.asked(&Request::Bots, "fixture");
+        state.apply(&message(
+            json!({ "type": "bots.state", "requestId": "fixture", "bots": [] }),
         ));
     }
     let projects = data["workspaceProjects"]
