@@ -155,6 +155,8 @@ export default function Navigator({ open, onClose, sessions, currentSessionId: s
         return;
       }
       if (e.key === "Enter") {
+        // A button the keyboard reached (a filter chip, a row) is pressed by Enter itself; it does not also run the selection.
+        if ((document.activeElement as HTMLElement | null)?.closest?.("button, a[href], summary")) return;
         e.preventDefault();
         const command = commands[selected];
         if (command) { if (!command.keepOpen) onClose(); command.run(); return; }

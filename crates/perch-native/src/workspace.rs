@@ -1488,6 +1488,18 @@ impl Workspace {
         if let Some(handle) = open.focus_back {
             handle.focus(window, cx);
         }
+        // The modal beneath looks again: one whose source focuses nothing (Settings) takes the keyboard
+        // now that nothing is over it (`screen.js`).
+        if let Some(view) = self
+            .screens
+            .top_modal()
+            .and_then(|top| self.screens.floating_view(top))
+            .and_then(|v| v.read(cx).script_view(cx))
+        {
+            window.defer(cx, move |_, cx| {
+                view.update(cx, |view, cx| view.refresh(cx))
+            });
+        }
         if let Some(then) = open.on_result {
             then(self, result, window, cx);
         }

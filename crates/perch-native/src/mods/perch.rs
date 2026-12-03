@@ -248,6 +248,10 @@ struct Data {
     /// Which opening of each floating screen is current, by its key (`set_opening`): a copy
     /// loaded for an earlier opening closes nothing.
     openings: HashMap<String, u64>,
+    /// The modal floating screen on top and its opening (`set_top_modal`): a copy of an older opening is not on top.
+    top_modal: Option<(String, u64)>,
+    /// Each screen's last `reportFocus`, by its key, while tests probe (`Perch::focus_report`).
+    focus_reports: HashMap<String, Value>,
     /// Each workspace's files as the window's store last published them (`FileStore::snapshot`).
     files: HashMap<String, Value>,
     /// Each workspace's review as the window's Git store last published it, without its diff.
@@ -817,6 +821,16 @@ impl Perch {
             .borrow_mut()
             .openings
             .insert(key.to_string(), opening);
+    }
+
+    /// The modal floating screen on top is `key`, as opening `opening` (none: no modal is open).
+    pub fn set_top_modal(&self, top: Option<(&str, u64)>) {
+        self.0.data.borrow_mut().top_modal = top.map(|(key, opening)| (key.to_string(), opening));
+    }
+
+    /// The latest focus report of screen `key` (`{ active, order, describes }`), kept only while tests probe.
+    pub fn focus_report(&self, key: &str) -> Option<Value> {
+        self.0.data.borrow().focus_reports.get(key).cloned()
     }
 
     /// Gives screen `key` its props (`perch.props()`); a change re-renders it. Call
@@ -2303,6 +2317,40 @@ impl Perch {
                 let held = matches!(args.get(0), Some(HostValue::Bool(true)));
                 let id = id.to_string();
                 perch.in_workspace(move |ws, cx| ws.hold_keyboard(&id, load, held, cx))?;
+                Ok(HostValue::Null)
+            }
+        })
+        // Whether this copy's opening is the modal screen on top: the keyboard is its to take. True when no window is
+        // attached (a screen drawn on its own) and for a screen that is not floating.
+        .function("isTopModal", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |_| {
+                let attached = perch.0.attached.borrow().is_some();
+                let top = !attached
+                    || opening.is_none()
+                    || perch
+                        .0
+                        .data
+                        .borrow()
+                        .top_modal
+                        .as_ref()
+                        .is_some_and(|(key, now)| **key == *id && Some(*now) == opening);
+                Ok(HostValue::Bool(top))
+            }
+        })
+        // A screen's focus, for tests: kept only while they probe.
+        .function("reportFocus", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args| {
+                if gpui_shell::probing() {
+                    let report = args.get(0).map(from_host).unwrap_or(Value::Null);
+                    perch
+                        .0
+                        .data
+                        .borrow_mut()
+                        .focus_reports
+                        .insert(id.to_string(), report);
+                }
                 Ok(HostValue::Null)
             }
         })

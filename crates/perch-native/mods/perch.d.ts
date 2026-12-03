@@ -644,6 +644,10 @@ declare module "perch" {
   /** An in-flow screen says one of its own fields has the keyboard (true) or let it go (false): while it holds it,
    * the window types into it and does not move the keyboard to a terminal. */
   export function holdKeyboard(held: boolean): void;
+  /** Whether this copy's opening is the modal screen on top (true with no window attached). */
+  export function isTopModal(): boolean;
+  /** While tests probe, the screen's focus: `{ active, order, describes }` (`Perch::focus_report`). */
+  export function reportFocus(report: { active: string | null; order: string[]; describes: number }): void;
   /** Whether the screen `id` sits in a region of the window (a sidebar) rather than over all of it. */
   export function inRegion(id: string): boolean;
   /** `useZoom`: the terminals' zoom factor (1 is 100%). */

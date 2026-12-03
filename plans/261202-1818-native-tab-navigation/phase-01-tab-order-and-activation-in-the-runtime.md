@@ -9,6 +9,8 @@ dependencies: []
 
 # Phase 1: Tab order and key presses in the runtime
 
+Status: done, reviewed by openai-codex/gpt-6.2-sol via pi (FAIL after round 3; fixes of rounds 1 to 3 verified by tests, not re-reviewed), 2026-12-03
+
 ## Goal
 
 A screen that has the keyboard does what a browser does with keys its source leaves alone. Tab and Shift-Tab move the

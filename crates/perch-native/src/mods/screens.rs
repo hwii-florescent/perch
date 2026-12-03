@@ -515,7 +515,23 @@ impl Screens {
             opening: self.openings,
             props,
         });
+        self.publish_top_modal(cx);
         true
+    }
+
+    /// Tells the mods which modal screen is on top and as which opening (`Perch::set_top_modal`).
+    fn publish_top_modal(&self, cx: &mut App) {
+        if let Some((_, perch)) = mods(cx) {
+            perch.set_top_modal(
+                self.top_modal()
+                    .and_then(|id| self.opening(id).map(|opening| (id, opening))),
+            );
+        }
+    }
+
+    /// The view of open floating screen `id`, once it has one.
+    pub fn floating_view(&self, id: &str) -> Option<Entity<ModView>> {
+        self.floating.iter().find(|f| f.id == id)?.view.clone()
     }
 
     /// Which opening of floating screen `id` is open, if it is.
@@ -582,6 +598,7 @@ impl Screens {
         }
         let mut open = self.floating.remove(at);
         self.leaving.extend(open.view.take());
+        self.publish_top_modal(cx);
         Some(open)
     }
 
