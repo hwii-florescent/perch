@@ -146,6 +146,9 @@ export function screen(id, Component, options = {}) {
         this.keys = cx.focus_handle();
         // The source focused an element: the keyboard comes to the screen (after this turn: focus needs the window).
         copy.onFocus(() => {
+          // A move inside a screen that has the keyboard already (Tab) claims nothing: a claim that waits for the timer
+          // could take the keyboard back from a terminal that took it meanwhile.
+          if (this.keys.is_focused() && this.handle.document?.activeElement?.getAttribute?.("data-perch-engine") == null) return;
           // Before the focus moves, so the window does not hand the keyboard straight back to a terminal.
           if (options.keyboard === "in-flow") this.hold(true);
           cx.timer.after(0, (task) => {

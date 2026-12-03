@@ -313,9 +313,16 @@ export function mount(perch, Component, options = {}) {
   /** The id of the element the keyboard last left (`blur`), for `focusEdge("restore")`. */
   let lastFocused = null;
   /** Focuses tab stop `next`, scrolled into view: one description, whatever the source does on focus. */
-  const moveTo = (next) => {
+  const moveTo = (next, stops, back) => {
     next.scrollIntoView({ block: "nearest" });
     handle.focus(next.id);
+    // The blur this move caused may have removed the stop it moved to: the one now in its place has the focus instead.
+    if (stops && !document.documentElement.contains(next)) {
+      const fresh = tabbables(document, description);
+      const at = stops.indexOf(next);
+      const instead = fresh[Math.max(0, Math.min(back ? at - 1 : at, fresh.length - 1))];
+      if (instead) moveTo(instead); else document.activeElement = document.body;
+    }
   };
   /** Tab or Shift-Tab from `from`, as a browser moves it. At either end the screen wraps (`options.tabs` `"wrap"`) or
    * reports the edge (`"edge-next"`, `"edge-prev"`: the window moves the keyboard on). */
@@ -331,21 +338,12 @@ export function mount(perch, Component, options = {}) {
       const plain = stops.filter((s) => Number(s.props.tabIndex ?? 0) <= 0);
       next = back ? plain.reverse().find((s) => stops.order.get(s) < place) : plain.find((s) => stops.order.get(s) > place);
     }
-    if (next) {
-      moveTo(next);
-      // The blur this Tab caused may have removed the stop it moved to: the one now in its place has the focus instead.
-      if (!document.documentElement.contains(next)) {
-        const fresh = tabbables(document, description);
-        const instead = fresh[Math.min(stops.indexOf(next), fresh.length - 1)];
-        if (instead) moveTo(instead); else document.activeElement = document.body;
-      }
-      return true;
-    }
+    if (next) { moveTo(next, stops, back); return true; }
     if ((options.tabs ?? "wrap") === "wrap") {
       const wrapped = back ? stops.at(-1) : stops[0];
       if (!wrapped) return false;
       // The same stop again still shows its ring when a press had hidden it (`focus` does nothing else for it).
-      moveTo(wrapped);
+      moveTo(wrapped, stops, back);
       return true;
     }
     return back ? "edge-prev" : "edge-next";
@@ -438,19 +436,21 @@ export function mount(perch, Component, options = {}) {
      * deletes the last one, and the field gets `input` and `change` events with its new `value`. Returns whether the
      * source took the key (prevented it, or a field changed). */
     key(init) {
+      depth = 0; // a key is a host entry: a handler cut short by the budget cannot have left a nested event open
       // A focused element the source removed no longer has the keyboard (a closed confirmation's button): the body does.
       const active = document.activeElement;
       const target = active && active !== document.body && document.documentElement.contains(active) ? active : document.body;
       document.lastInput = "key";
       const typed = handle.dispatch(target, "keydown", init);
       if (!typed) return true;
+      // A keydown handler may have removed the control: no default action (a submit, an edit, a press) is left for it.
+      const live = target === document.body || document.documentElement.contains(target);
+      if (!live && init.key !== "Tab") return false;
       const form = init.key === "Enter" && !init.isComposing ? submits(target, true) : null;
       if (form) { handle.dispatch(form, "submit", {}); return true; }
       // What a browser does with a key the source left alone: Tab moves the focus, Return and Space press a control.
       if (init.key === "Tab" && !init.ctrlKey && !init.metaKey && !init.altKey) return tab(target, !!init.shiftKey);
-      // A keydown handler may have removed the control: the key's default action went with it.
-      const live = target === document.body || document.documentElement.contains(target);
-      if (live && !init.repeat && !init.ctrlKey && !init.metaKey && !init.altKey && !init.isComposing && press(target, init.key)) return true;
+      if (!init.repeat && !init.ctrlKey && !init.metaKey && !init.altKey && !init.isComposing && press(target, init.key)) return true;
       if (!isTextField(target) || target.props.disabled || target.props.readOnly) return false;
       // Cmd/Ctrl+A selects the whole field: the next character replaces it, Backspace or Delete clears it.
       if ((init.ctrlKey || init.metaKey) && !init.altKey && !init.shiftKey && init.key.toLowerCase() === "a") {

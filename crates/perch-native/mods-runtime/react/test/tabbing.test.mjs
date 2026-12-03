@@ -357,3 +357,26 @@ test("a first legend's button is enabled in a disabled fieldset; a lone stop get
     assert.equal(onFocus, 1);
   } finally { lone.handle.unmount(); }
 });
+
+test("a wrapping Tab whose blur removes the destination, and a keydown that unmounts a form, leave nothing stale", async () => {
+  const { useState } = await import("react");
+  const wrap = await mountTree((h) => {
+    const [shown, setShown] = useState(true);
+    return h("div", {}, shown ? h("button", { "data-testid": "a" }, "a") : null, h("button", { "data-testid": "b" }, "b"), h("button", { "data-testid": "c", onBlur: () => setShown(false) }, "c"));
+  });
+  try {
+    tab(wrap.handle); tab(wrap.handle); tab(wrap.handle);
+    assert.equal(tab(wrap.handle), true);
+    assert.equal(active(wrap.handle), "b", "the stop in A's place, not the removed A");
+  } finally { wrap.handle.unmount(); }
+  let submits = 0;
+  const form = await mountTree((h) => {
+    const [open, setOpen] = useState(true);
+    return h("div", {}, open ? h("form", { onSubmit: () => { submits++; } }, h("input", { "data-testid": "f", onKeyDown: () => setOpen(false) })) : null);
+  });
+  try {
+    tab(form.handle);
+    form.handle.key({ key: "Enter" });
+    assert.equal(submits, 0);
+  } finally { form.handle.unmount(); }
+});
