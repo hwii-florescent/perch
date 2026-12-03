@@ -59,7 +59,8 @@ A bot that is running and needs nothing shows only its name and, while it works,
      cannot take a changed soul or memory on resume begins a new one, by the 2026-11-29 decision).
   3. A saved bot that never ran has a row; it opens Settings > Bots at that bot.
   4. A bot's job is listed once in By project, under its bot, with its Project's name.
-  5. With no bots, the sidebar is the same as before.
+  5. With no bots, the web client's sidebar is the same as before. The desktop app's draws the Bots heading and its +, with no
+     rows and no empty-state text, above Projects (owner, 2026-12-03); folding still works and + opens Settings > Bots at New bot.
   6. Bots, Projects and Quickchat each fold from their header by mouse and keyboard, stay folded after a restart on both
      clients, and show while folded the most urgent state inside.
   7. `node e2e/native-parity/compare.mjs` passes for the sidebar and the sidebar stays inside its render budget.
@@ -75,7 +76,7 @@ and added the seventh.
 | 2 | Does closing a bot's tab, or its agent ending, **keep its session**? | **Yes.** Closing the tab only closes the tab and the bot runs on, always visible in its row. Stop is the way to stop it. | "An exit ends the session" (2026-11-20), the close guard (2026-11-30), "Closing a lead stops its bot" | At least the exit half is needed, or Stop then Start can lose the conversation |
 | 3 | Does a bot **without a session** get a row, and what does it open? | **Yes**, marked Stopped; a click opens Settings > Bots at that bot. | Deferred on 2026-11-26 | Such bots stay visible only in Settings |
 | 4 | Do a bot's **jobs** sit under the bot and no longer under the Project? | **Yes**, with the Project's name muted. They keep their tab in the Project's strip. | "One row per bot" (2026-11-26); one order (2026-11-18) has this exception | Jobs stay unmarked rows in the Project |
-| 5 | Does the Bots group move **above Projects**? | **Yes.** It is drawn only when there are bots, and it folds. | Its place after Quickchat (2026-11-26) | It stays last |
+| 5 | Does the Bots group move **above Projects**? | **Yes.** It is drawn only when there are bots, and it folds. (Amended 2026-12-03: the desktop app always draws it, as its heading and + when there are none; the web client keeps this rule.) | Its place after Quickchat (2026-11-26) | It stays last |
 | 6 | Can a bot be **started, stopped and created** from the sidebar? | **Yes**: Start or Stop… and Bot settings… in the row's menu, "+" on the header. Editing and Delete stay in Settings. | "Only Start in Settings > Bots starts a bot" | The rows only open things |
 | 7 | Added by the owner: do all **top-level sections fold**? | **Yes**, so a long list of Projects and bots stays manageable: Bots, Projects and Quickchat fold from their header and keep that state, on both clients. | The Projects header, which did not fold | |
 
