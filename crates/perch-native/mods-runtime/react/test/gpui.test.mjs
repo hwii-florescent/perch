@@ -656,5 +656,7 @@ test("a press on a check box focuses it without a focus ring; Tab then shows one
     handle.key({ key: "Tab" });
     handle.key({ key: "Tab", shiftKey: true });
     assert.ok(ring(), "a key shows it");
+    press[1]({}, cx());
+    assert.equal(ring(), undefined, "a press on a box the keyboard had focused hides it");
   } finally { handle.unmount(); }
 });
