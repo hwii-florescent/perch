@@ -140,18 +140,41 @@ it("a bot that is not running opens its settings, unless it needs you; its menu 
   usePerchStore.setState({ serverInfo: null });
 });
 
-it("without bots there is no group, and the header is above the list; with them it is a row of the list after them", () => {
+it("the web client, with no list of saved bots, draws the group only for bots' sessions, and the header is above the list otherwise", () => {
   const t = mount();
   expect(t.q("workspace-bots")).toBeNull();
   expect(t.q("project-list")!.contains(t.q("workspace-overview-header"))).toBe(false);
-  given.nav = { savedBots: [] };
-  t.render();
-  expect(t.q("workspace-bots")).toBeNull();
   // A bot the list does not name yet is shown all the same.
   act(() => usePerchStore.setState({ sessions: [session("own"), lead("new")] }));
   const order = [...t.q("project-list")!.children].map((el) => el.getAttribute("data-testid"));
   expect(order).toEqual(["workspace-bots", "workspace-overview-header", "workspace-project-work", "workspace-chats"]);
   t.done();
+});
+
+it("the desktop app, with no saved bots, draws the Bots heading and + above Projects and nothing else; it folds, and + makes the first bot", () => {
+  given.nav = { savedBots: [] };
+  const t = mount();
+  const group = t.q("workspace-bots")!;
+  expect(group.textContent).toBe("Bots");
+  expect(group.querySelector('[data-testid^="workspace-session-"]')).toBeNull();
+  expect(group.children).toHaveLength(1);
+  expect(t.q("workspace-bots-new")!.getAttribute("aria-label")).toBe("New bot");
+  // The Projects header follows it as a row of the list, as it follows a list of bots.
+  const order = [...t.q("project-list")!.children].map((el) => el.getAttribute("data-testid"));
+  expect(order).toEqual(["workspace-bots", "workspace-overview-header", "workspace-project-work", "workspace-chats"]);
+  t.click("workspace-bots-new");
+  expect(given.ran).toEqual([["app.settings", { page: "bots", bot: "new" }]]);
+  // Folded it still says nothing about bots, and unfolds again.
+  t.click("workspace-bots-collapse");
+  expect([t.q("workspace-bots-collapse")!.getAttribute("aria-expanded"), t.q("workspace-bots-rollup")]).toEqual(["false", null]);
+  t.click("workspace-bots-collapse");
+  expect(t.q("workspace-bots-collapse")!.getAttribute("aria-expanded")).toBe("true");
+  // The other ways to see the work have no Bots group while there are no bots.
+  t.done();
+  storage.set("perch.sidebar.organize", "list");
+  const list = mount();
+  expect(list.q("workspace-bots")).toBeNull();
+  list.done();
 });
 
 it("a ⇧-click chooses the rows between the two on screen, and folding their section lets them go", () => {
