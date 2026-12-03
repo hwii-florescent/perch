@@ -460,8 +460,11 @@ function outlineOf(computed, report) {
   if (typeof w !== "number" || !(w > 0)) return null;
   if (/^(dashed|dotted|double)$/.test(style)) report("approximated", "outline-style", style, computed.sources["outline-style"], "drawn solid");
   else if (!/^(solid|auto)$/.test(style)) return null;
-  const color = colorOut(v["outline-color"]);
-  if (!color) return null;
+  const wanted = v["outline-color"];
+  if (wanted?.unreadable) { report("unsupported", "outline-color", wanted.unreadable, computed.sources["outline-color"]); return null; }
+  const color = colorOut(wanted);
+  // A transparent ring shows nothing: none is drawn.
+  if (!color || /^#[0-9a-f]{6}00$/i.test(color.value)) return null;
   const offset = length(v["outline-offset"]);
   return { w, offset: typeof offset === "number" ? offset : 0, color };
 }
