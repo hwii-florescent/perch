@@ -576,3 +576,87 @@ test("a press, a click and a right-click carry the keys held, as a browser's ⌘
     handle.unmount();
   }
 });
+
+test("an outline is one absolute box over the node: no listeners, rounded as the node plus its distance out, named while tests probe", () => {
+  const node = { kind: "div", id: 7, style: { rounded: 6 }, meta: { attrs: { "data-testid": "ok" } }, outline: { w: 2, offset: -2, color: "#112233ff" }, children: [{ kind: "text", text: "ok" }] };
+  const { kit, handlers } = recordingKit();
+  const ringOf = (built) => built.record.children.at(-1).record;
+  const probed = ringOf(toGpui(node, kit, {}, { ...files, probing: () => true }));
+  assert.deepEqual(probed.styles.map((s) => s.join(":")), ["absolute", "top:0", "right:0", "bottom:0", "left:0", "border_t:2", "border_r:2", "border_b:2", "border_l:2", "border_color:#112233ff", "rounded:6"]);
+  assert.equal(probed.id, "~focus-ring:ok");
+  assert.equal(handlers.size, 0, "the ring takes no press");
+  // Over a border the ring starts outside the padding box by the border's width.
+  const bordered = ringOf(toGpui({ ...node, style: { ...node.style, border_t: 1, border_l: 1 } }, kit, {}, files));
+  assert.deepEqual(bordered.styles.filter(([k]) => ["top", "left", "right"].includes(k)), [["top", -1], ["right", 0], ["left", -1]]);
+  // ... and by the border the device pixels made of it.
+  const snappedNode = { ...node, style: { ...node.style, border_t: 1 } };
+  const snapped = new Map([[snappedNode, { border_t: 1.5, border_l: 0.5 }]]);
+  assert.deepEqual(ringOf(toGpui(snappedNode, kit, {}, files, false, false, null, {}, false, snapped)).styles.filter(([k]) => ["top", "left"].includes(k)), [["top", -1.5], ["left", -0.5]]);
+  assert.equal(ringOf(toGpui(node, kit, {}, files)).id, null, "not named unless tests probe");
+  assert.equal(toGpui(node, kit, {}, files).record.children.length, 2, "the text, then the ring");
+  // A ring outside the box (a positive offset) is as much further out, and its corners as much rounder.
+  const out = ringOf(toGpui({ ...node, outline: { w: 2, offset: 1, color: "#112233ff" } }, kit, {}, files));
+  assert.deepEqual(out.styles.filter(([k]) => ["top", "rounded"].includes(k)), [["top", -3], ["rounded", 9]]);
+  // A node with no outline has none.
+  assert.equal(toGpui({ ...node, outline: undefined }, kit, {}, files).record.children.length, 1);
+});
+
+test("a kept subtree does not keep a ring that has gone or miss one that came", () => {
+  const box = (style, children = []) => ({ kind: "div", id: Math.random(), style, children });
+  const kept = box({ h: 10, rounded: 4 }, [box({ w: 5 })]);
+  const page = { root: kept, overlays: [] };
+  const { kit, commit, state } = retainingKit();
+  const handle = {};
+  const draw = () => { const out = plain(describeToGpui(page, kit, handle, files, 2)); commit(); return out; };
+  const scratch = () => plain(describeToGpui(structuredClone(page), retainingKit().kit, {}, files, 2));
+  draw();
+  assert.deepEqual(draw(), scratch());
+  assert.ok(state.reused > 0, "unchanged, it is kept");
+  kept.outline = { w: 2, offset: -2, color: "#112233ff" };
+  assert.deepEqual(draw(), scratch());
+  assert.equal(JSON.stringify(draw()).includes("border_color"), true, "the ring appeared");
+  delete kept.outline;
+  assert.deepEqual(draw(), scratch());
+  assert.equal(JSON.stringify(draw()).includes("border_color"), false, "the ring went");
+});
+
+test("tabbing from one control to the next moves the ring through kept frames: the old id goes, the new one comes", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  const perch = { isMac: true, theme: () => ({ accent: "#ff8800" }), render() {}, error: (e) => { throw e; } };
+  const handle = runtime.mount(perch, () => h("div", {}, h("button", { "data-testid": "a" }, "a"), h("button", { "data-testid": "b" }, "b")), { container: { width: 200, height: 100 } });
+  await new Promise((r) => setTimeout(r, 0));
+  try {
+    const { kit, commit, state } = retainingKit();
+    const rings = () => { const out = []; const walk = (el) => { if (typeof el === "string") return; if (String(el.record.id).startsWith("~focus-ring:")) out.push(el.record.id); el.record.children.forEach(walk); }; walk(runtime.describeToGpui(handle.description, kit, handle, { ...files, probing: () => true }, 2)); commit(); return out; };
+    assert.deepEqual(rings(), []);
+    handle.key({ key: "Tab" });
+    assert.deepEqual(rings(), ["~focus-ring:a"]);
+    handle.key({ key: "Tab" });
+    assert.deepEqual(rings(), ["~focus-ring:b"]);
+    assert.ok(state.reused > 0, "unchanged parts were kept");
+  } finally { handle.unmount(); }
+});
+
+test("a press on a check box focuses it without a focus ring; Tab then shows one", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  const perch = { isMac: true, theme: () => ({ accent: "#ff8800" }), render() {}, error: (e) => { throw e; } };
+  const handle = runtime.mount(perch, () => h("div", {}, h("input", { type: "checkbox", "data-testid": "c", onChange: () => {} })), { container: { width: 200, height: 100 } });
+  await new Promise((r) => setTimeout(r, 0));
+  const ring = () => { handle.describe(); const walk = (n) => (n.meta?.attrs?.["data-testid"] === "c" ? n : (n.children ?? []).map(walk).find(Boolean)); return walk(handle.description.root).outline; };
+  try {
+    const { kit, handlers } = recordingKit();
+    runtime.describeToGpui(handle.description, kit, handle, files);
+    const press = [...handlers].find(([key]) => key.endsWith(":on_mouse_down:left"));
+    press[1]({}, cx());
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(handle.document.activeElement.props["data-testid"], "c", "the press focused it");
+    assert.equal(ring(), undefined, "a press shows no ring");
+    handle.key({ key: "Tab" });
+    handle.key({ key: "Tab", shiftKey: true });
+    assert.ok(ring(), "a key shows it");
+    press[1]({}, cx());
+    assert.equal(ring(), undefined, "a press on a box the keyboard had focused hides it");
+  } finally { handle.unmount(); }
+});

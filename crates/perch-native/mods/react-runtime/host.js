@@ -983,6 +983,8 @@ function lazyDiff(id, diffRevision, summary) {
 export const naming = probing;
 
 export const files = {
+  // Whether tests read the screen's names (the focus ring is named while they do).
+  probing: () => naming(),
   icon: (id, markup, color) => Icon.new(id, { markup, color: color ?? "" }),
   // An engine slot's native element, by kind and key (`perch-engine`).
   engine: (engine, key) => engines.Engine.new(key, { engine }),

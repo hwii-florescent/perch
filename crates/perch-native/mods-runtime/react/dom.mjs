@@ -461,6 +461,11 @@ export class HostDocument extends Target {
       element.state.pointerFocus = false;
       touchChain(element);
       this.restyled();
+    } else if (!element.state.pointerFocus && this.lastInput === "pointer" && !isTextField(element)) {
+      // A press on the control a key had focused: its ring goes (a field keeps its look).
+      element.state.pointerFocus = true;
+      touchChain(element);
+      this.restyled();
     }
     // The engine moves the keyboard onto the screen when the source focuses one of its elements.
     this.perch?.focused?.(element);

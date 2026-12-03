@@ -152,3 +152,14 @@ Prove the whole feature where it runs:
   because the Mac app is a WKWebView.
 - No test takes focus on the owner's screen. Every key goes through `dispatch_keystroke` on a headless window, and
   every core and daemon is isolated by `common::run`.
+
+## Added after phase 1 and 2 (lead's decisions and review notes)
+
+- **Accepted difference from the web.** The web's confirmation is `aria-modal` with no focus trap or `inert`, so a web Tab
+  can leave it for the controls behind it. Native keeps Tab inside an in-screen confirmation, as decision 3 has modal
+  screens wrap. Cover it in the window test (Tab and Shift-Tab from the confirmation never reach the covered screen, and
+  Return there presses nothing behind it) and record it in the parity gate (`accepted-failures.json` or the gate's notes)
+  as an accepted difference, with this reason.
+- **Which element has the ring.** A ring is named `~focus-ring:<data-testid or id>` while tests probe, but a screen's own
+  permanent outlines (the chat's suggestion cards and current find match) are named the same way and share a test id.
+  Match the ring to `document.activeElement` (`focusReport().active`) instead of reading the name alone.
