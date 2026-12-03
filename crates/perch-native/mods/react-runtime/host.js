@@ -640,6 +640,23 @@ export function copyFor(cx, screen) {
         console.error(`react-runtime: holdKeyboard: ${error?.message ?? error}`);
       }
     },
+    /** Whether this copy's opening is the modal screen on top (the keyboard is its to take): true when no window is
+     * attached (a screen drawn on its own), and false for a copy a later opening replaced. */
+    isTopModal: () => {
+      try {
+        return !!perch.isTopModal();
+      } catch {
+        return true;
+      }
+    },
+    /** While tests probe: where the focus is and which controls Tab visits (`Perch::focus_report`). */
+    reportFocus: (report) => {
+      try {
+        perch.reportFocus(report);
+      } catch (error) {
+        console.error(`react-runtime: reportFocus: ${error?.message ?? error}`);
+      }
+    },
     shortcutLabel: (id) => perch.shortcutLabel(id),
     // Settings' pages: the core's settings and computers as it last sent them, what the Keyboard page shows and records,
     // and a change sent to the core (`send("settings.update", {patch})`, `hosts.upsert`, `hosts.delete`).

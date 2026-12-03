@@ -95,6 +95,7 @@ export class HostElement extends Target {
   }
   /** Its subtree changed: it and its ancestors are described again (their styles are kept unless they changed). */
   mark() {
+    if (this.ownerDocument) this.ownerDocument.dirty = true;
     const at = tick();
     for (let n = this; n instanceof HostElement; n = n.parentNode) n.stamp = at;
   }
@@ -411,6 +412,12 @@ export class HostDocument extends Target {
     this.body = new HostElement("body", {}, this);
     this.documentElement.appendChild(this.body);
     this.activeElement = this.body;
+    /** Something changed since the tree was last described (`mark`, `restyled`); `render` clears it. A restyle queued
+     * after a render that already described the change describes nothing more. */
+    this.dirty = true;
+    /** What the last key or press was, `"key"` or `"pointer"`: a focus that follows a press is not `:focus-visible`
+     * (a field is), as in a browser. */
+    this.lastInput = null;
     /** Effects put off until the next frame's layout (`measured`). */
     this.retries = [];
   }
@@ -432,9 +439,10 @@ export class HostDocument extends Target {
   }
   /** An element's `style` was written: the tree is described again once the writing script is done. */
   restyled() {
+    this.dirty = true;
     if (this.restyling) return;
     this.restyling = true;
-    queueMicrotask(() => { this.restyling = false; this.afterCommit?.(); });
+    queueMicrotask(() => { this.restyling = false; if (this.dirty) this.afterCommit?.(); });
   }
   focus(element) {
     // Focusing the focused element changes nothing on screen, as in a browser: the tree is not described again (a
@@ -443,10 +451,15 @@ export class HostDocument extends Target {
       if (this.activeElement && this.activeElement !== element) this.blur(this.activeElement);
       this.activeElement = element;
       element.state.focus = true;
-      element.state.pointerFocus = false;
+      element.state.pointerFocus = this.lastInput === "pointer" && !isTextField(element);
       touchChain(element);
       // What `:focus` and a field's caret show changed: described again, though nothing was committed (a field the
       // source focuses itself, in an effect).
+      this.restyled();
+    } else if (element.state.pointerFocus && this.lastInput === "key") {
+      // A key puts the focus on the control a press had focused: it shows its ring now.
+      element.state.pointerFocus = false;
+      touchChain(element);
       this.restyled();
     }
     // The engine moves the keyboard onto the screen when the source focuses one of its elements.
@@ -595,3 +608,59 @@ export function submits(element, enter = false) {
 /** Whether `element` is a field a person types a line of text into. */
 export const isTextField = (element) =>
   element?.tagName === "textarea" || (element?.tagName === "input" && /^(text|search|url|email|tel|password|number|)$/.test(String(element.props.type ?? "")));
+
+/** Whether a press or a key may focus `element`, as a browser's: a field, a button, link or summary, or anything with
+ * a `tabIndex`, when it is not disabled. */
+export const focusable = (element) =>
+  !element.props.disabled && (/^(button|input|select|textarea|summary)$/.test(element.tagName) || (element.tagName === "a" && element.props.href != null) || element.props.tabIndex != null);
+
+/**
+ * The elements Tab may land on, in the browser's order (positive `tabIndex` first, lowest first, then the rest in
+ * document order). `description` is the last one handed to the engine: an element whose node is missing from it, or
+ * that it hides (`display: none`, `hidden`; `visibility: hidden` on its own node), is skipped. The cascade is not
+ * run. The array's `order` maps every element the walk visited to its place in document order.
+ */
+export function tabbables(document, description) {
+  const nodes = new Map();
+  const gone = new Set();
+  const read = (node, off) => {
+    if (!node || typeof node !== "object") return;
+    const out = off || node.style?.display === "hidden";
+    if (node.id !== undefined) { nodes.set(node.id, node); if (out) gone.add(node.id); }
+    for (const child of node.children ?? []) read(child, out);
+  };
+  read(description?.root, false);
+  for (const overlay of description?.overlays ?? []) read(overlay, false);
+  const order = new Map();
+  const found = [];
+  const walk = (element) => {
+    if (!(element instanceof HostElement) || element.props.inert) return;
+    order.set(element, order.size);
+    const index = Number(element.props.tabIndex ?? 0);
+    const node = nodes.get(element.id);
+    if (focusable(element) && !(index < 0) && !(element.tagName === "input" && element.props.type === "hidden") && node && !gone.has(element.id) && node.style?.visibility !== "invisible"
+      && (element.props["data-perch-engine"] == null || element.props.tabIndex != null)) found.push({ element, index: index || 0 });
+    if (element.props["data-perch-engine"] != null) return;
+    // A closed `<details>` shows its first summary only.
+    if (element.tagName === "details" && !element.open) { walk(element.children.find((c) => c.tagName === "summary")); return; }
+    for (const child of element.children) walk(child);
+  };
+  walk(document.documentElement);
+  // Radio buttons of one group (same `name`, same form) are one stop: the checked one, else the first.
+  const group = (element) => {
+    if (element.tagName !== "input" || element.props.type !== "radio" || !element.props.name) return null;
+    let form = null;
+    for (let n = element.parentElement; n && !form; n = n.parentElement) if (n.tagName === "form") form = n;
+    return `${form?.id ?? ""}|${element.props.name}`;
+  };
+  const kept = new Map();
+  for (const { element } of found) {
+    const key = group(element);
+    if (key && (!kept.has(key) || (element.checked && !kept.get(key).checked))) kept.set(key, element);
+  }
+  const stops = found.filter(({ element }) => { const key = group(element); return !key || kept.get(key) === element; });
+  const sorted = [...stops.filter((s) => s.index > 0).sort((a, b) => a.index - b.index || order.get(a.element) - order.get(b.element)), ...stops.filter((s) => s.index <= 0)];
+  const list = sorted.map((s) => s.element);
+  list.order = order;
+  return list;
+}

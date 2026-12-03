@@ -595,7 +595,9 @@ function computePart(element, parentComputed, inheritedText, ctx) {
   const where = label(element);
   // What the element's rules match, kept across its computes below (`Cascade.matching`).
   const memo = {};
-  const computed = ctx.cascade.compute(element, parentComputed, new Set(), null, memo);
+  // The element's own focus is the script's (the engine has no focus handle per element): a focused element has its
+  // `:focus` rules, and `:focus-visible` ones unless a press focused it, in its own style, not as a variant.
+  const computed = ctx.cascade.compute(element, parentComputed, element.state?.focus ? new Set(element.state.pointerFocus ? ["focus"] : ["focus", "focus-visible"]) : new Set(), null, memo);
   // Interaction variants: the element's own `hover:`, `focus:`/`focus-visible:` and `active:` styles.
   const variantRules = ctx.cascade.matching(element, "*").filter((rule) => rule.states.subject.size);
   const variants = [];

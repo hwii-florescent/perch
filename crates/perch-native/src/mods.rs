@@ -731,6 +731,23 @@ pub fn init(cx: &mut App) {
     react_host::init(cx);
 }
 
+/// Tab and Shift-Tab belong to the screen that has the keyboard. The shell root binds them to GPUI's own focus
+/// cycling, which runs before a screen's key handler and would take them; a stock screen moves its own focus
+/// (`renderer.mjs`, `handle.key`), as the page does. The shell installs its bindings when its first root is made,
+/// so this is bound after one exists, once (the later binding wins).
+fn tabs_are_the_screens(cx: &mut App) {
+    struct Unbound;
+    impl gpui::Global for Unbound {}
+    if cx.has_global::<Unbound>() {
+        return;
+    }
+    cx.set_global(Unbound);
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some("ShellRoot")),
+        gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("ShellRoot")),
+    ]);
+}
+
 /// The window's mods and the `perch` module they import, kept for whoever places a mod view
 /// (`cx.global::<WindowMods>().host.view(id, window, cx)`).
 pub struct WindowMods {
@@ -1094,6 +1111,7 @@ impl ModHost {
             });
             view
         });
+        tabs_are_the_screens(cx);
         self.0.views.borrow_mut().push(entity.downgrade());
         entity
     }

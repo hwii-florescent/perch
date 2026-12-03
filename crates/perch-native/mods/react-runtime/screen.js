@@ -149,6 +149,8 @@ export function screen(id, Component, options = {}) {
           // Before the focus moves, so the window does not hand the keyboard straight back to a terminal.
           if (options.keyboard === "in-flow") this.hold(true);
           cx.timer.after(0, (task) => {
+            // A modal that another opened over it (a confirm over Settings) leaves the keyboard to that one.
+            if (copy.closed || (options.keyboard === true && !copy.host.isTopModal())) return;
             // An engine slot focused by the source (`ref.focus()`, a press) takes the keyboard itself.
             const active = this.handle.document?.activeElement;
             const engine = active?.getAttribute?.("data-perch-engine");
@@ -171,7 +173,8 @@ export function screen(id, Component, options = {}) {
       const { copy } = this;
       this.raw = JSON.stringify(screenProps());
       const props = { ...toProps(JSON.parse(this.raw), copy.host), key: this.mounts };
-      const handle = mount(copy.host, Component, { container: options.container, names: naming() ? namesOf(id, options) : null, props });
+      // A modal screen wraps Tab inside itself; an in-flow one reports the end of its order to the window.
+      const handle = mount(copy.host, Component, { container: options.container, names: naming() ? namesOf(id, options) : null, props, tabs: options.keyboard === true ? "wrap" : "edge" });
       copy.attach(handle);
       this.handle = entered(copy, handle);
     }
@@ -263,6 +266,18 @@ export function screen(id, Component, options = {}) {
             });
           }
         }
+        // While tests probe: where the focus is, after this description. Worked out in a timer: it walks the whole
+        // tree, which a render's 50 ms does not allow for a big one (the chat).
+        if (naming() && this.reported !== this.handle.description && !this.reporting) {
+          this.reporting = true;
+          cx.timer.after(0, () => {
+            this.reporting = false;
+            if (copy.closed) return;
+            copy.enter();
+            this.reported = this.handle.description;
+            copy.host.reportFocus(this.handle.focusReport());
+          });
+        }
         if (!this.keys) return draw(0, (drawn) => drawn);
         // An engine slot that took the keyboard (a press on it) is the document's focused element, as on the web.
         const engine = focusedEngine(copy.host, this.handle.document);
@@ -277,6 +292,18 @@ export function screen(id, Component, options = {}) {
           });
         }
         const ownFocus = this.keys.is_focused() || !!engine;
+        // A modal screen has the keyboard from the moment it opens, though its source focuses nothing (Settings): Tab
+        // then starts at its first control. Not while another modal is over it, nor while an engine inside it has the
+        // keyboard. It checks again when the timer runs: the screen may have closed or been covered meanwhile.
+        if (options.keyboard === true && !ownFocus && !this.entering && !focusedHere(this.handle.document) && copy.host.isTopModal()) {
+          this.entering = true;
+          cx.timer.after(0, (task) => {
+            this.entering = false;
+            if (copy.closed || !copy.host.isTopModal() || this.keys.is_focused() || focusedEngine(copy.host, this.handle.document) || focusedHere(this.handle.document)) return;
+            this.keys.focus();
+            task.notify();
+          });
+        }
         // Nothing of its own is focused any more (its form closed), or the keyboard went elsewhere: it lets go.
         if (this.held && (!focusedHere(this.handle.document) || (this.armed && !ownFocus))) {
           // The keyboard went elsewhere while a field of its own had it: that field loses the focus, as in a page, so
@@ -300,7 +327,10 @@ export function screen(id, Component, options = {}) {
         return draw(2, (drawn) => root(drawn).track_focus(this.keys).on_key_down((event, cx) => {
           // A key from an engine inside the screen (its focus is not the screen's own) is the engine's alone.
           if (!this.keys.is_focused()) return;
-          if (this.handle.key(domKey(event))) cx.stop_propagation();
+          const result = this.handle.key(domKey(event));
+          // The end of an in-flow screen's order: the window moves the keyboard on.
+          if (typeof result === "string" && result.startsWith("edge-")) this.edge = result;
+          if (result) cx.stop_propagation();
           cx.notify();
         }));
       });

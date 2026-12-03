@@ -12,7 +12,7 @@ import Reconciler from "react-reconciler";
 import { unstable_recoverFromCut } from "scheduler";
 import { ConcurrentRoot, DefaultEventPriority, DiscreteEventPriority, NoEventPriority } from "react-reconciler/constants";
 import { createElement } from "react";
-import { HostElement, HostText, fromMarkup, installGlobals, isTextField, readStatesWith, submits } from "./dom.mjs";
+import { HostElement, HostText, focusable, fromMarkup, installGlobals, isTextField, readStatesWith, submits, tabbables } from "./dom.mjs";
 import { describe, documentEvents } from "./describe.mjs";
 import { styleSheet } from "./sheet.mjs";
 
@@ -37,11 +37,6 @@ function styleRelevantChange(before, after) {
   }
   return false;
 }
-
-/** Whether a press or a key may focus `element`, as a browser's: a field, a button or link, or anything with a
- * `tabIndex`, when it is not disabled. */
-const focusable = (element) =>
-  !element.props.disabled && (/^(button|input|select|textarea)$/.test(element.tagName) || (element.tagName === "a" && element.props.href != null) || element.props.tabIndex != null);
 
 /** `element` holding the nodes its `dangerouslySetInnerHTML` copies, when that is the shim's own markup (an element's
  * `outerHTML`, `dom.mjs`); other HTML is not drawn. */
@@ -240,8 +235,12 @@ export function mount(perch, Component, options = {}) {
     for (const node of chain) style = kept.cascade.compute(node, style);
     return style.values;
   };
+  let describes = 0;
   const render = () => {
     version += 1;
+    describes += 1;
+    // Before describing: a change made while describing (a measured element) still queues another pass.
+    document.dirty = false;
     description = describe(document, perch, styleSheet(), kept, options.names);
     described = listening();
     perch.render?.(description);
@@ -300,6 +299,50 @@ export function mount(perch, Component, options = {}) {
       settle();
     }
   };
+  /** The id of the element the keyboard last left (`blur`), for `focusEdge("restore")`. */
+  let lastFocused = null;
+  /** Focuses tab stop `next`, scrolled into view: one description, whatever the source does on focus. */
+  const moveTo = (next) => {
+    next.scrollIntoView({ block: "nearest" });
+    handle.focus(next.id);
+  };
+  /** Tab or Shift-Tab from `from`, as a browser moves it. At either end the screen wraps (`options.tabs` `"wrap"`) or
+   * reports the edge (`"edge-next"`, `"edge-prev"`: the window moves the keyboard on). */
+  const tab = (from, back) => {
+    const stops = tabbables(document, description);
+    const at = stops.indexOf(from);
+    let next;
+    if (at >= 0) next = stops[at + (back ? -1 : 1)];
+    else if (from === document.body || !stops.order.has(from)) next = back ? stops.at(-1) : stops[0];
+    else {
+      // Not a stop (`tabIndex={-1}`, an engine slot): the next stop after it in document order.
+      const place = stops.order.get(from);
+      const plain = stops.filter((s) => Number(s.props.tabIndex ?? 0) <= 0);
+      next = back ? plain.reverse().find((s) => stops.order.get(s) < place) : plain.find((s) => stops.order.get(s) > place);
+    }
+    if (next) { moveTo(next); return true; }
+    if ((options.tabs ?? "wrap") === "wrap") {
+      const wrapped = back ? stops.at(-1) : stops[0];
+      if (!wrapped) return false;
+      if (wrapped !== from) moveTo(wrapped);
+      return true;
+    }
+    return back ? "edge-prev" : "edge-next";
+  };
+  /** Return and Space on a focused control press it, as a browser's do. */
+  // ponytail: a browser presses a button on key up (Space) and the engine reports only key down, so a press fires on
+  // key down and a held key is ignored (`repeat`); a key pressed and dragged away cannot cancel.
+  const press = (target, key) => {
+    if (!(target instanceof HostElement) || target.props.disabled) return false;
+    const tag = target.tagName;
+    const click = () => { handle.dispatch(target, "click", { detail: 0, button: 0 }); return true; };
+    if (key === "Enter" && (tag === "button" || tag === "summary" || (tag === "a" && target.props.href != null))) return click();
+    if (key === " ") {
+      if (tag === "button" || tag === "summary" || target.props.role === "button") return click();
+      if (tag === "input" && /^(checkbox|radio)$/.test(target.props.type)) { handle.toggle(target.id); return true; }
+    }
+    return false;
+  };
   const handle = {
     document,
     window,
@@ -309,11 +352,14 @@ export function mount(perch, Component, options = {}) {
     errors,
     /** The latest description (after the last commit or state change). */
     get description() { return description; },
+    /** How many times the tree was described (a Tab press costs one). */
+    get describes() { return describes; },
     describe: render,
     /** Runs a DOM event of `type` at node `id`; false when the node is gone. */
     dispatch(id, type, init = {}) {
       const target = typeof id === "string" ? byId(id) : id;
       if (!target) return false;
+      if (type === "pointerdown" || type === "mousedown") document.lastInput = "pointer";
       // A browser sends no click or mouse button event to a disabled control, or to what is inside one.
       if (MOUSE_BUTTON_EVENTS.has(type) && insideDisabled(target)) return false;
       const event = new HostEvent(type, init, target);
@@ -372,10 +418,14 @@ export function mount(perch, Component, options = {}) {
      * source took the key (prevented it, or a field changed). */
     key(init) {
       const target = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body;
+      document.lastInput = "key";
       const typed = handle.dispatch(target, "keydown", init);
       if (!typed) return true;
       const form = init.key === "Enter" && !init.isComposing ? submits(target, true) : null;
       if (form) { handle.dispatch(form, "submit", {}); return true; }
+      // What a browser does with a key the source left alone: Tab moves the focus, Return and Space press a control.
+      if (init.key === "Tab" && !init.ctrlKey && !init.metaKey && !init.altKey) return tab(target, !!init.shiftKey);
+      if (!init.repeat && !init.ctrlKey && !init.metaKey && !init.altKey && !init.isComposing && press(target, init.key)) return true;
       if (!isTextField(target) || target.props.disabled || target.props.readOnly) return false;
       // Cmd/Ctrl+A selects the whole field: the next character replaces it, Backspace or Delete clears it.
       if ((init.ctrlKey || init.metaKey) && !init.altKey && !init.shiftKey && init.key.toLowerCase() === "a") {
@@ -478,13 +528,40 @@ export function mount(perch, Component, options = {}) {
         document.focus(node);
         handle.dispatch(node, "focus");
       });
-      render();
+      // A commit the focus caused has described the tree already.
+      if (document.dirty) render();
+    },
+    /** Moves the focus to the first (`"first"`) or last (`"last"`) tab stop, or back to the one the keyboard last left
+     * (`"restore"`, else the first): how the window hands the keyboard to a screen. The stop shows its ring even when the
+     * last input here was a press. Returns whether a stop was focused. */
+    focusEdge(edge) {
+      const stops = tabbables(document, description);
+      const lost = edge === "restore" && lastFocused ? stops.find((s) => s.id === lastFocused) : null;
+      const next = lost ?? (edge === "last" ? stops.at(-1) : stops[0]);
+      if (!next) return false;
+      document.lastInput = "key";
+      moveTo(next);
+      return true;
+    },
+    /** Where the focus is, for tests that probe: the key of the focused element (`data-testid`, else its parity name,
+     * else `<tag>:<label>`; null for the body), the keys of the tab stops in order, and how many times the tree was
+     * described. */
+    focusReport() {
+      const names = new Map();
+      const read = (node) => { if (!node) return; if (node.id && node.name) names.set(node.id, node.name); for (const c of node.children ?? []) read(c); };
+      read(description?.root);
+      for (const overlay of description?.overlays ?? []) read(overlay);
+      const keyOf = (el) => el.props["data-testid"] ?? (typeof names.get(el.id) === "string" ? names.get(el.id) : null)
+        ?? `${el.tagName}:${String(el.props["aria-label"] ?? el.textContent ?? "").trim().slice(0, 40)}`;
+      const active = document.activeElement;
+      return { active: active && active !== document.body ? keyOf(active) : null, order: tabbables(document, description).map(keyOf), describes };
     },
     /** The keyboard left the screen (a press on a terminal): its focused element loses the focus and gets `blur`, as
      * a page's field does when the focus moves out of it, so a field that ends on blur (a rename) ends. */
     blur() {
       const previous = document.activeElement;
       if (!previous || previous === document.body) return;
+      lastFocused = previous.id;
       discrete(() => {
         handle.dispatch(previous, "blur");
         document.blur(previous);
@@ -500,7 +577,15 @@ export function mount(perch, Component, options = {}) {
       const pressed = typeof id === "string" ? byId(id) : id;
       let node = pressed;
       while (node && !(node instanceof HostElement && typeof node.props.onKeyDown === "function" && focusable(node))) node = node.parentNode;
-      if (!node || node === document.activeElement) return;
+      // A press hides the ring of the control that has the focus (a click shows none, as in a browser), unless it is a
+      // field, which keeps its look.
+      const active = document.activeElement;
+      if (active && active !== document.body && !active.state.pointerFocus && !isTextField(active) && (!node || node === active)) {
+        active.state.pointerFocus = true;
+        active.touchState(["focus-visible"]);
+        render();
+      }
+      if (!node || node === active) return;
       handle.focus(node.id);
       node.state.pointerFocus = true;
       node.touchState(["focus-visible"]);
