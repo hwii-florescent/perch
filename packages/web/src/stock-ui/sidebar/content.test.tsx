@@ -13,6 +13,7 @@ vi.mock("../../modApp", async (original) => ({ ...(await original<object>()), ru
 vi.mock("../../keybinds", async (original) => ({ ...(await original<object>()), useNestShortcutHints: () => [] }));
 const { usePerchStore } = await import("../../store");
 const { SidebarContent } = await import("./content");
+const { shortcutLabel } = await import("../../keybinds");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const storage = new Map<string, string>();
@@ -69,10 +70,15 @@ it("New session and Search sessions share one row: the label on the left, a name
     expect(create.textContent).toContain("New session");
     expect(search.textContent).toBe("");
     expect(search.getAttribute("aria-label")).toBe("Search sessions");
-    expect(search.title).toMatch(/^Search sessions \(.+\)$/);
-    // 44 px on the phone, the row's own 28 px on the desktop.
-    const classes = search.className.split(" ");
-    expect(classes).toEqual(expect.arrayContaining(["w-11", "min-h-11", "min-[701px]:w-7", "min-[701px]:min-h-7"]));
+    expect(search.title).toBe(`Search sessions (${shortcutLabel("global.navigator")})`);
+    // 44 px on the phone, the row's own 28 px on the desktop; the phone's switcher keeps 44 px at any width.
+    for (const button of [create, search]) {
+      const classes = button.className.split(" ");
+      expect(classes).toContain("min-h-11");
+      expect(classes.includes("min-[701px]:min-h-7")).toBe(!compact);
+    }
+    expect(search.className.split(" ")).toContain("w-11");
+    expect(search.className.includes("min-[701px]:w-7")).toBe(!compact);
     ran.length = 0;
     act(() => search.click());
     // app.palette is the Navigator's mod command: it runs global.navigator.
