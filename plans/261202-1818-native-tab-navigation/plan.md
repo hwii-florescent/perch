@@ -1,7 +1,7 @@
 ---
 title: "Keyboard navigation in the native stock screens"
 description: "Tab and Shift-Tab move a visible focus between the controls of every stock screen the native engine draws, Space and Return press them, and the keyboard can reach and leave each screen."
-status: pending
+status: in-progress
 priority: P2
 effort: 6-8d
 branch: plan-keyboard-navigation-for-native-screens
@@ -13,7 +13,7 @@ created: 2026-12-02
 
 # Keyboard navigation in the native stock screens
 
-**Status: plan only, waiting for the owner's answers to the decisions below.** The goal is owner approved
+**Status: the owner approved every decision as recommended (2026-12-03, DECISIONS); building.** The goal is owner approved
 (2026-12-02). Reviewed by pi (`openai-codex/gpt-6.2-sol`) in three rounds, each REQUEST_CHANGES
 ([1](../reports/review-261202-native-tab-navigation-round-1.md), [2](../reports/review-261202-native-tab-navigation-round-2.md),
 [3](../reports/review-261202-native-tab-navigation-round-3.md)). Every finding was checked against the code and
