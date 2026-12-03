@@ -169,12 +169,15 @@ it("the desktop app, with no saved bots, draws the Bots heading and + above Proj
   expect([t.q("workspace-bots-collapse")!.getAttribute("aria-expanded"), t.q("workspace-bots-rollup")]).toEqual(["false", null]);
   t.click("workspace-bots-collapse");
   expect(t.q("workspace-bots-collapse")!.getAttribute("aria-expanded")).toBe("true");
-  // The other ways to see the work have no Bots group while there are no bots.
+  // The other ways to see the work have no Bots group while there are no bots, even while the workspace keys' hints show.
   t.done();
-  storage.set("perch.sidebar.organize", "list");
-  const list = mount();
-  expect(list.q("workspace-bots")).toBeNull();
-  list.done();
+  given.nav = { savedBots: [], shortcuts: true };
+  for (const organize of ["list", "status"]) {
+    storage.set("perch.sidebar.organize", organize);
+    const other = mount();
+    expect(other.q("workspace-bots")).toBeNull();
+    other.done();
+  }
 });
 
 it("a ⇧-click chooses the rows between the two on screen, and folding their section lets them go", () => {
