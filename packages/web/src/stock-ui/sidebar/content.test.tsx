@@ -62,6 +62,10 @@ it("New session and Search sessions share one row: the label on the left, a name
     const search = get('[data-testid="sidebar-search-sessions"]') as HTMLButtonElement;
     expect(create.parentElement).toBe(search.parentElement);
     expect(create.nextElementSibling).toBe(search);
+    // A row, not a column, and the magnifier is drawn in the button.
+    expect(create.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["flex", "items-stretch"]));
+    expect(create.parentElement!.className).not.toContain("flex-col");
+    expect(search.querySelector("svg")).not.toBeNull();
     expect(create.textContent).toContain("New session");
     expect(search.textContent).toBe("");
     expect(search.getAttribute("aria-label")).toBe("Search sessions");
