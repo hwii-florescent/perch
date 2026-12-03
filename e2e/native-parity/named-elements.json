@@ -67,7 +67,7 @@
         {
           "name": "new-session-button",
           "selector": "button[data-testid^=\"new-session-\"]",
-          "description": "The New session row.",
+          "description": "The New session button, the start of the top row.",
           "key": {
             "self": true,
             "attr": "data-testid",
@@ -93,6 +93,16 @@
           "description": "Its key hint, right aligned.",
           "text": true,
           "textSized": true
+        },
+        {
+          "name": "search-sessions-button",
+          "selector": "button[data-testid=\"sidebar-search-sessions\"]",
+          "description": "The magnifier button at the end of the New session row (Search sessions)."
+        },
+        {
+          "name": "search-sessions-icon",
+          "selector": "button[data-testid=\"sidebar-search-sessions\"] > svg",
+          "description": "Its magnifier."
         },
         {
           "name": "overview",

@@ -159,6 +159,16 @@ it("the desktop app, with no saved bots, draws the Bots heading and + above Proj
   expect(group.querySelector('[data-testid^="workspace-session-"]')).toBeNull();
   expect(group.children).toHaveLength(1);
   expect(t.q("workspace-bots-new")!.getAttribute("aria-label")).toBe("New bot");
+  // With no bots the + shows at rest; with a bot it is a hover + like every heading's.
+  const at = (id: string) => t.q(id)!.className.includes("opacity-0");
+  expect(at("workspace-bots-new")).toBe(false);
+  given.nav = { savedBots: [bot("one")] };
+  usePerchStore.setState({ sessions: [session("own"), lead("one")] });
+  t.render();
+  expect(at("workspace-bots-new")).toBe(true);
+  given.nav = { savedBots: [] };
+  usePerchStore.setState({ sessions: [session("own")] });
+  t.render();
   // The Projects header follows it as a row of the list, as it follows a list of bots.
   const order = [...t.q("project-list")!.children].map((el) => el.getAttribute("data-testid"));
   expect(order).toEqual(["workspace-bots", "workspace-overview-header", "workspace-project-work", "workspace-chats"]);
