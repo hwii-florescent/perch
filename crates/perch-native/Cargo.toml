@@ -440,6 +440,11 @@ path = "tests/keyboard_nav_window.rs"
 harness = false
 
 [[test]]
+name = "keyboard_nav_terminal_window"
+path = "tests/keyboard_nav_terminal_window.rs"
+harness = false
+
+[[test]]
 name = "workspace_keys_window"
 path = "tests/workspace_keys_window.rs"
 harness = false

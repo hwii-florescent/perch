@@ -639,7 +639,58 @@ fn a_web_link_opens_where_settings_say() {
     );
 }
 
+/// A page keeps Tab: while a live page has the keyboard no stock screen holds it, a Tab pressed in the window does not
+/// move it, and no focus ring is drawn (WebKit takes Tab itself, as the native view has AppKit's keyboard).
+fn a_page_keeps_tab() {
+    let mut rig = Rig::new();
+    rig.run(
+        "browser.open",
+        json!({"url": "example.com", "workspaceId": "w1"}),
+    )
+    .unwrap();
+    rig.take();
+    assert_eq!(rig.calls.borrow().focused.as_deref(), Some(PAGE));
+    assert_eq!(
+        rig.window
+            .read_with(&rig.cx, |ws, _| ws.keyboard_holder().map(str::to_string))
+            .unwrap(),
+        None
+    );
+    for key in ["tab", "shift-tab"] {
+        rig.cx
+            .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_keystroke(
+                    gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).unwrap(),
+                    cx,
+                )
+            })
+            .unwrap();
+        rig.cx.run_until_parked();
+        gpui_shell::probe::clear();
+        rig.draw();
+        assert_eq!(
+            rig.calls.borrow().focused.as_deref(),
+            Some(PAGE),
+            "{key} left the page its keyboard"
+        );
+        assert_eq!(
+            rig.window
+                .read_with(&rig.cx, |ws, _| ws.keyboard_holder().map(str::to_string))
+                .unwrap(),
+            None,
+            "{key} gave no screen the keyboard"
+        );
+    }
+    assert!(
+        !gpui_shell::probe::records()
+            .values()
+            .any(|r| r.name.starts_with("~focus-ring:")),
+        "no focus ring"
+    );
+}
+
 fn main() {
+    a_page_keeps_tab();
     a_web_link_opens_where_settings_say();
     typing_in_an_empty_tabs_address();
     new_file_from_the_strip();
