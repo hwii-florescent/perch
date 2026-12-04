@@ -405,8 +405,11 @@ it from its upstreams. Each copy keeps its upstream licence file and herdr's
 - `vendor/quickjs-jit-runtime/`: the `jit` crate of
   [longbridge/quickjs-jit](https://github.com/longbridge/quickjs-jit) at `96593cd` with
   herdr's fix for longbridge/quickjs-jit#38, MIT (Copyright (c) 2020 Mees Delzenne,
-  (c) 2025 Rquickjs Contributors). Perch only quiets its unused-code warnings
-  (`vendor/quickjs-jit-runtime/Cargo.toml`).
+  (c) 2025 Rquickjs Contributors). Perch quiets its unused-code warnings
+  (`vendor/quickjs-jit-runtime/Cargo.toml`, which also adds `libc`) and counts the bytes the
+  runtime's allocator holds, so the native client reads the script heap's size without walking it
+  (`CountingAllocator` and `JitRuntime::heap_bytes`, marked `PERCH:`;
+  `vendor/quickjs-jit-runtime/src/lib.rs`).
 - `vendor/gpui-pre/` and `vendor/gpui-pre-macos/`: the crates.io `gpui-pre` and
   `gpui-pre-macos` 0.3.13 (Zed's GPUI, Apache-2.0, Copyright 2022 - 2025 Zed Industries,
   Inc.; the release that publishes `gpui-pre-ios`), unchanged except for three of herdr's

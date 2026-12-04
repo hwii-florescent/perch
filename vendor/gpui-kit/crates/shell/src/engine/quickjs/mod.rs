@@ -2164,8 +2164,8 @@ impl ShellRuntime {
     /// inside the render and cut it at its budget.
     fn collect(&self) {
         self.js_runtime.run_gc();
-        let after = self.js_runtime.memory_usage().malloc_size.max(0) as usize;
-        self.collected.set(self.js_runtime.heap_bytes());
+        let after = self.js_runtime.heap_bytes();
+        self.collected.set(after);
         // Never past three quarters of the heap's hard limit (as before, twice the heap at least), so an
         // allocation does not fail at the limit before QuickJS has collected.
         let cap = sandbox::memory_limit_bytes() / 4 * 3;
