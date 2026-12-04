@@ -380,3 +380,44 @@ test("a wrapping Tab whose blur removes the destination, and a keydown that unmo
     assert.equal(submits, 0);
   } finally { form.handle.unmount(); }
 });
+test("Escape with nothing to cancel is reported by a screen that shares the window's keyboard, not by a modal one or from a text field", async () => {
+  const tree = (h) => h("div", {},
+    h("button", { "data-testid": "b" }, "b"),
+    h("input", { "data-testid": "field" }),
+    h("input", { "data-testid": "cancels", onKeyDown: (e) => { if (e.key === "Escape") e.preventDefault(); } }));
+  const edge = await mountTree(tree, { tabs: "edge" });
+  const wrap = await mountTree(tree, { tabs: "wrap" });
+  try {
+    for (const { handle } of [edge, wrap]) tab(handle);
+    assert.equal(active(edge.handle), "b");
+    assert.equal(edge.handle.key({ key: "Escape" }), "escape", "a button has nothing to cancel");
+    assert.equal(edge.handle.key({ key: "Escape", repeat: true }), false, "a held key is not a second Escape");
+    assert.equal(wrap.handle.key({ key: "Escape" }), false, "a modal screen's Escape is the window's, before the screen");
+    tab(edge.handle);
+    assert.equal(active(edge.handle), "field");
+    assert.equal(edge.handle.key({ key: "Escape" }), false, "a text field keeps its Escape");
+    tab(edge.handle);
+    assert.equal(edge.handle.key({ key: "Escape" }), true, "a handler that took it keeps it");
+  } finally { edge.handle.unmount(); wrap.handle.unmount(); }
+});
+test("Escape that closed something without preventing the key is taken: the keyboard stays where it was", async () => {
+  const { createElement: h, useState } = await import("react");
+  const Menu = () => {
+    const [open, setOpen] = useState(true);
+    return h("div", { onKeyDown: (e) => { if (e.key === "Escape") setOpen(false); } },
+      h("button", { "data-testid": "trigger" }, "menu"),
+      open ? h("div", { "data-testid": "popup" }, "items") : null);
+  };
+  const { runtime } = await loadSidebar();
+  const perch = { isMac: true, renders: 0, render() { perch.renders++; }, error: (e) => { throw e; } };
+  const handle = runtime.mount(perch, () => h(Menu), { container: { width: 300, height: 300 }, tabs: "edge" });
+  await settle();
+  try {
+    tab(handle);
+    assert.equal(active(handle), "trigger");
+    assert.ok(el(handle, "popup"));
+    assert.notEqual(handle.key({ key: "Escape" }), "escape", "the menu closed: the key was spent");
+    assert.equal(el(handle, "popup"), null);
+    assert.equal(handle.key({ key: "Escape" }), "escape", "with nothing left to close, it leaves");
+  } finally { handle.unmount(); }
+});

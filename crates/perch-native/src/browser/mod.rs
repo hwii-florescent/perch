@@ -1049,6 +1049,16 @@ impl Browsers {
             .any(|p| p.view.as_ref().is_some_and(|v| p.visible && v.has_focus()))
     }
 
+    /// Hands the keyboard back to the window if page `key` has it, and drops a request to give it the keyboard; whether it had it.
+    pub fn release_keyboard(&mut self, key: &str) -> bool {
+        let Some(page) = self.pages.get_mut(key) else {
+            return false;
+        };
+        page.focus_pending = false;
+        page.focus_back = false;
+        page.view.as_mut().is_some_and(|v| v.release_focus())
+    }
+
     /// Give `key` the keyboard as soon as it shows (opening or picking a page, Enter in its bar).
     pub fn focus(&mut self, key: &str) {
         if let Some(page) = self.pages.get_mut(key) {

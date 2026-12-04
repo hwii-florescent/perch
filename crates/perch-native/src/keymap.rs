@@ -186,6 +186,18 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Split down",
         &["cmd+shift+d", "alt+shift+d"],
     ),
+    // The window's, in every context (a terminal program does not get F6): the keyboard goes to the next or previous
+    // part of the window (`workspace/regions.rs`). Native only: the web page's Tab order does this.
+    s(
+        "focus.region.next",
+        "Move the keyboard to the next part of the window",
+        &["f6"],
+    ),
+    s(
+        "focus.region.prev",
+        "Move the keyboard to the previous part of the window",
+        &["shift+f6"],
+    ),
     s("panes.prev", "Previous pane", &["mod+["]),
     s("panes.next", "Next pane", &["mod+]"]),
     s(
@@ -1911,6 +1923,36 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn f6_moves_the_keyboard_between_the_parts_of_the_window_in_every_context() {
+        let m = keymap(&[], None);
+        let typing = Context {
+            typing: true,
+            ..Default::default()
+        };
+        for context in [IN_TERMINAL, typing, Context::default()] {
+            assert_eq!(run(m.resolve(&press("f6"), context)), "focus.region.next");
+            assert_eq!(
+                run(m.resolve(&press("shift-f6"), context)),
+                "focus.region.prev"
+            );
+        }
+        // Settings > Keyboard, and keys.json, can move or clear them.
+        let moved = keymap(&[("focus.region.next", "cmd+shift+j")], None);
+        assert_eq!(moved.resolve(&press("f6"), IN_TERMINAL), None);
+        assert_eq!(
+            run(moved.resolve(&press("cmd-shift-j"), IN_TERMINAL)),
+            "focus.region.next"
+        );
+        let cleared = keymap(&[("focus.region.prev", "")], None);
+        assert_eq!(cleared.resolve(&press("shift-f6"), IN_TERMINAL), None);
+        let file = keymap(&[], Some(json!({"global": {"f7": "focus.region.next"}})));
+        assert_eq!(
+            run(file.resolve(&press("f7"), IN_TERMINAL)),
+            "focus.region.next"
+        );
     }
 
     #[test]

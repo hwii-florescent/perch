@@ -57,6 +57,21 @@ const WORKSPACE_HINTS: &str = "hints.workspaces";
 /// press (held for every Command chord) never re-renders the sidebar.
 const TAB_HINTS: &str = "hints.tabs";
 
+/// The keyboard on its way to an in-flow screen (`Perch::request_focus`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transfer {
+    /// The screen's key, and which load of its copy was asked: a copy loaded again is not the one asked.
+    pub to: String,
+    pub to_load: u64,
+    pub edge: &'static str,
+    /// How many screens in a row had no stop to take it: the window stops after a full round.
+    pub hops: usize,
+    pub serial: u64,
+    /// Frames drawn while it waited, and when it was asked.
+    pub frames: u32,
+    pub at: std::time::Instant,
+}
+
 /// What each jump key would land on while the person holds its modifiers, as the web's
 /// `nestShortcutHints`: workspace id, and tab id, to the key part of what jumps there (`1` of
 /// `⌃⇧1`, the modifiers being down already). Empty while nothing that jumps is held.
@@ -252,6 +267,10 @@ struct Data {
     top_modal: Option<(String, u64)>,
     /// Each screen's last `reportFocus`, by its key, while tests probe (`Perch::focus_report`).
     focus_reports: HashMap<String, Value>,
+    /// The keyboard hand-over to an in-flow screen that waits for its copy to take it (`Perch::request_focus`).
+    transfer: Option<Transfer>,
+    /// The serial the next hand-over gets: a copy answers only the one it read.
+    transfers: u64,
     /// Each workspace's files as the window's store last published them (`FileStore::snapshot`).
     files: HashMap<String, Value>,
     /// Each workspace's review as the window's Git store last published it, without its diff.
@@ -826,6 +845,53 @@ impl Perch {
     /// The modal floating screen on top is `key`, as opening `opening` (none: no modal is open).
     pub fn set_top_modal(&self, top: Option<(&str, u64)>) {
         self.0.data.borrow_mut().top_modal = top.map(|(key, opening)| (key.to_string(), opening));
+    }
+
+    /// Asks the in-flow screen `key`, as loaded now, to take the keyboard at `edge` (`"first"`, `"last"` or `"restore"`;
+    /// `hops` counts the screens that had no stop to take it). Its copy answers on its next render (`focusRequest`,
+    /// `focusDone`). The serial of the request.
+    pub fn request_focus(&self, key: &str, edge: &'static str, hops: usize) -> u64 {
+        let to_load = self.loads(key);
+        let mut data = self.0.data.borrow_mut();
+        data.transfers += 1;
+        let serial = data.transfers;
+        data.transfer = Some(Transfer {
+            to: key.to_string(),
+            to_load,
+            edge,
+            hops,
+            serial,
+            frames: 0,
+            at: std::time::Instant::now(),
+        });
+        serial
+    }
+
+    /// The hand-over waiting for its screen, if any.
+    pub fn transfer(&self) -> Option<Transfer> {
+        self.0.data.borrow().transfer.clone()
+    }
+
+    /// Counts a drawn frame against the pending hand-over; its new count.
+    pub fn age_transfer(&self) -> Option<u32> {
+        let mut data = self.0.data.borrow_mut();
+        let transfer = data.transfer.as_mut()?;
+        transfer.frames += 1;
+        Some(transfer.frames)
+    }
+
+    /// Ends the pending hand-over: any (`serial` none), or the one with that serial. Whether there was one.
+    pub fn end_transfer(&self, serial: Option<u64>) -> bool {
+        let mut data = self.0.data.borrow_mut();
+        if data
+            .transfer
+            .as_ref()
+            .is_some_and(|t| serial.is_none_or(|s| s == t.serial))
+        {
+            data.transfer = None;
+            return true;
+        }
+        false
     }
 
     /// The latest focus report of screen `key` (`{ active, order, describes }`), kept only while tests probe.
@@ -2317,6 +2383,51 @@ impl Perch {
                 let held = matches!(args.get(0), Some(HostValue::Bool(true)));
                 let id = id.to_string();
                 perch.in_workspace(move |ws, cx| ws.hold_keyboard(&id, load, held, cx))?;
+                Ok(HostValue::Null)
+            }
+        })
+        // The keyboard on its way to this copy (`{serial, edge}`), else null.
+        .function("focusRequest", {
+            let perch = self.clone();
+            let id = id.clone();
+            move |_| {
+                Ok(match perch.transfer() {
+                    // Not while a modal screen is up: the keyboard is its.
+                    Some(t)
+                        if *t.to == *id
+                            && t.to_load == load
+                            && perch.0.data.borrow().top_modal.is_none() =>
+                    {
+                        to_host(&json!({ "serial": t.serial, "edge": t.edge }))
+                    }
+                    _ => HostValue::Null,
+                })
+            }
+        })
+        // This copy took the keyboard the request `serial` asked it to take.
+        .function("focusDone", {
+            let perch = self.clone();
+            move |args| {
+                let serial = args.number(0)? as u64;
+                if perch.end_transfer(Some(serial)) {
+                    // The window hands the keyboard to the terminal only while nothing is on its way.
+                    let _ = perch.in_workspace(|_, cx| cx.notify());
+                }
+                Ok(HostValue::Null)
+            }
+        })
+        // The keyboard leaves this copy (`"next"`, `"prev"`: the end of its tab order, or no stop to take it;
+        // `"pane"`: Escape) for the next part of the window.
+        .function("leaveKeyboard", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args| {
+                let dir = args.string(0)?.to_string();
+                let hops = perch
+                    .transfer()
+                    .filter(|t| *t.to == *id && t.to_load == load)
+                    .map_or(0, |t| t.hops + 1);
+                let from = json!({ "from": &*id, "load": load, "dir": dir, "hops": hops });
+                drop(perch.in_window("focus.region.leave", Some(from))?);
                 Ok(HostValue::Null)
             }
         })

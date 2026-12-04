@@ -190,6 +190,17 @@ fn window(rig: &mut Rig) {
         title(h, &shell).as_deref() == Some("elsewhere")
     });
 
+    // F6 moves the keyboard to the next part of the window: the field loses it and ends, as with a click elsewhere, and
+    // the terminal, which is the part after the strip, has it.
+    start_rename(&mut h);
+    typed(&mut h, "viaf6");
+    h.press("f6");
+    h.wait("the tab back after F6", |h| label(h).is_some());
+    h.wait("the core to keep the typed name", |h| {
+        title(h, &shell).as_deref() == Some("viaf6")
+    });
+    assert_eq!(h.ws(|ws, _| ws.keyboard_holder().map(str::to_string)), None);
+
     h.close();
     drop(runtime);
 }

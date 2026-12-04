@@ -216,14 +216,6 @@
     {
       "state": "sidebar/needs-you/light",
       "reason": "Native app only, 2026-11-30: with the \"…\" drawn over the row's end, the active lead row's title is 8 px wider natively (one more letter before the ellipsis); every other element matches."
-    },
-    {
-      "state": "review/empty/dark",
-      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The header shows only the branch; its commit and upstream are in its tooltip, and there is no Dirty or Clean pill. The send target sits in the notes bar, and Compare offers Branch. The toolbar is one row: the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn, and the file picker shows only with the rail shut. The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
-    },
-    {
-      "state": "review/empty/light",
-      "reason": "Native app only, 2026-11-30: the review follows OpenCode's structure. The header shows only the branch; its commit and upstream are in its tooltip, and there is no Dirty or Clean pill. The send target sits in the notes bar, and Compare offers Branch. The toolbar is one row: the view toggles and the viewed count sit in a … menu, the turn picker shows only for Last agent turn, and the file picker shows only with the rail shut. The rail's count and select-all sit in its staging bar, its checkboxes show on hover, and its rows carry no line counts. File headers are flat, with quiet icons, and the number column fits each file. \"N unmodified lines\" rows sit before and between hunks."
     }
   ]
 }

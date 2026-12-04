@@ -640,6 +640,31 @@ export function copyFor(cx, screen) {
         console.error(`react-runtime: holdKeyboard: ${error?.message ?? error}`);
       }
     },
+    /** The window asks this copy to take the keyboard (`{ serial, edge }`: F6, or Tab out of the part before it), else
+     * null. It answers with `focusDone(serial)`, or with `leaveKeyboard` when it has no stop to take it. */
+    focusRequest: () => {
+      try {
+        return perch.focusRequest();
+      } catch {
+        return null;
+      }
+    },
+    focusDone: (serial) => {
+      try {
+        perch.focusDone(serial);
+      } catch (error) {
+        console.error(`react-runtime: focusDone: ${error?.message ?? error}`);
+      }
+    },
+    /** The keyboard leaves this copy for the next part of the window (`"next"`, `"prev"`), or for the focused pane
+     * (`"pane"`). A screen drawn on its own (no window) has nowhere to send it. */
+    leaveKeyboard: (dir) => {
+      try {
+        perch.leaveKeyboard(dir);
+      } catch (error) {
+        console.error(`react-runtime: leaveKeyboard: ${error?.message ?? error}`);
+      }
+    },
     /** Whether this copy's opening is the modal screen on top (the keyboard is its to take): true when no window is
      * attached (a screen drawn on its own), and false for a copy a later opening replaced. */
     isTopModal: () => {

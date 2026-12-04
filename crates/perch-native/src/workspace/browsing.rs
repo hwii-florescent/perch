@@ -665,7 +665,7 @@ impl Workspace {
     }
 
     /// The drawer's page for the workspace shown, while the drawer shows Browser.
-    fn drawer_page(&self, pages: &Browsers, cx: &App) -> Option<String> {
+    pub(super) fn drawer_page(&self, pages: &Browsers, cx: &App) -> Option<String> {
         if self.chrome.tools() != Some(shell::Tools::Browser) {
             return None;
         }

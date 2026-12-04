@@ -434,13 +434,16 @@ export function mount(perch, Component, options = {}) {
      * focused element. When nothing prevented it and that element is a text field, the key edits the field as a
      * browser would: a character is typed at the end (or replaces the text when all of it is selected), Backspace
      * deletes the last one, and the field gets `input` and `change` events with its new `value`. Returns whether the
-     * source took the key (prevented it, or a field changed). */
+     * source took the key (prevented it, or a field changed). An in-flow screen's Tab past its last or first stop
+     * answers `"edge-next"` / `"edge-prev"`, and its Escape with nothing to cancel `"escape"`: the window moves the
+     * keyboard. */
     key(init) {
       depth = 0; // a key is a host entry: a handler cut short by the budget cannot have left a nested event open
       // A focused element the source removed no longer has the keyboard (a closed confirmation's button): the body does.
       const active = document.activeElement;
       const target = active && active !== document.body && document.documentElement.contains(active) ? active : document.body;
       document.lastInput = "key";
+      const describesBefore = describes;
       const typed = handle.dispatch(target, "keydown", init);
       if (!typed) return true;
       // A keydown handler may have removed the control: no default action (a submit, an edit, a press) is left for it.
@@ -451,6 +454,10 @@ export function mount(perch, Component, options = {}) {
       // What a browser does with a key the source left alone: Tab moves the focus, Return and Space press a control.
       if (init.key === "Tab" && !init.ctrlKey && !init.metaKey && !init.altKey) return tab(target, !!init.shiftKey);
       if (!init.repeat && !init.ctrlKey && !init.metaKey && !init.altKey && !init.isComposing && press(target, init.key)) return true;
+      // Escape with nothing to cancel, in a screen that shares the window's keyboard (an in-flow one: it reports its tab
+      // order's edges too): the window gives the keyboard back to the focused pane. A text field keeps its Escape.
+      // A handler that closed something (a menu) without preventing the key changed the tree: it had something to cancel.
+      if (init.key === "Escape" && !init.repeat && (options.tabs ?? "wrap") !== "wrap" && !isTextField(target) && describes === describesBefore) return "escape";
       if (!isTextField(target) || target.props.disabled || target.props.readOnly) return false;
       // Cmd/Ctrl+A selects the whole field: the next character replaces it, Backspace or Delete clears it.
       if ((init.ctrlKey || init.metaKey) && !init.altKey && !init.shiftKey && init.key.toLowerCase() === "a") {
