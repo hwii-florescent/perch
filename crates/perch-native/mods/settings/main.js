@@ -15,7 +15,7 @@ import { closeWith, screen } from "./screen.js";
 import { runningHost } from "./host.js";
 import { Component, createElement as h, useEffect, useState } from "react";
 import { cn, ghostButton, SettingsQuery } from "@perch/sdk";
-import { useAgentsProps, useAppearanceProps, useBotsProps, useDevicesProps, useGeneralProps, useHostsProps, keyboardPages, useKeyboardProps, useNotificationsProps, useSubSessionsProps, useTerminalProps } from "./settings-props.js";
+import { useAgentsProps, useAppearanceProps, useBotsProps, useDevicesProps, useGeneralProps, useHostsProps, useKeyboardProps, useNotificationsProps, useSubSessionsProps, useTerminalProps } from "./settings-props.js";
 import General from "./settings-general/main.js";
 import Appearance from "./settings-appearance/main.js";
 import Agents from "./settings-agents/main.js";
@@ -56,20 +56,9 @@ class Guard extends Component {
   }
 }
 
-/** The Keyboard page, one group of commands at a time under a row of group buttons (see `KEYBOARD_PAGE_ROWS`). */
+/** The Keyboard page: every group of commands at once, as the web's. */
 function KeyboardSection() {
-  const props = useKeyboardProps();
-  const pages = keyboardPages(props.groups);
-  const [shown, setShown] = useState(pages[0]?.id);
-  const page = pages.find((p) => p.id === shown) ?? pages[0];
-  return h("div", null,
-    h("div", { className: "mb-4 flex flex-wrap gap-1", "data-testid": "keyboard-groups" },
-      ...pages.map((p) => h("button", {
-        key: p.id, type: "button",
-        className: cn(ghostButton, "px-[0.6rem] py-[0.25rem] text-[0.8rem]", p.id === page?.id && "bg-surface-1 text-fg"),
-        "data-testid": `keyboard-group-${p.id}`, onClick: () => setShown(p.id),
-      }, p.title))),
-    page && h(Keyboard, { ...props, groups: page.groups }));
+  return h(Keyboard, useKeyboardProps());
 }
 
 const page = (Page, useProps) => function Section() { return h(Page, useProps()); };
@@ -102,9 +91,9 @@ function SearchBox({ value, onChange }) {
   });
 }
 
-/** The most Keyboard rows a search draws: every row costs script time (see `KEYBOARD_PAGE_ROWS`) and the results draw every
- * section at once. ponytail: the web lists every match; a search that draws a long list without rebuilding it each frame
- * would too. */
+/** The most Keyboard rows a search draws: the results draw every section at once, and every row costs script time.
+ * ponytail: the web lists every match; the page itself now draws all 113 rows (one section), but a search adds the other
+ * sections' rows to them, so it stays capped. */
 const KEYBOARD_RESULT_ROWS = 8;
 
 /** The Keyboard rows a search matches, by their name or a reason they have no key, at most `KEYBOARD_RESULT_ROWS`: the

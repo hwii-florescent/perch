@@ -545,7 +545,8 @@ pub fn tab_order(
         // The keyboard left the screen (an in-flow one at its edge), or a modal one wrapped to its first stop.
         let (active, _) = focus_of(perch, key);
         let Some(active) = active else {
-            if !in_flow {
+            // A modal screen with no enabled control has no stop to leave from, as in the web's walk.
+            if !in_flow && !stops.is_empty() {
                 stops.push("(left a modal screen)".into());
             }
             return stops;

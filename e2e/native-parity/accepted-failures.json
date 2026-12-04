@@ -57,11 +57,11 @@
     },
     {
       "state": "settings/keyboard/dark",
-      "reason": "Known (docs/TESTING.md): Keyboard draws one group of bindings at a time; the engine cuts a script over its per-frame budget and 113 rows are over it."
+      "reason": "The whole page is drawn and its 241 Tab stops equal the web's. Native's column sits 3 px right of the web's in 247 of the 248 failed checks (cause not found: the web's General page, also taller than the window, is at the native x), and one row title differs: native's New session title says to pick a computer first (417 px against 364 px)."
     },
     {
       "state": "settings/keyboard/light",
-      "reason": "Known (docs/TESTING.md): Keyboard draws one group of bindings at a time; the engine cuts a script over its per-frame budget and 113 rows are over it."
+      "reason": "The whole page is drawn and its 241 Tab stops equal the web's. Native's column sits 3 px right of the web's in 247 of the 248 failed checks (cause not found: the web's General page, also taller than the window, is at the native x), and one row title differs: native's New session title says to pick a computer first (417 px against 364 px)."
     },
     {
       "state": "start/workspace-long-name/dark",
@@ -86,14 +86,6 @@
     {
       "state": "status/usage/light",
       "reason": "GPUI rounds each text run's width up to a whole pixel."
-    },
-    {
-      "state": "tabs/files-and-pages/dark",
-      "reason": "Needs the review and browser tabs in the strip."
-    },
-    {
-      "state": "tabs/files-and-pages/light",
-      "reason": "Needs the review and browser tabs in the strip."
     },
     {
       "state": "files/image/dark",

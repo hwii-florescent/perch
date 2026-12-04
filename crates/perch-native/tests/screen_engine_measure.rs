@@ -775,21 +775,103 @@ fn focus_of(rig: &mut Rig, key: &str) -> Value {
     })
 }
 
+/// One key press, to the settled frame.
+fn press(rig: &mut Rig, spec: &str) {
+    let keystroke = gpui::Keystroke::parse_with_os(spec, gpui::OperatingSystem::Mac).unwrap();
+    rig.cx
+        .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+            window.dispatch_keystroke(keystroke, cx)
+        })
+        .unwrap();
+    rig.cx.advance_clock(POLL);
+    rig.cx.run_until_parked();
+    rig.draw_frame(false);
+}
+
+/// Tab and Shift-Tab through Settings > Keyboard, the page of every command (241 stops): each press costs, at the
+/// 90th percentile, under 16 ms of script (the worst under 32 ms), as the sidebar's does.
+fn settings_keyboard_press(rig: &mut Rig) {
+    rig.ws(|ws, window, cx| {
+        ws.run_command(
+            "global.settings",
+            Some(&json!({ "page": "keyboard" })),
+            window,
+            cx,
+        )
+    })
+    .unwrap();
+    rig.settle();
+    assert_eq!(
+        rig.ws(|ws, _, cx| ws.screen_error("settings", cx)),
+        None,
+        "Settings > Keyboard draws within the budgets"
+    );
+    press(rig, "tab");
+    let mut times = vec![];
+    // 90 presses forward walk past the first screenful, so the page scrolls to follow the focus.
+    for spec in ["tab", "shift-tab"] {
+        for _ in 0..90 {
+            let metrics = rig.metrics();
+            press(rig, spec);
+            times.push(rig.metrics().since(&metrics).script_time());
+        }
+    }
+    times.sort();
+    let (median, worst) = (times[times.len() / 2], *times.last().unwrap());
+    println!(
+        "settings keyboard tab press ({} presses): median {}, worst {}",
+        times.len(),
+        ms(median),
+        ms(worst)
+    );
+    let p90 = times[times.len() * 9 / 10];
+    assert!(
+        p90 <= Duration::from_millis(16) && worst <= Duration::from_millis(32),
+        "Tab presses on the Keyboard page took {} (90th percentile) and {} (worst) of script (budget 16 ms, worst 32 ms)",
+        ms(p90),
+        ms(worst)
+    );
+    assert_eq!(
+        rig.ws(|ws, _, cx| ws.screen_error("settings", cx)),
+        None,
+        "Settings > Keyboard still draws within the budgets after the presses"
+    );
+    press(rig, "escape");
+    rig.settle();
+    // Opened again with the focus report on (names are fixed when a screen mounts): the page has its stops, and a press
+    // moves the focus.
+    let named = probe::named();
+    probe::set_named(true);
+    rig.ws(|ws, window, cx| {
+        ws.run_command(
+            "global.settings",
+            Some(&json!({ "page": "keyboard" })),
+            window,
+            cx,
+        )
+    })
+    .unwrap();
+    rig.settle();
+    press(rig, "tab");
+    let report = focus_of(rig, "settings");
+    let stops = report["order"].as_array().map_or(0, Vec::len);
+    assert!(stops > 200, "the Keyboard page has its stops: {stops}");
+    let first = report["active"].clone();
+    press(rig, "tab");
+    assert_ne!(
+        focus_of(rig, "settings")["active"],
+        first,
+        "a press moves the focus"
+    );
+    press(rig, "escape");
+    rig.settle();
+    probe::set_named(named);
+}
+
 /// Tab and Shift-Tab through the sidebar's stops (a screen of 44 sessions has about 140): each press moves the focus,
 /// runs one describe and stays, at the 90th percentile, under 16 ms of script (the worst under 32 ms) (the keyboard is on the screen's own copy, so a press never
 /// renders React again). The median and the worst are printed.
 fn tab_press(rig: &mut Rig) {
-    let press = |rig: &mut Rig, spec: &str| {
-        let keystroke = gpui::Keystroke::parse_with_os(spec, gpui::OperatingSystem::Mac).unwrap();
-        rig.cx
-            .update_window(rig.window.into(), |_, window: &mut Window, cx| {
-                window.dispatch_keystroke(keystroke, cx)
-            })
-            .unwrap();
-        rig.cx.advance_clock(POLL);
-        rig.cx.run_until_parked();
-        rig.draw_frame(false);
-    };
     // F6 walks the parts of the window until the sidebar has the keyboard.
     for _ in 0..4 {
         if rig.ws(|ws, _, _| ws.keyboard_holder() == Some("sidebar")) {
@@ -950,6 +1032,7 @@ fn main() {
     // `PERCH_MEASURE=tab`: only the Tab press (`tab_press`).
     if std::env::var("PERCH_MEASURE").as_deref() == Ok("tab") {
         tab_press(&mut rig);
+        settings_keyboard_press(&mut rig);
         let _ = std::fs::remove_dir_all(&scratch);
         return;
     }
@@ -1057,6 +1140,7 @@ fn main() {
         ms(spent.materialize_time() / 10)
     );
     tab_press(&mut rig);
+    settings_keyboard_press(&mut rig);
     rig.ws(|ws, window, cx| ws.run_command("global.settings", None, window, cx))
         .unwrap();
     let t = Instant::now();

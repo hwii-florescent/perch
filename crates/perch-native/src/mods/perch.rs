@@ -2650,11 +2650,17 @@ impl Perch {
         .function(
             "keyboard",
             reader(KEYS, |perch, _| {
-                let data = perch.0.data.borrow();
-                json!({
-                    "groups": perch.keymap().settings_groups(),
-                    "hasOverrides": !data.model.keybindings.is_empty(),
-                })
+                // Reset all is for the rows the page shows: a binding of a command it does not list (one only this client
+                // has) is not an override a person can see, so it does not enable the button.
+                let groups = perch.keymap().settings_groups();
+                let edited = groups.as_array().into_iter().flatten().any(|group| {
+                    group["rows"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|row| row["edited"] == true)
+                });
+                json!({ "groups": groups, "hasOverrides": edited })
             }),
         )
         .function(

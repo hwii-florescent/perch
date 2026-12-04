@@ -34,11 +34,10 @@ const SCREENS: [&str; 16] = [
     "worktree",
 ];
 
-/// The states whose web strip also holds review and browser tabs, which the native strip does not
-/// hold yet: there only the web's session and file tabs are compared; the rest of `workspaceTabs`
-/// is compared as everywhere else.
-const SESSIONS_AND_FILES: &[(&str, &str)] =
-    &[("tabs", "files-and-pages"), ("pane-header", "corner")];
+/// The states whose web strip also holds review and browser tabs, which the native fixture feed does
+/// not give the pane header's strip: there only the web's session and file tabs are compared; the rest
+/// of `workspaceTabs` is compared as everywhere else.
+const SESSIONS_AND_FILES: &[(&str, &str)] = &[("pane-header", "corner")];
 
 /// Every difference the native client cannot remove, and why.
 const EXCEPTIONS: &[Exception] = &[

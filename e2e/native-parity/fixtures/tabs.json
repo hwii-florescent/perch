@@ -72,7 +72,6 @@
     },
     {
       "id": "files-and-pages",
-      "keyboardUnchecked": "The native strip is not fed the review and browser tabs of this state (the visual state is accepted for the same reason), so it has four fewer stops (the two tabs and their close buttons).",
       "title": "Sessions, then a previewed file, a file, the review and a browser page; the file is focused",
       "patch": {
         "fileTabs": {

@@ -400,6 +400,11 @@ fn recorder(rig: &mut Rig) {
     tab_to(rig, "settings", "settings-nav-keyboard");
     assert!(rig.press("enter"));
     tab_to(rig, "settings", "keybinding-global.navigator");
+    // The page draws every command at once: the web's 241 stops, 14 of them Settings' own.
+    let stops = focus_of(rig, "settings")["order"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert!(stops > 200, "the Keyboard page has all its stops: {stops}");
     assert!(rig.press("enter"), "Enter starts recording");
     // A plain key is no global command's chord: the recorder refuses it, the focus stays on the field, and it still records.
     assert!(rig.press("tab"));

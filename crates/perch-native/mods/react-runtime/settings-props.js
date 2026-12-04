@@ -120,25 +120,6 @@ export function useTerminalProps() {
 
 // ---- Keyboard ---------------------------------------------------------------------------------------------------------
 
-/** The most rows of the Keyboard page drawn at once. A screen is drawn again each frame inside a 50 ms script budget and a
- * row is a handful of elements, so the whole table (a page of 110 rows) cannot be; the page shows one group at a time,
- * a long group in parts. ponytail: the web scrolls the whole table; a window that draws a long list without rebuilding
- * it each frame (a virtual list) would show it whole. */
-export const KEYBOARD_PAGE_ROWS = 20;
-
-/** The Keyboard page's groups cut into pages of at most `KEYBOARD_PAGE_ROWS` rows: `{id, title, groups}` each, where
- * `groups` is what the stock page takes. A group over the size is cut evenly and its parts titled `(1/2)`. */
-export function keyboardPages(groups) {
-  return groups.flatMap((group) => {
-    const parts = Math.max(1, Math.ceil(group.rows.length / KEYBOARD_PAGE_ROWS));
-    const size = Math.ceil(group.rows.length / parts);
-    return Array.from({ length: parts }, (_, k) => {
-      const title = parts > 1 ? `${group.title} (${k + 1}/${parts})` : group.title;
-      return { id: `${group.id}${parts > 1 ? `-${k + 1}` : ""}`, title, groups: [{ ...group, title, rows: group.rows.slice(k * size, (k + 1) * size) }] };
-    });
-  });
-}
-
 export function useKeyboardProps() {
   const keyboard = useHostSnapshot((perch) => perch.keyboard());
   const settings = useHostSnapshot((perch) => perch.settings());

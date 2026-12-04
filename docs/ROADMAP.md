@@ -647,6 +647,11 @@ browser panes are enforced by `scripts/measure-native-memory.sh`.
 - **Settings:** General, Appearance, Agents, Keyboard, Terminal, Sub-sessions, Notifications, Hosts and Devices (phone
   pairing) are the web's own sections. Memory and instructions screens run too.
 
+- **Keyboard navigation in the stock screens:** built, waiting for the owner's check on the real app (steps in
+  `plans/261202-1818-native-tab-navigation/reports/phase-05-report.md`; [contract](NATIVE.md#keyboard-focus)). Follow-ups:
+  VoiceOver (the stock screens expose no role, label or focus to AccessKit; its own plan), and a Tab press in a
+  300-file Review at 16 ms (about 20 ms now).
+
 **Still Tauri-only:** Settings > Mods and Settings > Permissions as pages (natively they say where the
 app keeps them). The Tauri app has no auto-update, so neither app
 has updates.

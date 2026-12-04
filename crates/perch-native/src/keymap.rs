@@ -535,6 +535,125 @@ pub fn all_shortcuts() -> impl Iterator<Item = Shortcut> {
         .chain(SHORTCUTS.iter().copied())
 }
 
+/// The commands Settings > Keyboard lists, in the order the web's page lists them (its Tab order is gated against this
+/// client's). A command only this client has (a terminal's copy, the region keys) is not a row: its key is the
+/// `keybindings` entry of the settings file.
+const SETTINGS_ORDER: &[&str] = &[
+    "global.navigator",
+    "global.navigatorAlt",
+    "global.settings",
+    "global.help",
+    "global.sidebar",
+    "global.drawer",
+    "global.needsYou",
+    "view.zoomIn",
+    "view.zoomInShift",
+    "view.zoomOut",
+    "view.zoomReset",
+    "global.helpPlain",
+    "tabs.new",
+    "tabs.close",
+    "sessions.new",
+    "tabs.keepOpen",
+    "tabs.jump1",
+    "tabs.jump2",
+    "tabs.jump3",
+    "tabs.jump4",
+    "tabs.jump5",
+    "tabs.jump6",
+    "tabs.jump7",
+    "tabs.jump8",
+    "tabs.last",
+    "tabs.next",
+    "tabs.prev",
+    "nav.back",
+    "nav.forward",
+    "nests.prev",
+    "nests.next",
+    "nests.jump1",
+    "nests.jump2",
+    "nests.jump3",
+    "nests.jump4",
+    "nests.jump5",
+    "nests.jump6",
+    "nests.jump7",
+    "nests.jump8",
+    "nests.jump9",
+    "nests.new",
+    "nests.addBirdhouse",
+    "nests.scratchpad",
+    "panes.splitRight",
+    "panes.splitDown",
+    "panes.prev",
+    "panes.next",
+    "panes.zoom",
+    "panes.focus.left",
+    "panes.focus.right",
+    "panes.focus.up",
+    "panes.focus.down",
+    "terminal.find",
+    "terminal.clear",
+    "terminal.scrollTop",
+    "terminal.scrollBottom",
+    "terminal.prevCommand",
+    "terminal.nextCommand",
+    "editor.save",
+    "editor.find",
+    "editor.replace",
+    "editor.replaceAlt",
+    "editor.findNext",
+    "editor.findPrevious",
+    "editor.findNextAlt",
+    "editor.findPreviousAlt",
+    "editor.gotoLine",
+    "navigator.next",
+    "navigator.nextAlt",
+    "navigator.previous",
+    "navigator.previousAlt",
+    "directory.use",
+    "directory.useAlt",
+    "leader.arm",
+    "leader.navigator",
+    "leader.help",
+    "leader.sidebar",
+    "leader.settings",
+    "leader.nextTab",
+    "leader.previousTab",
+    "leader.close",
+    "leader.splitRight",
+    "leader.splitDown",
+    "leader.zoom",
+    "leader.nextPane",
+    "leader.focus.left",
+    "leader.focus.down",
+    "leader.focus.up",
+    "leader.focus.right",
+    "leader.jump1",
+    "leader.jump2",
+    "leader.jump3",
+    "leader.jump4",
+    "leader.jump5",
+    "leader.jump6",
+    "leader.jump7",
+    "leader.jump8",
+    "leader.jump9",
+    "leader.nextProject",
+    "leader.worktree",
+    "leader.newSession",
+    "leader.swapNext",
+    "leader.grow",
+    "leader.shrink",
+    "leader.swap.left",
+    "leader.swap.down",
+    "leader.swap.up",
+    "leader.swap.right",
+    "leader.resize",
+    "resize.left",
+    "resize.down",
+    "resize.up",
+    "resize.right",
+];
+
 /// The jump ranges the keybind help lists as one row: id prefix, what is jumped to, the span.
 const JUMP_RANGES: [(&str, &str, &str); 3] = [
     ("tabs.jump", "tab", "1…8"),
@@ -1110,7 +1229,7 @@ impl Keymap {
         rows
     }
 
-    /// Settings > Keyboard's groups (`KeybindingsSection`): every command of the table with its
+    /// Settings > Keyboard's groups (`KeybindingsSection`): the commands of `SETTINGS_ORDER` with their
     /// key as the person has it (`""` for none) and whether they changed it from the default.
     /// The jump ranges are rows of their own here, one per key, as in the web's table.
     pub fn settings_groups(&self) -> Value {
@@ -1129,8 +1248,10 @@ impl Keymap {
         let groups: Vec<Value> = GROUPS
             .iter()
             .map(|(id, title)| {
-                let rows: Vec<Value> = all_shortcuts()
-                    .filter(|s| help_group(s.id) == *id)
+                let rows: Vec<Value> = SETTINGS_ORDER
+                    .iter()
+                    .filter(|command| help_group(command) == *id)
+                    .filter_map(|command| all_shortcuts().find(|s| s.id == *command))
                     .map(|s| {
                         let keys = effective_spec(&s, &self.chosen, self.mac)
                             .map(|c| self.format(&c))
@@ -1877,6 +1998,34 @@ mod tests {
         assert_eq!(row("tabs.new")["keys"], "");
         assert_eq!(row("global.navigator")["keys"], "⌘P");
         assert_eq!(row("global.navigator")["edited"], false);
+    }
+
+    #[test]
+    fn the_keyboard_page_lists_the_web_commands_once_each_and_only_those() {
+        let mut seen = std::collections::BTreeSet::new();
+        for id in SETTINGS_ORDER {
+            assert!(
+                all_shortcuts().any(|s| s.id == *id),
+                "{id} is a command of this client"
+            );
+            assert!(seen.insert(*id), "{id} is listed once");
+        }
+        let m = keymap(&[], None);
+        let listed: Vec<String> = m
+            .settings_groups()
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["rows"].as_array().unwrap().iter())
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            listed.len(),
+            SETTINGS_ORDER.len(),
+            "every listed command is in a group"
+        );
+        // A command only this client has is bound in the settings file, not on the page.
+        assert!(!listed.iter().any(|id| id == "terminal.copy"));
     }
 
     #[test]
