@@ -206,8 +206,7 @@ function measure({ rootSelector, scopeSelector, overflowSelectors, defs, tokens 
 
 /** The screens whose Tab order is compared (`compare.mjs` `KEYBOARD_SCREENS`), in the light theme. */
 const TAB_SCREENS = ["sidebar", "settings", "dialog", "confirm", "tabs", "pane-header", "status"];
-/** Settings > Keyboard has about 340 stops (a field and a clear button per binding), so the plan's 200 would fail the one screen
- * that is long on purpose; no other screen has more than a few dozen. */
+/** Settings > Keyboard has about 240 stops (a field and a clear button per binding); no other screen has more than a few dozen. */
 const WALK_CAP = 600;
 
 /** Runs in the page before a walk: gives every element a stop name, as the native screen names it

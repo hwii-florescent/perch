@@ -282,6 +282,11 @@ test("an empty Tab order passes only for a state marked keyboard none; an unchec
   const unchecked = compareTabOrder("demo/long", { tabOrder: ["a"] }, { tabOrder: ["b"] }, { keyboardUnchecked: "different data" });
   assert.equal(unchecked.pass, true);
   assert.equal(unchecked.unchecked, "different data");
+  assert.equal(compareTabOrder("demo/long", { tabOrder: ["a"] }, null, { keyboardUnchecked: "x" }).pass, false, "unchecked still needs the native capture");
+  assert.equal(compareTabOrder("demo/long", {}, { tabOrder: ["a"] }, { keyboardUnchecked: "x" }).pass, false, "unchecked still needs the web list");
+  const stale = compareTabOrder("demo/long", { tabOrder: ["a"] }, { tabOrder: ["a"] }, { keyboardUnchecked: "x" });
+  assert.equal(stale.pass, false, "the orders match, so the mark is stale");
+  assert.match(stale.failures[0].detail, /remove keyboardUnchecked/);
 });
 
 test("a keyboard result is never waived: judge fails it and the accepted list refuses it", () => {

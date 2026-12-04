@@ -213,8 +213,9 @@ export function report(results, verdict = judge(results, new Map())) {
   const keyboard = results.filter((r) => r.keyboard);
   if (keyboard.length) {
     const failing = keyboard.filter((r) => !r.pass);
-    out.push(`Keyboard (Tab order, compared separately from the visual states): ${keyboard.length - failing.length} of ${keyboard.length} pass${failing.length ? `; failing: ${failing.map((r) => r.label).join(", ")}` : ""}.`, "");
     const unchecked = keyboard.filter((r) => r.unchecked);
+    const compared = keyboard.length - unchecked.length;
+    out.push(`Keyboard (Tab order, compared separately from the visual states): ${compared - failing.length} of ${compared} compared pass, ${unchecked.length} not compared${failing.length ? `; failing: ${failing.map((r) => r.label).join(", ")}` : ""}.`, "");
     if (unchecked.length) out.push(`Keyboard states not compared, with their reasons: ${unchecked.map((r) => `${r.label} (${r.unchecked})`).join("; ")}.`, "");
   }
   if (verdict.differences?.length) out.push("Accepted differences from the web (by design, not failures):", "", ...verdict.differences.map((d) => `- ${d.what}: ${d.reason}`), "");
@@ -297,16 +298,18 @@ export const KEYBOARD_SCREENS = ["sidebar", "settings", "dialog", "confirm", "ta
 export function compareTabOrder(label, web, native, state = {}) {
   const result = { label: `${label}/keyboard`, keyboard: true, pass: false, failures: [], widths: [], info: { textDiffs: [], colourDiffs: 0, fontDiffs: 0 }, counts: { web: 0, native: 0, missing: 0, extra: 0 }, pixels: null, pixelNote: "" };
   const fail = (check, webValue, nativeValue, detail) => { result.failures.push({ id: "tab order", check, web: webValue, native: nativeValue, detail }); return result; };
-  if (typeof state.keyboardUnchecked === "string" && state.keyboardUnchecked.trim()) {
-    result.pass = true;
-    result.unchecked = state.keyboardUnchecked;
-    return result;
-  }
   if (!web || !Array.isArray(web.tabOrder)) return fail("web tab order", "missing", "", "the web reference has no tabOrder: regenerate the references");
   if (!native) return fail("native tab order", "", "missing", "the native capture is missing or unreadable");
   if (!Array.isArray(native.tabOrder)) return fail("native tab order", "", "missing", "the native capture has no tabOrder");
   const [a, b] = [web.tabOrder, native.tabOrder];
   result.counts = { web: a.length, native: b.length, missing: 0, extra: 0 };
+  // A state whose order cannot be compared yet still needs both lists, and fails once they match: the mark is then stale.
+  if (typeof state.keyboardUnchecked === "string" && state.keyboardUnchecked.trim()) {
+    if (a.length === b.length && a.every((stop, i) => stop === b[i])) return fail("keyboardUnchecked", a.join(", "), b.join(", "), "the orders now match: remove keyboardUnchecked from the fixture state");
+    result.pass = true;
+    result.unchecked = state.keyboardUnchecked;
+    return result;
+  }
   const none = state.keyboard === "none";
   if (none) {
     if (a.length || b.length) return fail("no stops", a.join(", "), b.join(", "), "the state is marked as having no enabled control, yet a side has a stop");

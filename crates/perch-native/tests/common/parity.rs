@@ -510,7 +510,7 @@ fn focus_of(perch: &Perch, key: &str) -> (Option<String>, usize) {
 /// Walks the screen under `key` with real Tab presses, from where the screen opens (what an autofocus left focused; an in-flow
 /// screen is asked for its first stop, as F6 does, and a modal one takes the keyboard by itself), and returns each stop's key
 /// until the first comes back (a modal screen wraps) or the keyboard leaves the screen (an in-flow one ends at its edge). The
-/// screen's own list of stops only bounds the walk: a path that skips, repeats or reverses a stop shows in the result.
+/// screen's own list of stops is not used: a path that skips, repeats or reverses a stop shows in the result.
 /// Run after the capture, so the baseline never shows a ring.
 pub fn tab_order(
     cx: &mut HeadlessAppContext,
@@ -532,22 +532,25 @@ pub fn tab_order(
         settle(cx, window);
     }
     let tab = gpui::Keystroke::parse_with_os("tab", gpui::OperatingSystem::Mac).unwrap();
-    let (first, bound) = focus_of(perch, key);
+    // The cap matches the web's walk (`WALK_CAP`): a screen that never wraps or leaves ends the walk with a marker the compare fails.
+    const CAP: usize = 600;
+    let (first, _) = focus_of(perch, key);
     let mut stops: Vec<String> = first.into_iter().collect();
-    for _ in 0..bound + 2 {
+    for _ in 0..CAP {
         cx.update_window(window, |_, window: &mut Window, cx| {
             window.dispatch_keystroke(tab.clone(), cx)
         })
         .unwrap();
         settle(cx, window);
+        // The keyboard left the screen (an in-flow one at its edge), or a modal one wrapped to its first stop.
         let (active, _) = focus_of(perch, key);
-        let Some(active) = active else { break };
-        // A screen that wraps comes back to its first stop once it has shown all of them.
-        if stops.len() >= bound {
-            break;
+        let Some(active) = active else { return stops };
+        if stops.first() == Some(&active) {
+            return stops;
         }
         stops.push(active);
     }
+    stops.push("(no end within the cap)".into());
     stops
 }
 

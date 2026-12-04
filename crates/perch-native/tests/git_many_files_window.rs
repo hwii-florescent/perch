@@ -273,6 +273,10 @@ fn scenario(rig: &mut Rig) {
         "the review took the keyboard: {:?}",
         holder(&mut h)
     );
+    // As a release build runs it (no parity names): the script each press costs, and the keyboard staying on the review.
+    let named = probe::named();
+    probe::set_named(false);
+    let review = holder(&mut h).unwrap();
     let mut presses = vec![];
     for spec in ["tab", "shift-tab"] {
         for _ in 0..30 {
@@ -280,6 +284,11 @@ fn scenario(rig: &mut Rig) {
             assert!(h.press(spec), "the window took {spec}");
             h.settle();
             presses.push(metrics(&mut h).since(&before).script_time());
+            assert_eq!(
+                holder(&mut h).as_deref(),
+                Some(review.as_str()),
+                "{spec} left the review"
+            );
         }
     }
     presses.sort();
@@ -289,6 +298,33 @@ fn scenario(rig: &mut Rig) {
         ms(presses[presses.len() / 2]),
         ms(*presses.last().unwrap())
     );
+    // With the focus report on: every press moves the focus and runs one describe (a press that did nothing costs nothing).
+    probe::set_named(true);
+    let report = |h: &mut Harness| {
+        h.settle();
+        h.cx.update(|cx| {
+            perch_native::mods::screens::mods(cx)
+                .expect("mods are running")
+                .1
+                .focus_report(&review)
+                .expect("a focus report")
+        })
+    };
+    h.press("tab");
+    for spec in ["tab", "shift-tab"] {
+        for _ in 0..10 {
+            let before = report(&mut h);
+            assert!(h.press(spec));
+            let after = report(&mut h);
+            assert_ne!(before["active"], after["active"], "{spec} moves the focus");
+            assert_eq!(
+                after["describes"].as_u64().unwrap() - before["describes"].as_u64().unwrap(),
+                1,
+                "{spec} runs one describe"
+            );
+        }
+    }
+    probe::set_named(named);
     // A press here describes the whole review again: the 16 ms target of the sidebar is missed (printed), so what is
     // asserted is a ceiling that catches a regression, about twice what an M4 Pro measures today.
     let worst = *presses.last().unwrap();

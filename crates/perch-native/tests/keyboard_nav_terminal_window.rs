@@ -90,5 +90,10 @@ fn window(rig: &mut Rig) {
     assert!(h.press("tab"), "the window took Tab");
     h.wait("the shell's answer", |h| h.has_row(&shell, "code:9"));
     assert!(!ring_drawn(&mut h), "a terminal's Tab draws no focus ring");
+    assert_eq!(
+        h.ws(|ws, _| ws.keyboard_holder().map(str::to_string)),
+        None,
+        "no screen holds the keyboard"
+    );
     h.close();
 }

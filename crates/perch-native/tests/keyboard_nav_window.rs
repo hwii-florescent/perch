@@ -1,6 +1,9 @@
 //! Keyboard navigation of the stock screens, in a headless window: Tab through the sidebar, Settings and a confirmation
 //! with real keys, the focus ring where the focused control is, and the keys that stay a terminal's, a file editor's and a
 //! browser page's. Every key goes through `dispatch_keystroke` on an offscreen window; nothing takes focus on a screen.
+//!
+//! Not covered here: the bots and Quickchat section headers, the folded section persisted in the sidebar's settings file,
+//! the recorder's refusal message and the value a Settings switch stores (the screen's own tests read those).
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use gpui::{
@@ -262,7 +265,10 @@ fn sidebar_rings(rig: &mut Rig) {
         .update(|cx| mods::screens::mods(cx).expect("mods are running").1.theme());
     let near = |a: Hsla, b: &str| {
         let b: Hsla = gpui::Rgba::try_from(b).unwrap().into();
-        (a.l - b.l).abs() < 0.01 && (a.s - b.s).abs() < 0.01 && (a.h - b.h).abs() < 0.01
+        (a.l - b.l).abs() < 0.01
+            && (a.s - b.s).abs() < 0.01
+            && (a.h - b.h).abs() < 0.01
+            && (a.a - b.a).abs() < 0.02
     };
     // The project's header has the web's own ring (1px, the overlay colour); the section header has the app's (accent).
     for (id, name, token) in [
@@ -463,6 +469,10 @@ fn confirm(rig: &mut Rig) {
                 "the strip behind it has no focus"
             );
             assert_eq!(rig.ws(|ws, _, _| ws.screens_open()), ["confirm"]);
+            assert!(
+                !rig.terminal_focused(),
+                "{key} gave the terminal behind the guard the keyboard"
+            );
         }
     }
     // The "Don't ask again" box shows a ring when Tab reaches it.
