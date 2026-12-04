@@ -1460,6 +1460,8 @@ pub struct ShellRuntime {
     next_application_generation: Cell<u64>,
     /// PERCH: the heap's size after the last collection between frames (`collect_between_frames`).
     collected: Cell<usize>,
+    /// PERCH: how many times `collect_between_frames` ran, and the wall time they took in all.
+    collect_cost: Cell<(u64, std::time::Duration)>,
     /// Held so the context stays alive, and so the module loader can be scoped
     /// to an application directory when one is loaded.
     js_runtime: JitRuntime,
@@ -1771,6 +1773,7 @@ impl ShellRuntime {
             dependency_store,
             next_application_generation: Cell::new(1),
             collected: Cell::new(0),
+            collect_cost: Cell::new((0, std::time::Duration::ZERO)),
             js_runtime,
         });
 
@@ -2110,6 +2113,14 @@ impl ShellRuntime {
         (usage.memory_used_size, usage.obj_count)
     }
 
+    /// PERCH: the bytes the script heap holds by the allocator's count (what the collection between
+    /// frames reads, without a walk), and by QuickJS's own walk of the heap (`malloc_size`), which
+    /// a test compares.
+    pub fn js_heap_counters(&self) -> (usize, usize) {
+        let walked = self.js_runtime.memory_usage().malloc_size.max(0) as usize;
+        (self.js_runtime.heap_bytes(), walked)
+    }
+
     /// PERCH: resolves `true` once script has run (the next entry from outside has ended), or `false`
     /// when the runtime is gone first or a later call took over the wait. A host that has work to do
     /// after script, as the collection between frames does, waits on this rather than a timer, so it
@@ -2120,17 +2131,27 @@ impl ShellRuntime {
     }
 
     /// PERCH: collects the script heap between frames once it has grown by half since the last
-    /// time, and moves QuickJS's own trigger past that, so a collection (tens of milliseconds on a
+    /// time (read from the allocator's byte count: walking the heap for it, `JS_ComputeMemoryUsage`,
+    /// took 5 to 30 ms of the main thread after every burst of script on a 50 MB heap), and moves QuickJS's own trigger past that, so a collection (tens of milliseconds on a
     /// heap of 50 MB) lands here rather than inside a render, whose time budget it used up: the
     /// sidebar's render was cut on unfolding all its sessions. Call it when no script runs.
     /// ponytail: a whole collection at once; an incremental one would need the engine's GC.
     pub fn collect_between_frames(&self) {
-        let used = self.js_runtime.memory_usage().malloc_size.max(0) as usize;
+        let started = std::time::Instant::now();
+        let used = self.js_runtime.heap_bytes();
         let last = self.collected.get();
-        if last != 0 && used < last + last / 2 {
-            return;
+        if last == 0 || used >= last + last / 2 {
+            self.collect();
         }
-        self.collect();
+        let (calls, total) = self.collect_cost.get();
+        self.collect_cost
+            .set((calls + 1, total + started.elapsed()));
+    }
+
+    /// PERCH: how many times `collect_between_frames` ran and the wall time they took, for tests
+    /// that bound what the heap check costs a press.
+    pub fn collect_cost(&self) -> (u64, std::time::Duration) {
+        self.collect_cost.get()
     }
 
     /// PERCH: collects the script heap now and measures both triggers from what is left: QuickJS
@@ -2141,7 +2162,7 @@ impl ShellRuntime {
     fn collect(&self) {
         self.js_runtime.run_gc();
         let after = self.js_runtime.memory_usage().malloc_size.max(0) as usize;
-        self.collected.set(after);
+        self.collected.set(self.js_runtime.heap_bytes());
         // Never past three quarters of the heap's hard limit (as before, twice the heap at least), so an
         // allocation does not fail at the limit before QuickJS has collected.
         let cap = sandbox::memory_limit_bytes() / 4 * 3;

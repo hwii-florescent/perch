@@ -24,7 +24,8 @@ pub mod runtime;
 pub mod test_support;
 
 use core::ops::Deref;
-use std::sync::atomic::{AtomicU64, Ordering};
+use rquickjs_core::allocator::{Allocator, RustAllocator};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use config::{JitConfig, JitConfigBuilder, JitDiagnostic, JitDiagnosticKind, JitTierPolicy};
@@ -4379,11 +4380,12 @@ impl JitRuntimeBuilder {
 
     /// Constructs a QuickJS runtime with an attached JIT backend.
     pub fn build(self) -> Result<JitRuntime, JitError> {
-        let runtime = Runtime::new()?;
+        let (runtime, heap) = counted_runtime()?;
         let jit = Jit::attach(&runtime, self.config)?;
         Ok(JitRuntime {
             jit: Some(jit),
             runtime: Some(runtime),
+            heap,
         })
     }
 
@@ -4392,18 +4394,73 @@ impl JitRuntimeBuilder {
     /// This is useful for differential tests and benchmarks that need an
     /// interpreter baseline without profiling, snapshot, or compiler overhead.
     pub fn build_interpreter(self) -> Result<JitRuntime, JitError> {
-        let runtime = Runtime::new()?;
+        let (runtime, heap) = counted_runtime()?;
         Ok(JitRuntime {
             jit: None,
             runtime: Some(runtime),
+            heap,
         })
     }
+}
+
+/// PERCH: QuickJS's own allocator (the Rust global one), counting the bytes it holds, so a host can read
+/// how big the script heap is in one atomic load: `JS_ComputeMemoryUsage` walks every object (5 to 30 ms
+/// on a 50 MB heap) to report the same figure.
+struct CountingAllocator(Arc<AtomicUsize>);
+
+// SAFETY: every method delegates to `RustAllocator`, which this only counts around.
+unsafe impl rquickjs_core::allocator::Allocator for CountingAllocator {
+    fn alloc(&mut self, size: usize) -> *mut u8 {
+        let ptr = RustAllocator.alloc(size);
+        if !ptr.is_null() {
+            let size = unsafe { RustAllocator::usable_size(ptr) };
+            self.0.fetch_add(size, Ordering::Relaxed);
+        }
+        ptr
+    }
+
+    fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
+        let ptr = RustAllocator.calloc(count, size);
+        if !ptr.is_null() {
+            let size = unsafe { RustAllocator::usable_size(ptr) };
+            self.0.fetch_add(size, Ordering::Relaxed);
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&mut self, ptr: *mut u8) {
+        let size = RustAllocator::usable_size(ptr);
+        self.0.fetch_sub(size, Ordering::Relaxed);
+        RustAllocator.dealloc(ptr)
+    }
+
+    unsafe fn realloc(&mut self, ptr: *mut u8, new_size: usize) -> *mut u8 {
+        let old = RustAllocator::usable_size(ptr);
+        let moved = RustAllocator.realloc(ptr, new_size);
+        // A failed realloc leaves the old block alone.
+        if !moved.is_null() {
+            let new = RustAllocator::usable_size(moved);
+            self.0.fetch_add(new.wrapping_sub(old), Ordering::Relaxed);
+        }
+        moved
+    }
+
+    unsafe fn usable_size(ptr: *mut u8) -> usize {
+        RustAllocator::usable_size(ptr)
+    }
+}
+
+fn counted_runtime() -> Result<(Runtime, Arc<AtomicUsize>), JitError> {
+    let heap = Arc::new(AtomicUsize::new(0));
+    let runtime = Runtime::new_with_alloc(CountingAllocator(heap.clone()))?;
+    Ok((runtime, heap))
 }
 
 /// An owning QuickJS runtime paired with its JIT guard.
 pub struct JitRuntime {
     jit: Option<Jit>,
     runtime: Option<Runtime>,
+    heap: Arc<AtomicUsize>,
 }
 
 impl JitRuntime {
@@ -4415,6 +4472,13 @@ impl JitRuntime {
     /// Returns whether this runtime owns an attached JIT backend.
     pub const fn has_jit(&self) -> bool {
         self.jit.is_some()
+    }
+
+    /// PERCH: the bytes QuickJS holds from its allocator right now (blocks' usable sizes; the figure
+    /// `JS_ComputeMemoryUsage` reports as `malloc_size` less its eight bytes of bookkeeping a block),
+    /// read without walking the heap.
+    pub fn heap_bytes(&self) -> usize {
+        self.heap.load(Ordering::Relaxed)
     }
 
     /// Returns the attached JIT guard.

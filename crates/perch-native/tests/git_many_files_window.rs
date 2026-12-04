@@ -53,6 +53,11 @@ fn metrics(h: &mut Harness) -> gpui_shell::RuntimeMetrics {
     h.cx.update(|cx| cx.global::<WindowMods>().host.metrics())
 }
 
+/// The wall time the collection between frames has taken so far (the heap check, outside `script_time`).
+fn heap_check(h: &mut Harness) -> Duration {
+    h.cx.update(|cx| cx.global::<WindowMods>().host.collect_cost().1)
+}
+
 fn error(h: &mut Harness) -> Option<String> {
     h.ws(|ws, cx| ws.screen_error("review", cx))
 }
@@ -300,12 +305,15 @@ fn scenario(rig: &mut Rig, named: bool) {
     // The script each press costs, and the keyboard staying on the review.
     let review = holder(&mut h).unwrap();
     let mut presses = vec![];
+    let mut checks = vec![];
     for spec in ["tab", "shift-tab"] {
         for _ in 0..30 {
             let before = metrics(&mut h);
+            let checked = heap_check(&mut h);
             assert!(h.press(spec), "the window took {spec}");
             h.settle();
             presses.push(metrics(&mut h).since(&before).script_time());
+            checks.push(heap_check(&mut h) - checked);
             assert_eq!(
                 holder(&mut h).as_deref(),
                 Some(review.as_str()),
@@ -321,6 +329,21 @@ fn scenario(rig: &mut Rig, named: bool) {
         ms(presses[presses.len() / 2]),
         ms(*presses.last().unwrap())
     );
+    checks.sort();
+    println!(
+        "{FILES} files, names {}: heap check per press: median {}, worst {}",
+        if named { "on" } else { "off" },
+        ms(checks[checks.len() / 2]),
+        ms(*checks.last().unwrap())
+    );
+    // The check reads the allocator's byte count: a walk of the heap, as it once was, took 5 to 30 ms a press here.
+    if !cfg!(debug_assertions) {
+        assert!(
+            checks[checks.len() / 2] < Duration::from_millis(1),
+            "the heap check after a press took a median of {}",
+            ms(checks[checks.len() / 2])
+        );
+    }
     // With the focus report (a named screen has it): every press moves the focus and runs one describe (a press that did
     // nothing costs nothing).
     if named {

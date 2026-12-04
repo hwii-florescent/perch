@@ -206,6 +206,13 @@ fn main() {
         started.0,
         collected.0
     );
+    // The collection between frames reads the heap's size from the allocator's count, not a walk of
+    // the heap: the two are one figure.
+    let (counted, walked) = cx.update(|cx| cx.global::<WindowMods>().host.js_heap_counters());
+    assert!(
+        counted.abs_diff(walked) <= walked / 100,
+        "the allocator's count of the script heap ({counted}) matches QuickJS's own ({walked})"
+    );
     for _ in 0..8 {
         frame(&mut cx, POLL);
     }
