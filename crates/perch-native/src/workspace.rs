@@ -1518,7 +1518,8 @@ impl Workspace {
                 view.update(cx, |view, cx| view.refresh(cx))
             });
         }
-        let dismissed = result.is_null();
+        // Escape, the backdrop and Cancel all leave things as they were.
+        let dismissed = result.is_null() || result == json!({"confirmed": false});
         if let Some(then) = open.on_result {
             then(self, result, window, cx);
         }

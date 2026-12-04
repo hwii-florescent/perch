@@ -5,7 +5,8 @@
 //! at once. A screen answers on its own next render: the window records the request (`Perch::request_focus`), moves
 //! the GPUI focus off whatever had it, and holds the terminal back from taking the keyboard until the screen's copy has
 //! read the request and focused its first (or last) control, or the request is dropped (a modal came up, the screen
-//! left or loaded again, a press landed on a pane, or 30 frames passed).
+//! left or loaded again, a press landed on a pane, 30 frames passed, or five seconds went by in a window that is not
+//! drawing).
 
 use super::*;
 
@@ -31,6 +32,12 @@ impl Workspace {
     /// active one are not parts: `panes.next` moves between them.
     pub(super) fn regions(&self, cx: &App) -> Vec<Region> {
         let has = |key: &str| self.screens.inflow(key).is_some();
+        let shows_a_page = |this: &Self, key: &str| {
+            this.browsing
+                .pages
+                .as_ref()
+                .is_some_and(|pages| !pages.borrow().url(key).is_empty())
+        };
         let mut regions = Vec::new();
         let screen = |regions: &mut Vec<Region>, key: String| {
             if has(&key) {
@@ -44,7 +51,10 @@ impl Workspace {
                 screen(&mut regions, format!("pane-header#{id}"));
                 if browsing::is_browser_tab(&id) {
                     screen(&mut regions, format!("browser-toolbar#{id}"));
-                    regions.push(Region::Page(id));
+                    // A page with no address shows nothing and never takes the keyboard: it is no part.
+                    if shows_a_page(self, &id) {
+                        regions.push(Region::Page(id));
+                    }
                 } else if has(&format!("chat#{id}")) {
                     screen(&mut regions, format!("chat#{id}"));
                 } else if has(&format!("files#{id}")) {
@@ -73,7 +83,9 @@ impl Workspace {
                     .and_then(|pages| self.drawer_page(&pages.borrow(), cx));
                 if let Some(key) = page {
                     screen(&mut regions, format!("browser-toolbar#{key}"));
-                    regions.push(Region::Page(key));
+                    if shows_a_page(self, &key) {
+                        regions.push(Region::Page(key));
+                    }
                 }
             }
             _ => {}
@@ -143,7 +155,11 @@ impl Workspace {
         }
         let from = match self.current_region(window, cx) {
             Some(Region::Screen(key)) => self.place_of(&regions, &key),
-            Some(other) => regions.iter().position(|r| *r == other),
+            // A page of a split pane that is not the active one stands for the active content.
+            Some(other) => regions.iter().position(|r| *r == other).or_else(|| {
+                self.active_content(&regions)
+                    .and_then(|c| regions.iter().position(|r| *r == c))
+            }),
             None => None,
         };
         let n = regions.len();

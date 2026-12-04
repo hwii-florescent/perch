@@ -413,6 +413,30 @@ fn restore_after_modal(rig: &mut Rig) {
     assert_eq!(holder(rig), None, "the sidebar does not take it back");
     assert!(!on_its_way(rig));
     assert!(rig.terminal_focused(), "the picked tab's terminal has it");
+    // A confirm that is cancelled, or a modal whose result changes nothing, leaves the keyboard where it was.
+    rig.open("alpha");
+    assert!(rig.press("f6") && rig.press("f6"));
+    assert_eq!(holder(rig).as_deref(), Some("sidebar"));
+    assert!(rig.ws(|ws, _, cx| ws.open_screen("confirm", json!({}), None, None, cx)));
+    rig.draw();
+    rig.ws(|ws, window, cx| ws.screen_closed("confirm", json!({"confirmed": false}), window, cx));
+    rig.draw();
+    assert_eq!(
+        holder(rig).as_deref(),
+        Some("sidebar"),
+        "Cancel gives it back"
+    );
+    let nothing: perch_native::mods::screens::OnResult = Box::new(|_, _, _, _| {});
+    assert!(rig.ws(|ws, _, cx| ws.open_screen("settings", json!({}), None, Some(nothing), cx)));
+    rig.draw();
+    rig.ws(|ws, window, cx| ws.screen_closed("settings", json!({"changed": true}), window, cx));
+    rig.draw();
+    assert_eq!(
+        holder(rig),
+        None,
+        "a result that went somewhere is not given back"
+    );
+    assert!(rig.terminal_focused());
     println!("restore after a modal: ok");
 }
 
