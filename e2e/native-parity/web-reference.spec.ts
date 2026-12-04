@@ -204,6 +204,74 @@ function measure({ rootSelector, scopeSelector, overflowSelectors, defs, tokens 
   };
 }
 
+/** The screens whose Tab order is compared (`compare.mjs` `KEYBOARD_SCREENS`), in the light theme. */
+const TAB_SCREENS = ["sidebar", "settings", "dialog", "confirm", "tabs", "pane-header", "status"];
+/** Settings > Keyboard has about 340 stops (a field and a clear button per binding), so the plan's 200 would fail the one screen
+ * that is long on purpose; no other screen has more than a few dozen. */
+const WALK_CAP = 600;
+
+/** Runs in the page before a walk: gives every element a stop name, as the native screen names it
+ * (`screen.js` `focusReport`: `data-testid`, else the parity name `name`, `name:key` or `name@n` of
+ * `describe.mjs` `nameElements`, else `<tag>:<aria-label or text, first 40 chars>`), and returns a function's worth of
+ * state on `window`. */
+function nameStops({ defs }: { defs: ElementDef[] }) {
+  const names = new Map<Element, string>();
+  const seen = new Map<string, number>();
+  const keyOf = (el: Element, spec: ElementDef["key"]): string | null => {
+    if (!spec) return null;
+    const at = spec.self ? el : spec.closest ? el.closest(spec.closest) : spec.find ? el.querySelector(spec.find) : null;
+    let value = at?.getAttribute(spec.attr) ?? null;
+    if (value && spec.strip && value.startsWith(spec.strip)) value = value.slice(spec.strip.length);
+    return value;
+  };
+  // The first definition that matches names the element; each match, first or not, counts toward `name@n`.
+  for (const el of document.documentElement.querySelectorAll("*")) {
+    if (el.getClientRects().length === 0) continue;
+    for (const def of defs) {
+      if (def.textRange || !el.matches(def.selector)) continue;
+      const key = keyOf(el, def.key);
+      const at = key == null ? (seen.get(def.name) ?? 0) : 0;
+      if (key == null) seen.set(def.name, at + 1);
+      if (!names.has(el)) names.set(el, key != null ? `${def.name}:${key}` : at ? `${def.name}@${at}` : def.name);
+    }
+  }
+  const stopKey = (el: Element) => el.getAttribute("data-testid") ?? names.get(el) ?? `${el.tagName.toLowerCase()}:${String(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40)}`;
+  (window as unknown as { __stop__: unknown }).__stop__ = stopKey;
+}
+
+/** The focused element as a stop: its key, a number for the element itself, and whether it is inside the screen's keyboard
+ * scope (the screen's root, and what it portals into `<body>`). */
+function focusedStop({ scopeSelector }: { scopeSelector: string }) {
+  const el = document.activeElement;
+  const scope = document.querySelector(scopeSelector);
+  if (!el || el === document.body || !scope || !scope.contains(el)) return null;
+  const holder = el as unknown as { __pid__?: number };
+  holder.__pid__ ??= ((window as unknown as { __pids__?: number }).__pids__ = ((window as unknown as { __pids__?: number }).__pids__ ?? 0) + 1);
+  return { pid: holder.__pid__, key: (window as unknown as { __stop__: (el: Element) => string }).__stop__(el) };
+}
+
+/** Option-Tab through the screen's scope from where the screen opens (what an autofocus leaves focused, else the top of the
+ * page), until the first stop comes back. Fails on a stall (an element reached twice before that) or at the cap. */
+async function walkTabOrder(page: Page, def: NamedScreen): Promise<string[]> {
+  const scopeSelector = def.scope ?? def.root;
+  await page.evaluate(nameStops, { defs: def.elements });
+  const stops: { pid: number; key: string }[] = [];
+  const read = () => page.evaluate(focusedStop, { scopeSelector });
+  const first = await read();
+  if (first) stops.push(first);
+  for (let presses = 0; presses < WALK_CAP; presses++) {
+    await page.keyboard.press("Alt+Tab");
+    const stop = await read();
+    if (!stop) continue;
+    if (stops.length > 0 && stop.pid === stops[0]!.pid) return stops.map((s) => s.key);
+    if (stops.some((s) => s.pid === stop.pid)) throw new Error(`the Tab walk stalls at ${stop.key} after ${stops.map((s) => s.key).join(", ")}`);
+    stops.push(stop);
+  }
+  // A screen with no stop at all never reads one.
+  if (stops.length === 0) return [];
+  throw new Error(`the Tab walk found no end in ${WALK_CAP} presses: ${stops.map((s) => s.key).join(", ")}`);
+}
+
 async function open(page: Page, screen: string, state: string, theme: string) {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
@@ -231,6 +299,8 @@ for (const screen of SCREENS) {
         const result = await page.evaluate(measure, { rootSelector: def.root, scopeSelector: def.scope ?? def.root, overflowSelectors: def.overflow ?? [], defs: def.elements, tokens: TOKENS });
         const base = path.join(OUT, `${screen}.${state.id}.${theme}`);
         await page.locator("[data-parity-card]").screenshot({ path: `${base}.png`, animations: "disabled", caret: "hide" });
+        // The Tab walk comes after the capture, so the baseline image never shows a ring.
+        const tabOrder = theme === "light" && TAB_SCREENS.includes(screen) ? await walkTabOrder(page, def) : undefined;
         const doc = {
           schema: "perch-native-parity/1",
           screen,
@@ -243,6 +313,7 @@ for (const screen of SCREENS) {
           elements: result.elements,
           hiddenCounts: result.hiddenCounts,
           sdk: result.sdk,
+          ...(tabOrder ? { tabOrder } : {}),
         };
         fs.writeFileSync(`${base}.json`, `${JSON.stringify(doc, null, 2)}\n`);
 

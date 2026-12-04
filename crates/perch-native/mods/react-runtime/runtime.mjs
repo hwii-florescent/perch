@@ -738,7 +738,7 @@ class Kb extends Wc {
     }));
   }
   focus(a) {
-    this.activeElement !== a || !a.state.focus ? (this.activeElement && this.activeElement !== a && this.blur(this.activeElement), this.activeElement = a, a.state.focus = !0, a.state.pointerFocus = this.lastInput === "pointer" && !vl(a), js(a), this.restyled()) : a.state.pointerFocus && this.lastInput === "key" ? (a.state.pointerFocus = !1, js(a), this.restyled()) : !a.state.pointerFocus && this.lastInput === "pointer" && !vl(a) && (a.state.pointerFocus = !0, js(a), this.restyled()), this.perch?.focused?.(a);
+    a.props?.disabled && /^(button|input|select|textarea)$/.test(a.tagName) || (this.activeElement !== a || !a.state.focus ? (this.activeElement && this.activeElement !== a && this.blur(this.activeElement), this.activeElement = a, a.state.focus = !0, a.state.pointerFocus = this.lastInput === "pointer" && !vl(a), js(a), this.restyled()) : a.state.pointerFocus && this.lastInput === "key" ? (a.state.pointerFocus = !1, js(a), this.restyled()) : !a.state.pointerFocus && this.lastInput === "pointer" && !vl(a) && (a.state.pointerFocus = !0, js(a), this.restyled()), this.perch?.focused?.(a));
   }
   blur(a) {
     a.state.focus = !1, js(a), this.restyled(), this.activeElement === a && (this.activeElement = this.body);

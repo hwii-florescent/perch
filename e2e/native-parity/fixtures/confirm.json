@@ -38,6 +38,7 @@
     },
     {
       "id": "run-busy",
+      "keyboard": "none",
       "title": "The confirmed action is in flight: both buttons disabled, the confirm one reads Starting...",
       "props": {
         "message": "Run in a new terminal?\n\nHost: This computer\nFolder: /Users/dev/code/perch\n\nnpm test",

@@ -1,5 +1,11 @@
 {
   "note": "Failing gate states that are accepted for now, each with its reason. compare.mjs fails on any failing state not listed here and on a listed state that passes again; remove entries as they are fixed.",
+  "differences": [
+    {
+      "what": "Tab inside a confirmation",
+      "reason": "The web's confirmation is aria-modal with no focus trap or inert, so a web Tab can leave it for the controls behind it. Native keeps Tab inside an in-screen confirmation (Tab and Shift-Tab wrap among its buttons, and Return presses nothing behind it), as every modal screen wraps. The gate compares only the stops inside the screen, so this does not show as a failure; the window test covers the native behaviour."
+    }
+  ],
   "accepted": [
     {
       "state": "keybind-help/all/dark",

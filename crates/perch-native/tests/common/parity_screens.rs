@@ -1619,8 +1619,16 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
     let error = cx.update(|cx| stage.read(cx).view.read(cx).error(cx));
     assert_eq!(error, None, "the {screen_id} mod draws");
 
+    // The Tab walk comes after the capture: the baseline image and elements never show a ring.
+    let tab_order = parity::walks_tab_order(screen_id, capture.theme).then(|| {
+        let view = window
+            .entity(&*cx)
+            .unwrap()
+            .read_with(cx, |stage, _| stage.view.clone());
+        parity::tab_order(cx, handle, &perch, &view, &key, !floating)
+    });
     let sized = text_sized_names(screen.id);
-    let report = json!({
+    let mut report = json!({
         "schema": parity::SCHEMA,
         "screen": screen_id,
         "state": capture.state,
@@ -1633,6 +1641,9 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
         "elements": parity::elements(records, &tokens, &|n| sized.iter().any(|s| s == n)),
         "hiddenCounts": {},
     });
+    if let Some(order) = tab_order {
+        report["tabOrder"] = json!(order);
+    }
     std::fs::create_dir_all(capture.out).expect("the output folder");
     let stem = format!("{screen_id}.{}.{}", capture.state, capture.theme.word());
     let png = capture.out.join(format!("{stem}.png"));

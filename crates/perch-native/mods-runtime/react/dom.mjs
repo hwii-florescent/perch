@@ -445,6 +445,8 @@ export class HostDocument extends Target {
     queueMicrotask(() => { this.restyling = false; if (this.dirty) this.afterCommit?.(); });
   }
   focus(element) {
+    // A disabled control takes no focus, as in a browser (`confirmRef.current.focus()` on a button that is busy).
+    if (element.props?.disabled && /^(button|input|select|textarea)$/.test(element.tagName)) return;
     // Focusing the focused element changes nothing on screen, as in a browser: the tree is not described again (a
     // file tree focuses itself on every press, and describing it cost each click a whole tree).
     if (this.activeElement !== element || !element.state.focus) {
