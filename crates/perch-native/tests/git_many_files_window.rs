@@ -316,7 +316,8 @@ fn scenario(rig: &mut Rig, named: bool) {
             h.settle();
             presses.push(metrics(&mut h).since(&before).script_time());
             let after = heap_check(&mut h);
-            if after.0 > checked.0 {
+            // A run that collected is not a check: only the runs that did not are timed.
+            if after.0 - checked.0 > after.1 - checked.1 {
                 checks.push(after.2 - checked.2);
             }
             collections += after.1 - checked.1;
@@ -341,8 +342,8 @@ fn scenario(rig: &mut Rig, named: bool) {
         if named { "on" } else { "off" },
         checks.len(),
         presses.len(),
-        ms(checks[checks.len() / 2]),
-        ms(*checks.last().unwrap())
+        ms(checks.get(checks.len() / 2).copied().unwrap_or_default()),
+        ms(checks.last().copied().unwrap_or_default())
     );
     // The check reads the allocator's byte count: a walk of the heap, as it once was, took 5 to 30 ms each time here.
     if !cfg!(debug_assertions) {
@@ -350,10 +351,11 @@ fn scenario(rig: &mut Rig, named: bool) {
             checks.len() >= presses.len() / 2,
             "the heap check ran after most presses"
         );
+        let median = checks[checks.len() / 2];
         assert!(
-            checks[checks.len() / 2] < Duration::from_millis(1),
+            median < Duration::from_millis(1),
             "the heap check after a press took a median of {}",
-            ms(checks[checks.len() / 2])
+            ms(median)
         );
     }
     // With the focus report (a named screen has it): every press moves the focus and runs one describe (a press that did

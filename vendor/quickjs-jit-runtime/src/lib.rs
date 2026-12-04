@@ -4415,7 +4415,7 @@ const MALLOC_OVERHEAD: usize = if cfg!(target_vendor = "apple") { 0 } else { 8 }
 unsafe fn block_size(ptr: *mut u8) -> usize {
     #[cfg(target_vendor = "apple")]
     return libc::malloc_size(ptr.cast());
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
     return libc::malloc_usable_size(ptr.cast());
     #[cfg(windows)]
     {
@@ -4428,6 +4428,7 @@ unsafe fn block_size(ptr: *mut u8) -> usize {
         target_vendor = "apple",
         target_os = "linux",
         target_os = "android",
+        target_os = "freebsd",
         windows
     )))]
     {

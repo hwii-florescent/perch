@@ -789,8 +789,8 @@ fn check_line(checks: &mut [Duration], presses: usize) -> String {
     format!(
         "heap check ran after {} of {presses} presses: median {}, worst {}",
         checks.len(),
-        ms(checks[checks.len() / 2]),
-        ms(*checks.last().unwrap())
+        ms(checks.get(checks.len() / 2).copied().unwrap_or_default()),
+        ms(checks.last().copied().unwrap_or_default())
     )
 }
 
@@ -800,7 +800,8 @@ fn note_check(
     before: (u64, u64, Duration),
     after: (u64, u64, Duration),
 ) {
-    if after.0 > before.0 {
+    // A run that collected is not a check: only the runs that did not are timed.
+    if after.0 - before.0 > after.1 - before.1 {
         checks.push(after.2 - before.2);
     }
 }
