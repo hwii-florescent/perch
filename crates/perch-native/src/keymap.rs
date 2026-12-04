@@ -537,7 +537,6 @@ pub fn all_shortcuts() -> impl Iterator<Item = Shortcut> {
 
 /// The commands the web's Settings > Keyboard lists, in its order (its Tab order is gated against this client's). A
 /// command only this client has (a terminal's copy, the region keys) is in [`NATIVE_GROUP`] after them.
-
 const SETTINGS_ORDER: &[&str] = &[
     "global.navigator",
     "global.navigatorAlt",

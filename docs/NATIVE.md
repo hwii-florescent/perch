@@ -127,7 +127,7 @@ Tab, Shift-Tab, Return, Space, F6 and Escape work in the stock screens that take
 - Settings > Keyboard lists the web's commands (not its package commands), in its order, all on one page (`SETTINGS_ORDER` in
   `keymap.rs`), then a last group, "Only in this app", of the commands the web has not (copy, paste, the region keys,
   ...), so every command can be rebound there. The gate leaves that group's Tab stops out (`keyboardNativeOnly` in the
-  fixture) and expects them on native only.
+  fixture) and expects them on native only, at the end, as many as `keyboardNativeOnlyStops`. Reset all clears a native-only binding too, and the web's page clears the web's rule the same way.
 - Budget: a Tab press is one handler call and one describe. Release, 44 sessions: median 8.5 ms, worst 14 ms of
   script; Settings > Keyboard (261 stops: the web's 241 and the last group's 20) a median of 14 ms, worst 15 ms over 180 presses, with no script error. A 300-file Review misses the 16 ms target (about 20 ms median, 28 ms
   worst; `git_many_files_window` prints it and asserts 100 ms): the cost is the focus change on a rail row

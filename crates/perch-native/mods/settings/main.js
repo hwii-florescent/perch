@@ -92,7 +92,7 @@ function SearchBox({ value, onChange }) {
 }
 
 /** The most Keyboard rows a search draws: the results draw every section at once, and every row costs script time.
- * ponytail: the web lists every match; the page itself now draws all 113 rows (one section), but a search adds the other
+ * ponytail: the web lists every match; the page itself draws all 128 rows (11 groups), but a search adds the other
  * sections' rows to them, so it stays capped. */
 const KEYBOARD_RESULT_ROWS = 8;
 

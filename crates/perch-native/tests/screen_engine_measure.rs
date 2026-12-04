@@ -855,7 +855,7 @@ fn settings_keyboard_press(rig: &mut Rig) {
     press(rig, "tab");
     let report = focus_of(rig, "settings");
     let stops = report["order"].as_array().map_or(0, Vec::len);
-    assert!(stops > 200, "the Keyboard page has its stops: {stops}");
+    assert!(stops >= 255, "the Keyboard page has its stops: {stops}");
     let first = report["active"].clone();
     press(rig, "tab");
     assert_ne!(

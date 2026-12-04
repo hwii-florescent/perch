@@ -294,7 +294,7 @@ export const KEYBOARD_SCREENS = ["sidebar", "settings", "dialog", "confirm", "ta
  * the two documents (null for a missing one); `state` is the fixture's state: `keyboard: "none"` says it has no enabled
  * control (an empty list passes only then), `keyboardUnchecked` names why a state's order cannot be compared yet (shown in the
  * report, not failed). `keyboardNativeOnly` is a regular expression for the stops of controls only the native app has (Settings >
- * Keyboard's group of its own commands): they must all be in the native list, in one run, and none in the web's, and are left
+ * Keyboard's group of its own commands): they must be the last `keyboardNativeOnlyStops` stops of the native list, in one run, and none in the web's, and are left
  * out of the comparison. It is never waived through the accepted failures list.
  */
 export function compareTabOrder(label, web, native, state = {}) {
@@ -310,7 +310,8 @@ export function compareTabOrder(label, web, native, state = {}) {
     const at = b.flatMap((stop, i) => (own.test(stop) ? [i] : []));
     if (a.some((stop) => own.test(stop))) return fail("keyboardNativeOnly", a.filter((stop) => own.test(stop)).join(", "), "", "the web reference has a stop the fixture says only the native app has");
     if (!at.length) return fail("keyboardNativeOnly", "", "(none)", "the native list has none of the stops the fixture says only it has: remove keyboardNativeOnly");
-    if (at.some((i, k) => k && i !== at[k - 1] + 1)) return fail("keyboardNativeOnly", "", at.map((i) => b[i]).join(", "), "the native-only stops are not in one run");
+    if (at.some((i, k) => k && i !== at[k - 1] + 1) || at[at.length - 1] !== b.length - 1) return fail("keyboardNativeOnly", "", at.map((i) => b[i]).join(", "), "the native-only stops are not one run at the end of the native list");
+    if (at.length !== state.keyboardNativeOnlyStops) return fail("keyboardNativeOnly", String(state.keyboardNativeOnlyStops), String(at.length), "the native list has a different number of native-only stops than the fixture's keyboardNativeOnlyStops: a row is missing or new (update the fixture and Settings > Keyboard's last group together)");
     b = b.filter((stop) => !own.test(stop));
   }
   result.counts = { web: a.length, native: b.length, missing: 0, extra: 0 };
