@@ -22,19 +22,6 @@ test("the search engines, chat text sizes and scrollback range are the app's", a
   assert.deepEqual(props.SCROLLBACK, { min: +/MIN_SCROLLBACK = (\d+)/.exec(xterm)[1], max: +/MAX_SCROLLBACK = (\d+)/.exec(xterm)[1] });
 });
 
-test("the Keyboard page is cut into pages that keep every row and stay small enough to draw", async () => {
-  await loadSidebar();
-  const { keyboardPages, KEYBOARD_PAGE_ROWS } = await import(path.join(repo, "crates/perch-native/mods/react-runtime/settings-props.js"));
-  const rows = (n, id) => Array.from({ length: n }, (_, i) => ({ id: `${id}.${i}`, description: `Row ${i}`, keys: "", edited: false }));
-  const groups = [{ id: "a", title: "A", rows: rows(3, "a") }, { id: "b", title: "B", rows: rows(2 * KEYBOARD_PAGE_ROWS + 1, "b") }, { id: "c", title: "C", rows: [] }];
-  const pages = keyboardPages(groups);
-  assert.deepEqual(pages.map((p) => p.title), ["A", "B (1/3)", "B (2/3)", "B (3/3)", "C"]);
-  assert.equal(new Set(pages.map((p) => p.id)).size, pages.length, "a button each");
-  assert.ok(pages.every((p) => p.groups.length === 1 && p.groups[0].rows.length <= KEYBOARD_PAGE_ROWS));
-  assert.deepEqual(pages.flatMap((p) => p.groups[0].rows.map((r) => r.id)), groups.flatMap((g) => g.rows.map((r) => r.id)), "in order, none lost");
-});
-
-
 test("Settings > Bots asks for the list again when the core says a bot changed, and only then", async () => {
   const { runtime } = await loadSidebar();
   const { useBotsProps } = await import(path.join(repo, "crates/perch-native/mods/react-runtime/settings-props.js"));

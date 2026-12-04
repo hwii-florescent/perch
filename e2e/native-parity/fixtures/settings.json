@@ -138,7 +138,6 @@
     },
     {
       "id": "keyboard",
-      "keyboardUnchecked": "The native Keyboard page draws one group of bindings at a time with a disclosure per group and lists the native-only commands (the visual state is accepted for the same reason), so its stops are not the web's list.",
       "title": "Keyboard: the commands and their keys",
       "steps": [
         {

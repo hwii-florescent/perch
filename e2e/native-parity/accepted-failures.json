@@ -57,11 +57,11 @@
     },
     {
       "state": "settings/keyboard/dark",
-      "reason": "Known (docs/TESTING.md): Keyboard draws one group of bindings at a time; the engine cuts a script over its per-frame budget and 113 rows are over it."
+      "reason": "The whole page is drawn and its 241 Tab stops match the web's. What differs is the page's x: the web's classic scrollbar narrows the column by 6 px so its content sits 3 px left of native's, which has overlay scrollbars (247 of the 248 failed checks), and one row title (#14) is 417 px wide natively where the web's is 364 px."
     },
     {
       "state": "settings/keyboard/light",
-      "reason": "Known (docs/TESTING.md): Keyboard draws one group of bindings at a time; the engine cuts a script over its per-frame budget and 113 rows are over it."
+      "reason": "The whole page is drawn and its 241 Tab stops match the web's. What differs is the page's x: the web's classic scrollbar narrows the column by 6 px so its content sits 3 px left of native's, which has overlay scrollbars (247 of the 248 failed checks), and one row title (#14) is 417 px wide natively where the web's is 364 px."
     },
     {
       "state": "start/workspace-long-name/dark",
@@ -86,14 +86,6 @@
     {
       "state": "status/usage/light",
       "reason": "GPUI rounds each text run's width up to a whole pixel."
-    },
-    {
-      "state": "tabs/files-and-pages/dark",
-      "reason": "Needs the review and browser tabs in the strip."
-    },
-    {
-      "state": "tabs/files-and-pages/light",
-      "reason": "Needs the review and browser tabs in the strip."
     },
     {
       "state": "files/image/dark",

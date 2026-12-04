@@ -514,8 +514,7 @@ A Markdown file's Preview is drawn by the window's Markdown engine (`src/files/m
 
 Settings (`mods/settings`) is the web's page on the React runtime, saving through the core. Its parity states are
 `e2e/native-parity/fixtures/settings.json` (web side: `PARITY_SCREENS=settings npm run parity:web` in `e2e`). Known
-differences the gate reports: Keyboard draws one group of bindings at a time (the engine cuts a script that runs over its
-per-frame budget, and 113 rows do), and the long Notifications page drifts up to 3 px below the window's edge (the engine
+differences the gate reports: Keyboard sits 3 px right of the web's (its scrollbar is classic, the native one overlays), and the long Notifications page drifts up to 3 px below the window's edge (the engine
 sets line heights in half pixels). Permissions and Mods are a line each on where the app keeps them.
 
 The gate (`node e2e/native-parity/compare.mjs --web-dir e2e/artifacts-native-parity/web --native-dir
