@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Parity, window and budget tests"
-status: pending
+status: done
 priority: P2
 effort: "1.5-2d"
 dependencies: [1, 2, 3]
