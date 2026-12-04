@@ -305,6 +305,7 @@ export function compareTabOrder(label, web, native, state = {}) {
   result.counts = { web: a.length, native: b.length, missing: 0, extra: 0 };
   // A state whose order cannot be compared yet still needs both lists, and fails once they match: the mark is then stale.
   if (typeof state.keyboardUnchecked === "string" && state.keyboardUnchecked.trim()) {
+    if ([...a, ...b].some((stop) => /^\(.*\)$/.test(stop))) return fail("keyboardUnchecked", a.join(", "), b.join(", "), "a walk did not end where a screen's does (a marker stop): the unchecked mark does not excuse it");
     if (a.length === b.length && a.every((stop, i) => stop === b[i])) return fail("keyboardUnchecked", a.join(", "), b.join(", "), "the orders now match: remove keyboardUnchecked from the fixture state");
     result.pass = true;
     result.unchecked = state.keyboardUnchecked;

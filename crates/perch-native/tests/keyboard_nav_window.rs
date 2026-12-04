@@ -3,7 +3,8 @@
 //! browser page's. Every key goes through `dispatch_keystroke` on an offscreen window; nothing takes focus on a screen.
 //!
 //! Not covered here: the bots and Quickchat section headers, the folded section persisted in the sidebar's settings file,
-//! the recorder's refusal message and the value a Settings switch stores (the screen's own tests read those).
+//! the recorder's refusal message (the runtime and keymap tests read that) and the value a Settings switch stores (nothing
+//! reads it yet: Space is checked to press the switch and describe the screen again).
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use gpui::{

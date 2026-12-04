@@ -544,7 +544,12 @@ pub fn tab_order(
         settle(cx, window);
         // The keyboard left the screen (an in-flow one at its edge), or a modal one wrapped to its first stop.
         let (active, _) = focus_of(perch, key);
-        let Some(active) = active else { return stops };
+        let Some(active) = active else {
+            if !in_flow {
+                stops.push("(left a modal screen)".into());
+            }
+            return stops;
+        };
         if stops.first() == Some(&active) {
             return stops;
         }

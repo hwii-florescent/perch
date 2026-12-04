@@ -15,9 +15,9 @@
 //! (`chat_perch_ui_budget`), and so do twenty diagrams and formulas in one reply (`chat_diagram_budget`).
 //! `PERCH_MEASURE=chat` measures only that, `PERCH_MEASURE=chat-press` only the press.
 //!
-//! A Tab press through the sidebar's stops (`tab_press`): each press moves the focus, runs one describe and costs under 16 ms
-//! of script, from the key to the settled frame (`PERCH_MEASURE=tab` measures only that). The Review's is in
-//! `git_many_files_window.rs`.
+//! A Tab press through the sidebar's stops (`tab_press`): each press moves the focus and runs one describe; the 90th percentile
+//! costs under 16 ms of script and the worst under 32 ms, from the key to the settled frame (`PERCH_MEASURE=tab` measures only that).
+//! The Review's is in `git_many_files_window.rs`.
 
 use futures::channel::mpsc::unbounded;
 use gpui::{
@@ -776,7 +776,7 @@ fn focus_of(rig: &mut Rig, key: &str) -> Value {
 }
 
 /// Tab and Shift-Tab through the sidebar's stops (a screen of 44 sessions has about 140): each press moves the focus,
-/// runs one describe and stays under 16 ms of script (the keyboard is on the screen's own copy, so a press never
+/// runs one describe and stays, at the 90th percentile, under 16 ms of script (the worst under 32 ms) (the keyboard is on the screen's own copy, so a press never
 /// renders React again). The median and the worst are printed.
 fn tab_press(rig: &mut Rig) {
     let press = |rig: &mut Rig, spec: &str| {
