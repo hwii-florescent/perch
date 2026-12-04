@@ -818,7 +818,7 @@ fn press(rig: &mut Rig, spec: &str) {
     rig.draw_frame(false);
 }
 
-/// Tab and Shift-Tab through Settings > Keyboard, the page of every command (241 stops): each press costs, at the
+/// Tab and Shift-Tab through Settings > Keyboard, the page of every command (261 stops): each press costs, at the
 /// 90th percentile, under 16 ms of script (the worst under 32 ms), as the sidebar's does.
 fn settings_keyboard_press(rig: &mut Rig) {
     rig.ws(|ws, window, cx| {
@@ -893,7 +893,7 @@ fn settings_keyboard_press(rig: &mut Rig) {
     press(rig, "tab");
     let report = focus_of(rig, "settings");
     let stops = report["order"].as_array().map_or(0, Vec::len);
-    assert!(stops > 200, "the Keyboard page has its stops: {stops}");
+    assert!(stops >= 255, "the Keyboard page has its stops: {stops}");
     let first = report["active"].clone();
     press(rig, "tab");
     assert_ne!(

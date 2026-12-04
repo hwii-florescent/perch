@@ -211,6 +211,17 @@ fn shot(rig: &mut Rig, name: &str) {
         .expect("the picture is written");
 }
 
+/// Shift-Tab back to `id`: the last stops of a screen are a wrap away from its first.
+fn shift_tab_to(rig: &mut Rig, key: &str, id: &str) {
+    for _ in 0..80 {
+        if focus_of(rig, key)["active"] == id {
+            return;
+        }
+        assert!(rig.press("shift-tab"));
+    }
+    panic!("Shift-Tab never reached {id}: {}", focus_of(rig, key));
+}
+
 /// Presses Tab until the ring is over `id` (fails after 60).
 fn tab_to(rig: &mut Rig, key: &str, id: &str) {
     for _ in 0..60 {
@@ -400,11 +411,11 @@ fn recorder(rig: &mut Rig) {
     tab_to(rig, "settings", "settings-nav-keyboard");
     assert!(rig.press("enter"));
     tab_to(rig, "settings", "keybinding-global.navigator");
-    // The page draws every command at once: the web's 241 stops, 14 of them Settings' own.
+    // The page draws every command at once: the web's 241 stops and the 20 of the last group, 14 of them Settings' own.
     let stops = focus_of(rig, "settings")["order"]
         .as_array()
         .map_or(0, Vec::len);
-    assert!(stops > 200, "the Keyboard page has all its stops: {stops}");
+    assert!(stops >= 255, "the Keyboard page has all its stops: {stops}");
     assert!(rig.press("enter"), "Enter starts recording");
     // A plain key is no global command's chord: the recorder refuses it, the focus stays on the field, and it still records.
     assert!(rig.press("tab"));
@@ -420,6 +431,27 @@ fn recorder(rig: &mut Rig) {
         focus_of(rig, "settings")["active"],
         "keybinding-global.navigator",
         "the chord ended the recording"
+    );
+    // The commands only this app has are the page's last group: F6's own command takes a new key there, and F6 (the window's key
+    // for the next part) is a key another row records. A plain key is refused while recording, so a Tab that moves the focus
+    // shows the recording ended.
+    shift_tab_to(rig, "settings", "keybinding-focus.region.next");
+    assert!(rig.press("enter"), "Enter starts recording");
+    assert!(rig.press("f7"));
+    assert!(rig.press("tab"));
+    assert_ne!(
+        focus_of(rig, "settings")["active"],
+        "keybinding-focus.region.next",
+        "F7 ended the recording"
+    );
+    tab_to(rig, "settings", "keybinding-global.help");
+    assert!(rig.press("enter"), "Enter starts recording");
+    assert!(rig.press("f6"));
+    assert!(rig.press("tab"));
+    assert_ne!(
+        focus_of(rig, "settings")["active"],
+        "keybinding-global.help",
+        "F6 was recorded, not taken by the window"
     );
     assert!(rig.press("escape"));
     rig.draw();

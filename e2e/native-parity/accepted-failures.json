@@ -57,11 +57,11 @@
     },
     {
       "state": "settings/keyboard/dark",
-      "reason": "The whole page is drawn and its 241 Tab stops equal the web's. Native's column sits 3 px right of the web's in 247 of the 248 failed checks (cause not found: the web's General page, also taller than the window, is at the native x), and one row title differs: native's New session title says to pick a computer first (417 px against 364 px)."
+      "reason": "The whole page is drawn and its 241 Tab stops equal the web's. Native's column sits 3 px right of the web's in 247 of the failed checks (cause not found: the web's General page, also taller than the window, is at the native x), and the native page ends with a group of the 15 commands only this app has (32 extra elements; its Tab stops are left out of the comparison by `keyboardNativeOnly` in the fixture)."
     },
     {
       "state": "settings/keyboard/light",
-      "reason": "The whole page is drawn and its 241 Tab stops equal the web's. Native's column sits 3 px right of the web's in 247 of the 248 failed checks (cause not found: the web's General page, also taller than the window, is at the native x), and one row title differs: native's New session title says to pick a computer first (417 px against 364 px)."
+      "reason": "The whole page is drawn and its 241 Tab stops equal the web's. Native's column sits 3 px right of the web's in 247 of the failed checks (cause not found: the web's General page, also taller than the window, is at the native x), and the native page ends with a group of the 15 commands only this app has (32 extra elements; its Tab stops are left out of the comparison by `keyboardNativeOnly` in the fixture)."
     },
     {
       "state": "start/workspace-long-name/dark",
