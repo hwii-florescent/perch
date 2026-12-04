@@ -9,19 +9,16 @@ use gpui::{
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_core::protocol::ServerMessage;
-use perch_native::client::{Command, Update};
-use perch_native::mods::{self, WindowMods, POLL};
+use perch_native::client::Command;
+use perch_native::mods::{self, POLL};
 use perch_native::sidebar::State;
-use perch_native::tabs::Node;
 use perch_native::ui::Workspace;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 const WIDTH: f32 = 1200.;
 const HEIGHT: f32 = 800.;
-const MAC: bool = cfg!(target_os = "macos");
 
 fn message(value: Value) -> ServerMessage {
     serde_json::from_value(value).unwrap()
@@ -102,10 +99,6 @@ impl Rig {
         probe::records().into_values().collect()
     }
 
-    fn drawn(&mut self, name: &str) -> bool {
-        self.draw().iter().any(|r| r.name == name)
-    }
-
     /// A key through the window's dispatch; true when the window took it.
     fn press(&mut self, spec: &str) -> bool {
         let keystroke = Keystroke::parse_with_os(spec, gpui::OperatingSystem::Mac).unwrap();
@@ -118,15 +111,6 @@ impl Rig {
         self.cx.run_until_parked();
         self.draw();
         taken
-    }
-
-    fn leader(&mut self, follow_up: &str) {
-        assert!(self.press("ctrl-space"));
-        assert!(self.press(follow_up), "the leader took {follow_up}");
-    }
-
-    fn active(&mut self) -> Option<String> {
-        self.ws(|ws, _, _| ws.tabs().active().map(str::to_string))
     }
 
     fn open(&mut self, id: &str) {
@@ -146,14 +130,6 @@ impl Rig {
                 .focus_handle(cx)
                 .is_focused(window)
         })
-    }
-
-    /// The shares of the split on screen.
-    fn sizes(&mut self) -> Vec<f32> {
-        match self.ws(|ws, _, _| ws.tabs().visible()) {
-            Some(Node::Split { sizes, .. }) => sizes,
-            other => panic!("not a split: {other:?}"),
-        }
     }
 
     fn asked(&mut self) -> Vec<Command> {
@@ -196,34 +172,6 @@ fn focus_of(rig: &mut Rig, key: &str) -> Value {
 /// The key of the screen that holds the keyboard.
 fn holder(rig: &mut Rig) -> Option<String> {
     rig.ws(|ws, _, _| ws.keyboard_holder().map(str::to_string))
-}
-
-/// Runs window command `name`, as a key or the palette would.
-fn command(rig: &mut Rig, name: &str, args: Value) -> Result<(), String> {
-    rig.ws(|ws, window, cx| ws.run_command(name, Some(&args), window, cx))
-}
-
-/// One frame, as `draw` runs three.
-fn frame(rig: &mut Rig) {
-    rig.cx.advance_clock(POLL);
-    rig.cx.run_until_parked();
-    rig.cx
-        .update_window(rig.window.into(), |_, window: &mut Window, cx| {
-            window.refresh();
-            let _ = window.draw(cx);
-        })
-        .unwrap();
-}
-
-/// Whether a request for a screen's keyboard is on its way.
-fn on_its_way(rig: &mut Rig) -> bool {
-    rig.cx.update(|cx| {
-        mods::screens::mods(cx)
-            .expect("mods are running")
-            .1
-            .transfer()
-            .is_some()
-    })
 }
 
 /// The probe record named `name`, or the one named `<something>:<name>` (a test id under a table name).
@@ -303,23 +251,12 @@ fn click(rig: &mut Rig, name: &str) {
     }
 }
 
-/// The accent colour of the window's theme, as the ring is drawn.
-fn accent(rig: &mut Rig) -> gpui::Hsla {
-    let theme = rig
-        .cx
-        .update(|cx| mods::screens::mods(cx).expect("mods are running").1.theme());
-    gpui::Rgba::try_from(theme.token("accent").expect("an accent token"))
-        .unwrap()
-        .into()
-}
-
 /// Tab reaches a section header and its ring is drawn over exactly its box, in the accent colour, one ring at a time; Enter
 /// and Space fold and unfold it, and a press on it takes the ring away and folds it all the same.
 fn sidebar_rings(rig: &mut Rig) {
     rig.open("alpha");
     assert!(rig.press("f6") && rig.press("f6"));
     assert_eq!(holder(rig).as_deref(), Some("sidebar"));
-    println!("report {}", focus_of(rig, "sidebar"));
     let theme = rig
         .cx
         .update(|cx| mods::screens::mods(cx).expect("mods are running").1.theme());
