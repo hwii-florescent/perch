@@ -210,6 +210,15 @@ export function report(results, verdict = judge(results, new Map())) {
   const failed = results.filter((r) => !r.pass);
   const accepted = failed.length - verdict.unlisted.length;
   out.push(`# Native parity: ${verdict.ok ? "PASS" : "FAIL"} (${results.length - failed.length} of ${results.length} states pass, ${accepted} failing accepted, ${verdict.unlisted.length} failing not accepted, ${verdict.nowPassing.length} accepted but now passing)`, "");
+  const keyboard = results.filter((r) => r.keyboard);
+  if (keyboard.length) {
+    const failing = keyboard.filter((r) => !r.pass);
+    const unchecked = keyboard.filter((r) => r.unchecked);
+    const compared = keyboard.length - unchecked.length;
+    out.push(`Keyboard (Tab order, compared separately from the visual states): ${compared - failing.length} of ${compared} compared pass, ${unchecked.length} not compared${failing.length ? `; failing: ${failing.map((r) => r.label).join(", ")}` : ""}.`, "");
+    if (unchecked.length) out.push(`Keyboard states not compared, with their reasons: ${unchecked.map((r) => `${r.label} (${r.unchecked})`).join("; ")}.`, "");
+  }
+  if (verdict.differences?.length) out.push("Accepted differences from the web (by design, not failures):", "", ...verdict.differences.map((d) => `- ${d.what}: ${d.reason}`), "");
   const noReference = results.filter((r) => r.noReference).map((r) => r.label);
   if (noReference.length) out.push(`No web reference (in the state list, never compared; regenerate the references): ${noReference.join(", ")}.`, "");
   if (verdict.unlisted.length) out.push(`Failing and not accepted: ${verdict.unlisted.join(", ")}.`, "");
@@ -252,6 +261,15 @@ export function expectedStates(fixturesDir, screens) {
   return out;
 }
 
+/** Differences from the web that are by design and not failures, from `{ "differences": [{ "what": "...", "reason": "..." }] }`. */
+export function loadDifferences(file) {
+  const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  return (doc.differences ?? []).map((d) => {
+    if (typeof d.what !== "string" || typeof d.reason !== "string" || !d.what.trim() || !d.reason.trim()) throw new Error(`${file}: every difference needs what and a reason`);
+    return d;
+  });
+}
+
 const DEFAULT_ACCEPTED = path.join(path.dirname(fileURLToPath(import.meta.url)), "accepted-failures.json");
 
 /** Accepted failures by label, from `{ "accepted": [{ "state": "screen/state/theme", "reason": "..." }] }`. */
@@ -260,15 +278,55 @@ export function loadAccepted(file) {
   const out = new Map();
   for (const entry of doc.accepted ?? []) {
     if (typeof entry.state !== "string" || typeof entry.reason !== "string" || !entry.reason.trim()) throw new Error(`${file}: every entry needs a state and a reason`);
+    if (entry.state.endsWith("/keyboard")) throw new Error(`${file}: ${entry.state} cannot be accepted: a keyboard result is never waived`);
     if (out.has(entry.state)) throw new Error(`${file}: ${entry.state} is listed twice`);
     out.set(entry.state, entry.reason);
   }
   return out;
 }
 
-/** The exit verdict: failing states not on the list, and listed states compared in this run that now pass. */
+/** The screens whose Tab order is compared, in the light theme (`web-reference.spec.ts` `TAB_SCREENS`, `parity.rs` `TAB_SCREENS`). */
+export const KEYBOARD_SCREENS = ["sidebar", "settings", "dialog", "confirm", "tabs", "pane-header", "status"];
+
+/**
+ * The keyboard result of one state: the stops Option-Tab reaches on the web (WebKit) and the stops Tab reaches natively,
+ * each by key (`data-testid`, else the parity name, else `<tag>:<label>`), must be the same list. `web` and `native` are
+ * the two documents (null for a missing one); `state` is the fixture's state: `keyboard: "none"` says it has no enabled
+ * control (an empty list passes only then), `keyboardUnchecked` names why a state's order cannot be compared yet (shown in the
+ * report, not failed). It is never waived through the accepted failures list.
+ */
+export function compareTabOrder(label, web, native, state = {}) {
+  const result = { label: `${label}/keyboard`, keyboard: true, pass: false, failures: [], widths: [], info: { textDiffs: [], colourDiffs: 0, fontDiffs: 0 }, counts: { web: 0, native: 0, missing: 0, extra: 0 }, pixels: null, pixelNote: "" };
+  const fail = (check, webValue, nativeValue, detail) => { result.failures.push({ id: "tab order", check, web: webValue, native: nativeValue, detail }); return result; };
+  if (!web || !Array.isArray(web.tabOrder)) return fail("web tab order", "missing", "", "the web reference has no tabOrder: regenerate the references");
+  if (!native) return fail("native tab order", "", "missing", "the native capture is missing or unreadable");
+  if (!Array.isArray(native.tabOrder)) return fail("native tab order", "", "missing", "the native capture has no tabOrder");
+  const [a, b] = [web.tabOrder, native.tabOrder];
+  result.counts = { web: a.length, native: b.length, missing: 0, extra: 0 };
+  // A state whose order cannot be compared yet still needs both lists, and fails once they match: the mark is then stale.
+  if (typeof state.keyboardUnchecked === "string" && state.keyboardUnchecked.trim()) {
+    if ([...a, ...b].some((stop) => /^\(.*\)$/.test(stop))) return fail("keyboardUnchecked", a.join(", "), b.join(", "), "a walk did not end where a screen's does (a marker stop): the unchecked mark does not excuse it");
+    if (a.length === b.length && a.every((stop, i) => stop === b[i])) return fail("keyboardUnchecked", a.join(", "), b.join(", "), "the orders now match: remove keyboardUnchecked from the fixture state");
+    result.pass = true;
+    result.unchecked = state.keyboardUnchecked;
+    return result;
+  }
+  const none = state.keyboard === "none";
+  if (none) {
+    if (a.length || b.length) return fail("no stops", a.join(", "), b.join(", "), "the state is marked as having no enabled control, yet a side has a stop");
+    result.pass = true;
+    return result;
+  }
+  if (!a.length || !b.length) return fail("stops", a.join(", ") || "(none)", b.join(", ") || "(none)", "an empty tab order passes only for a state marked \"keyboard\": \"none\"");
+  let at = 0;
+  while (at < a.length && at < b.length && a[at] === b[at]) at++;
+  if (at === a.length && at === b.length) { result.pass = true; return result; }
+  return fail("order", `${a[at] ?? "(end)"}`, `${b[at] ?? "(end)"}`, `first difference at stop ${at}; web: ${a.join(", ")}; native: ${b.join(", ")}`);
+}
+
+/** The exit verdict: failing states not on the list, and listed states compared in this run that now pass. A keyboard result is never listed. */
 export function judge(results, accepted) {
-  const unlisted = results.filter((r) => !r.pass && (r.noReference || !accepted.has(r.label))).map((r) => r.label);
+  const unlisted = results.filter((r) => !r.pass && (r.noReference || r.keyboard || !accepted.has(r.label))).map((r) => r.label);
   const nowPassing = results.filter((r) => r.pass && accepted.has(r.label)).map((r) => r.label);
   return { ok: unlisted.length === 0 && nowPassing.length === 0, unlisted, nowPassing, accepted };
 }
@@ -314,11 +372,25 @@ export function main(argv) {
       return { label: job.label.replace(/^([^.]+)\.(.+)\.(dark|light)$/, "$1/$2/$3"), pass: false, failures: [{ id: "document", check: "readable", web: job.webJson, native: job.nativeJson, detail: error.message }], widths: [], info: { textDiffs: [], colourDiffs: 0, fontDiffs: 0 }, counts: { web: 0, native: 0, missing: 0, extra: 0 }, pixels: null, pixelNote: "" };
     }
   });
+  // The Tab order of each state of the keyboard screens, in the light theme, against the same state's native capture.
+  if (args["web-dir"] && args["native-dir"]) {
+    const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+    for (const screen of args.screens?.split(",") ?? process.env.PARITY_SCREENS?.split(",") ?? KEYBOARD_SCREENS) {
+      if (!KEYBOARD_SCREENS.includes(screen)) continue;
+      const fixture = read(path.join(args.fixtures ?? path.join(HERE, "fixtures"), `${screen}.json`));
+      for (const state of fixture?.states ?? []) {
+        const file = `${screen}.${state.id}.light.json`;
+        if (!fs.existsSync(path.join(args["web-dir"], file))) continue;
+        results.push(compareTabOrder(`${screen}/${state.id}`, read(path.join(args["web-dir"], file)), read(path.join(args["native-dir"], file)), state));
+      }
+    }
+  }
   for (const label of missing) {
     const [screen, state, theme] = [label.split(".")[0], label.split(".").slice(1, -1).join("."), label.split(".").at(-1)];
     results.push({ label: `${screen}/${state}/${theme}`, pass: false, noReference: true, failures: [{ id: "document", check: "web reference", web: path.join(args["web-dir"], `${label}.json`), native: "", detail: "the state is in the state list but has no web reference: regenerate the references (npm run parity:web in e2e) rather than copying an older set" }], widths: [], info: { textDiffs: [], colourDiffs: 0, fontDiffs: 0 }, counts: { web: 0, native: 0, missing: 0, extra: 0 }, pixels: null, pixelNote: "" });
   }
   const verdict = judge(results, accepted);
+  try { verdict.differences = args.accepted || fs.existsSync(DEFAULT_ACCEPTED) ? loadDifferences(args.accepted ?? DEFAULT_ACCEPTED) : []; } catch (error) { console.error(error.message); return 2; }
   console.log(report(results, verdict));
   return verdict.ok ? 0 : 1;
 }

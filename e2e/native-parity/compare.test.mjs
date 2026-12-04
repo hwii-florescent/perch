@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { compareDocs, pixelDiff } from "./compare.mjs";
+import { compareDocs, compareTabOrder, judge, loadAccepted, pixelDiff } from "./compare.mjs";
 import { decodePng, encodePng } from "./png.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -261,4 +261,39 @@ test("with --web-dir, a state of the state list that has no web reference fails,
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+test("the Tab order of a state: the same list passes, a different one fails with the first difference, a missing field or capture fails", () => {
+  const web = { tabOrder: ["a", "b", "c"] };
+  assert.equal(compareTabOrder("demo/one", web, { tabOrder: ["a", "b", "c"] }).pass, true);
+  const differing = compareTabOrder("demo/one", web, { tabOrder: ["a", "c", "b"] });
+  assert.equal(differing.pass, false);
+  assert.equal(differing.label, "demo/one/keyboard");
+  assert.match(differing.failures[0].detail, /first difference at stop 1/);
+  assert.equal(compareTabOrder("demo/one", web, { tabOrder: ["a", "b"] }).pass, false, "a stop fewer");
+  assert.equal(compareTabOrder("demo/one", web, {}).pass, false, "no tabOrder natively");
+  assert.equal(compareTabOrder("demo/one", web, null).pass, false, "no native capture");
+  assert.equal(compareTabOrder("demo/one", {}, { tabOrder: [] }).pass, false, "no tabOrder on the web");
+});
+
+test("an empty Tab order passes only for a state marked keyboard none; an unchecked state is reported, not failed", () => {
+  assert.equal(compareTabOrder("demo/busy", { tabOrder: [] }, { tabOrder: [] }, { keyboard: "none" }).pass, true);
+  assert.equal(compareTabOrder("demo/busy", { tabOrder: [] }, { tabOrder: [] }).pass, false, "empty and not marked");
+  assert.equal(compareTabOrder("demo/busy", { tabOrder: [] }, { tabOrder: ["x"] }, { keyboard: "none" }).pass, false, "marked but a side has a stop");
+  const unchecked = compareTabOrder("demo/long", { tabOrder: ["a"] }, { tabOrder: ["b"] }, { keyboardUnchecked: "different data" });
+  assert.equal(unchecked.pass, true);
+  assert.equal(unchecked.unchecked, "different data");
+  assert.equal(compareTabOrder("demo/long", { tabOrder: ["a"] }, null, { keyboardUnchecked: "x" }).pass, false, "unchecked still needs the native capture");
+  assert.equal(compareTabOrder("demo/long", {}, { tabOrder: ["a"] }, { keyboardUnchecked: "x" }).pass, false, "unchecked still needs the web list");
+  const stale = compareTabOrder("demo/long", { tabOrder: ["a"] }, { tabOrder: ["a"] }, { keyboardUnchecked: "x" });
+  assert.equal(compareTabOrder("demo/long", { tabOrder: ["a"] }, { tabOrder: ["b", "(no end within the cap)"] }, { keyboardUnchecked: "x" }).pass, false, "a walk without an end is not excused");
+  assert.equal(stale.pass, false, "the orders match, so the mark is stale");
+  assert.match(stale.failures[0].detail, /remove keyboardUnchecked/);
+});
+
+test("a keyboard result is never waived: judge fails it and the accepted list refuses it", () => {
+  const failing = compareTabOrder("demo/one", { tabOrder: ["a"] }, { tabOrder: ["b"] });
+  assert.deepEqual(judge([failing], new Map([[failing.label, "x"]])).unlisted, [failing.label]);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "accepted-")), "a.json");
+  fs.writeFileSync(file, JSON.stringify({ accepted: [{ state: "demo/one/keyboard", reason: "later" }] }));
+  assert.throws(() => loadAccepted(file), /never waived/);
 });

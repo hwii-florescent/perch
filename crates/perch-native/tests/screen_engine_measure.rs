@@ -14,6 +14,10 @@
 //! The largest `perch-ui` blocks (a 200 by 20 table; 200 tiles, steps and bars) draw within the same 50 ms
 //! (`chat_perch_ui_budget`), and so do twenty diagrams and formulas in one reply (`chat_diagram_budget`).
 //! `PERCH_MEASURE=chat` measures only that, `PERCH_MEASURE=chat-press` only the press.
+//!
+//! A Tab press through the sidebar's stops (`tab_press`): each press moves the focus and runs one describe; the 90th percentile
+//! costs under 16 ms of script and the worst under 32 ms, from the key to the settled frame (`PERCH_MEASURE=tab` measures only that).
+//! The Review's is in `git_many_files_window.rs`.
 
 use futures::channel::mpsc::unbounded;
 use gpui::{
@@ -760,6 +764,98 @@ fn wheel_bursts(rig: &mut Rig) {
     );
 }
 
+/// The latest focus report of screen `key` (`{ active, order, describes }`).
+fn focus_of(rig: &mut Rig, key: &str) -> Value {
+    rig.cx.update(|cx| {
+        mods::screens::mods(cx)
+            .expect("mods are running")
+            .1
+            .focus_report(key)
+            .unwrap_or(Value::Null)
+    })
+}
+
+/// Tab and Shift-Tab through the sidebar's stops (a screen of 44 sessions has about 140): each press moves the focus,
+/// runs one describe and stays, at the 90th percentile, under 16 ms of script (the worst under 32 ms) (the keyboard is on the screen's own copy, so a press never
+/// renders React again). The median and the worst are printed.
+fn tab_press(rig: &mut Rig) {
+    let press = |rig: &mut Rig, spec: &str| {
+        let keystroke = gpui::Keystroke::parse_with_os(spec, gpui::OperatingSystem::Mac).unwrap();
+        rig.cx
+            .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_keystroke(keystroke, cx)
+            })
+            .unwrap();
+        rig.cx.advance_clock(POLL);
+        rig.cx.run_until_parked();
+        rig.draw_frame(false);
+    };
+    // F6 walks the parts of the window until the sidebar has the keyboard.
+    for _ in 0..4 {
+        if rig.ws(|ws, _, _| ws.keyboard_holder() == Some("sidebar")) {
+            break;
+        }
+        press(rig, "f6");
+    }
+    // As shipped (no parity names, no focus report): the script every press costs, and the keyboard staying on the sidebar.
+    let presses = 30;
+    let mut times = vec![];
+    for spec in ["tab", "shift-tab"] {
+        for _ in 0..presses {
+            let metrics = rig.metrics();
+            press(rig, spec);
+            times.push(rig.metrics().since(&metrics).script_time());
+            assert_eq!(
+                rig.ws(|ws, _, _| ws.keyboard_holder().map(str::to_string))
+                    .as_deref(),
+                Some("sidebar")
+            );
+        }
+    }
+    times.sort();
+    let (median, worst) = (times[times.len() / 2], *times.last().unwrap());
+    println!(
+        "tab press ({} presses): median {}, worst {}",
+        times.len(),
+        ms(median),
+        ms(worst)
+    );
+    // The 90th percentile is held to the budget and the worst to twice it: a press that shares the machine with a build can
+    // cross the budget alone without the code having changed.
+    let p90 = times[times.len() * 9 / 10];
+    assert!(
+        p90 <= Duration::from_millis(16) && worst <= Duration::from_millis(32),
+        "Tab presses took {} (90th percentile) and {} (worst) of script (budget 16 ms, worst 32 ms)",
+        ms(p90),
+        ms(worst)
+    );
+    // With the focus report on: the sidebar has about 140 stops, every press moves the focus and runs one describe.
+    let named = probe::named();
+    probe::set_named(true);
+    press(rig, "tab");
+    rig.cx.advance_clock(POLL);
+    rig.cx.run_until_parked();
+    let stops = focus_of(rig, "sidebar")["order"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert!(stops > 40, "the sidebar has stops: {stops}");
+    for spec in ["tab", "shift-tab"] {
+        for _ in 0..10 {
+            let before = focus_of(rig, "sidebar");
+            press(rig, spec);
+            let after = focus_of(rig, "sidebar");
+            assert_ne!(before["active"], after["active"], "{spec} moves the focus");
+            assert_eq!(
+                after["describes"].as_u64().unwrap() - before["describes"].as_u64().unwrap(),
+                1,
+                "{spec} runs one describe"
+            );
+        }
+    }
+    println!("tab press: {stops} stops, each press moves the focus and runs one describe");
+    probe::set_named(named);
+}
+
 fn rss_mb() -> f64 {
     let out = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
@@ -848,6 +944,12 @@ fn main() {
     if std::env::var("PERCH_MEASURE").as_deref() == Ok("chat-press") {
         chat_open(&mut rig, sessions);
         chat_press(&mut rig);
+        let _ = std::fs::remove_dir_all(&scratch);
+        return;
+    }
+    // `PERCH_MEASURE=tab`: only the Tab press (`tab_press`).
+    if std::env::var("PERCH_MEASURE").as_deref() == Ok("tab") {
+        tab_press(&mut rig);
         let _ = std::fs::remove_dir_all(&scratch);
         return;
     }
@@ -954,6 +1056,7 @@ fn main() {
         ms(spent.script_render_time() / 10),
         ms(spent.materialize_time() / 10)
     );
+    tab_press(&mut rig);
     rig.ws(|ws, window, cx| ws.run_command("global.settings", None, window, cx))
         .unwrap();
     let t = Instant::now();

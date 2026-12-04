@@ -421,3 +421,16 @@ test("Escape that closed something without preventing the key is taken: the keyb
     assert.equal(handle.key({ key: "Escape" }), "escape", "with nothing left to close, it leaves");
   } finally { handle.unmount(); }
 });
+test("focus() on a disabled control does nothing, as in a browser", async () => {
+  const { createElement: h } = await import("react");
+  const { runtime } = await loadSidebar();
+  const perch = { isMac: true, renders: 0, render() { perch.renders++; }, error: (e) => { throw e; } };
+  const handle = runtime.mount(perch, () => h("div", null, h("button", { "data-testid": "busy", disabled: true }, "busy"), h("button", { "data-testid": "ok" }, "ok")), { container: { width: 300, height: 300 }, tabs: "wrap" });
+  await settle();
+  try {
+    handle.document.focus(el(handle, "busy"));
+    assert.notEqual(active(handle), "busy", "a disabled button takes no focus");
+    tab(handle);
+    assert.equal(active(handle), "ok");
+  } finally { handle.unmount(); }
+});

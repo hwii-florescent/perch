@@ -412,6 +412,18 @@ fn the_screen(rig: &mut Rig) {
         .cx
         .update(|cx| editors.state(&key0).unwrap().read(cx).value().to_string());
     assert!(value.ends_with("xy  "), "Tab indents: {value:?}");
+    // The editor kept the keyboard: no stock screen took the Tab, and no focus ring is drawn on the screen around it.
+    let state = editors.state(&key0).unwrap();
+    assert!(
+        rig.win(|window, cx| state.read(cx).focus_handle(cx).is_focused(window)),
+        "the editor still has the keyboard after Tab"
+    );
+    assert!(
+        !rig.step()
+            .iter()
+            .any(|r| r.name.starts_with("~focus-ring:")),
+        "Tab in the editor draws no focus ring"
+    );
     println!("ok: Tab indents inside the editor");
 
     // The editor's shortcuts: save, find (and find next only while it is open), Escape closes Find, go to line.
