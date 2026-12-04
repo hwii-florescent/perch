@@ -119,13 +119,13 @@ Tab, Shift-Tab, Return, Space, F6 and Escape work in the stock screens that take
   (`renderer.mjs` `key`: the runtime's default actions); a screen changes them only with its own `preventDefault`.
 - A key's focus shows the web's `:focus-visible` ring (2px accent outline); a click shows none and hides one. A click
   never moves the keyboard to a button, so typing stays in the terminal.
-- F6 and Shift-F6 (`focus.region.next` and `.prev`, rebindable only in the `keybindings` of the settings file, since the page does not list them) move the keyboard between the
+- F6 and Shift-F6 (`focus.region.next` and `.prev`, rebindable only in `keys.json`, e.g. `{"global": {"f7": "focus.region.next"}}`, since the page does not list them) move the keyboard between the
   parts of the window: sidebar, tab strip, pane header, content, drawer, status bar. Tab past an in-flow screen's last
   control continues into the next part. Modal screens (Settings, dialogs, menus) wrap inside themselves, which the
   web's confirm does not (an accepted difference). Escape with nothing to cancel gives the keyboard to the active pane.
 - A terminal, the editor and a browser page that hold the keyboard keep Tab. The window's own shortcuts run first.
 - Settings > Keyboard lists the web's commands (not its package commands), in its order, all on one page; a command only this client has
-  (copy, paste, the region keys, ...) is bound in the `keybindings` of the settings file, not on the page
+  (copy, paste, the region keys, ...) is bound in `keys.json` (or the core's `keybindings` setting), not on the page
   (`SETTINGS_ORDER` in `keymap.rs`).
 - Budget: a Tab press is one handler call and one describe. Release, 44 sessions: median 8.5 ms, worst 14 ms of
   script; Settings > Keyboard (241 stops, 14 of them the section list) 12 ms over 180 presses, with no script error. A 300-file Review misses the 16 ms target (about 20 ms median, 28 ms

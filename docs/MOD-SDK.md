@@ -490,8 +490,8 @@ for actions.
   peek away and refuses when there is none. None of them starts, stops or
   restarts a process.
 - Keyboard in the native window: a React screen gets Tab and Shift-Tab in the DOM's order (`tabIndex`, disabled and
-  hidden controls skipped), the `:focus-visible` ring after a key, and Return or Space as a click on a button (a link and a summary for Return), with no code of its own; `preventDefault` on the key event keeps a key for the screen. The keys `F6` and
-  `Shift-F6` (`focus.region.next`, `focus.region.prev`, rebound only in the settings file's `keybindings`) move the keyboard between the window's parts
+  hidden controls skipped), the `:focus-visible` ring after a key, and Return (button, link, summary) or Space (button, summary, `role=button`) as a click, and Space ticking a check box or radio, with no code of its own; `preventDefault` on the key event keeps a key for the screen. The keys `F6` and
+  `Shift-F6` (`focus.region.next`, `focus.region.prev`, rebound only in `keys.json`) move the keyboard between the window's parts
   and Escape gives it back to the pane; a modal screen wraps Tab inside itself.
 
 Legacy single-file mods get layout content in their floating surfaces:

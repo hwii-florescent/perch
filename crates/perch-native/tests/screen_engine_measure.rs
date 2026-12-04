@@ -838,6 +838,34 @@ fn settings_keyboard_press(rig: &mut Rig) {
     );
     press(rig, "escape");
     rig.settle();
+    // Opened again with the focus report on (names are fixed when a screen mounts): the page has its stops, and a press
+    // moves the focus.
+    let named = probe::named();
+    probe::set_named(true);
+    rig.ws(|ws, window, cx| {
+        ws.run_command(
+            "global.settings",
+            Some(&json!({ "page": "keyboard" })),
+            window,
+            cx,
+        )
+    })
+    .unwrap();
+    rig.settle();
+    press(rig, "tab");
+    let report = focus_of(rig, "settings");
+    let stops = report["order"].as_array().map_or(0, Vec::len);
+    assert!(stops > 200, "the Keyboard page has its stops: {stops}");
+    let first = report["active"].clone();
+    press(rig, "tab");
+    assert_ne!(
+        focus_of(rig, "settings")["active"],
+        first,
+        "a press moves the focus"
+    );
+    press(rig, "escape");
+    rig.settle();
+    probe::set_named(named);
 }
 
 /// Tab and Shift-Tab through the sidebar's stops (a screen of 44 sessions has about 140): each press moves the focus,

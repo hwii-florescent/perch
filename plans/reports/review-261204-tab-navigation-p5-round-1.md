@@ -1,4 +1,3 @@
-Warning: Code Mode (experimental) isn't available: claude -p and Agent SDK apps get it only when CLAUDE_CODE_EXPERIMENTAL_CODE_MODE is in the env block of --settings (the SDK's settings option). Starting with the ordinary tools.
 **VERDICT: REQUEST_CHANGES.** The Tab-order work holds up: the gate fix is safe and the parity numbers reproduce. The blocker is that taking the 15 native-only commands off Settings > Keyboard contradicts a decision the owner approved and loses behaviour people need, and the docs now disagree with each other about it. I changed no repository files; the findings are also saved in the session's plan file.
 
 **What checks out**

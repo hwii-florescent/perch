@@ -6,7 +6,7 @@ Date: 2026-12-04. Branch build-keyboard-navigation-for-native-screens, main merg
 Phase 4's three open items are closed and the docs record the contract. The native tab strip and Settings > Keyboard give the web's Tab order, with no waiver left: keyboard 54 of 54 states compared and passing, `keyboardUnchecked` removed from both fixtures. The Review's 16 ms miss has a proven cause (below); it is not fixed.
 
 ## Commits (since the phase 4 report)
-8a7c3948 (two-pass Review measure), 63cfdeb6 (the strip's review and browser tabs in the capture), 7332b640 (Settings > Keyboard in the web's order, the gate's run-busy marker fix), then the docs commit.
+8a7c3948 (two-pass Review measure), 63cfdeb6 (the strip's review and browser tabs in the capture), 7332b640 (Settings > Keyboard in the web's order, the gate's run-busy marker fix), 4732f1c4 (docs), 3344bd49 (Reset all counts only the page's rows, the page's tests), then the review fixes.
 
 ## 1. Tab press in a 300-file Review: proven cause, not fixed
 - There is no release-only slowdown. The 12 ms debug figure of phase 4 came from presses in a cheap state; at the same code a debug build takes a median of 26 ms and a worst of 36 ms, and release takes a median of 21-22 ms and a worst of 28 ms with parity names off (about 38 ms with names on, which phase 4's first measure included). The test now measures both passes (`git_many_files_window`).
@@ -16,12 +16,12 @@ Phase 4's three open items are closed and the docs record the contract. The nati
 
 ## 2. Tab order of the strip and Settings > Keyboard
 - Strip: `parity_screens.rs` `window_from` feeds the review and browser tabs (`resources`, `browser_tabs`), so tabs/files-and-pages matches the web; its two accepted visual failures now pass and are off the list.
-- Keyboard page: it draws every group at once, as the web does (the paging and the group buttons are gone, with `keyboardPages` and its test). The rows are `SETTINGS_ORDER` in `keymap.rs`, the web's 113 commands in its order; a test checks each exists once. The 241 stops equal the web's.
+- Keyboard page: it draws every group at once, as the web does (the paging and the group buttons are gone, with `keyboardPages` and its test). The rows are `SETTINGS_ORDER` in `keymap.rs`, the web's 113 commands in its order; a test checks each exists once. Nothing compares the list with `keybinds.ts`: drift shows only when the web references are regenerated, and a new native command gets no row. The 241 stops equal the web's.
 - A decision to confirm: the 15 commands only the native app has (`global.needsYouPrev`, `sidebar.organize`, `global.storage`, `agent.consent.stop`, `focus.region.next` and `.prev`, `terminal.scrollPageUp` and `Down`, `copy`, `paste`, `selectAll`, `takeControl`, `takeBack`, `takeBackAll`, `kill`) no longer have a row on the page, which is the 20 extra stops the first whole-page draw had. They stay bindable through the `keybindings` of the settings file. DECISIONS.md says so; the owner has not seen it.
 - Budget: the page opens and draws with no script error (a render over 50 ms is cut off and shows an error, which `settings_keyboard_press` asserts there is none of, before and after 180 presses that scroll the page), and a Tab press on it costs a median of 12.5 ms, worst 15.1 ms (asserted at the 16 ms 90th percentile and 32 ms worst). The page has 241 stops, 14 of them Settings' own section list.
 - Review round 1 found that hiding the 15 commands has side effects, handled: `hasOverrides` (Reset all) now counts only the rows the page shows, so a hidden binding does not enable it. Still true: recording a key on a visible row takes it off a hidden command that had it (`Keymap::record` works on the whole table), and Reset all clears hidden bindings too once a visible row was changed. 10 of the 15 have no default key and the key help skips unbound commands, so `agent.consent.stop` (the owner's own key for Stop), `global.storage`, `terminal.kill`, `terminal.takeControl`, the page scrolls, the two take-backs, `global.needsYouPrev` and `sidebar.organize` can only be bound by editing the settings file.
 - Gate fix found on the way: a modal screen with no enabled control (confirm/run-busy) reported "(left a modal screen)" as a stop; the marker is now only for a walk that had stops. The capture of `confirm` is written by `mods_floating_gate`.
-- The Keyboard state's visual accepted failure: native's column sits 3 px right of the web's in 247 of 248 checks (cause not found; the web's General page does not shift), and one row title differs on purpose ("New session" names the computer pick natively, 417 px against 364 px).
+- The Keyboard state's visual accepted failure: native's column sits 3 px right of the web's in 247 of 248 checks (cause not found; the web's General page does not shift), and one row title differs ("New session" says to pick a computer first natively, 417 px against 364 px; no decision records why, and it may be drift to fix).
 
 ## 3. Docs
 NATIVE.md "Keyboard focus" (the contract, the budget and the follow-ups; the "Tab does not move" line is gone), crates/perch-native/AGENTS.md (keys rule), TESTING.md (the new tests and the `tabOrder` capture), MOD-SDK.md (what a screen gets), ROADMAP.md ("built, waiting for the owner's check" and the follow-ups, VoiceOver first), DECISIONS.md (the Keyboard page line).
@@ -55,5 +55,6 @@ The lead records the result in docs/ROADMAP.md and the plan. Until then it reads
 REVIEW_PLACEHOLDER
 
 ## Unresolved questions
+- Does the owner accept the 15 native-only commands (F6 and Shift-F6 among them) having no row on the Keyboard page, which means F6 is no longer rebindable there as decision 4 says? Options: keep it (bind in `keys.json`), or give them a group of their own and teach the gate to expect it.
+- Is the native "New session" wording ("pick a computer, a project, then an agent or terminal") deliberate, or drift from the web's?
 - Should the Review's Tab press be made cheaper (rail-row restyle, or the heap walk per script burst), or is about 20 ms accepted for the alpha?
-- Does the owner accept the 20 native-only commands having no row on the Keyboard page?
