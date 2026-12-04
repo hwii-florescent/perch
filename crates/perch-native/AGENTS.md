@@ -47,7 +47,7 @@ inside `mods/`.
   - measure with `tests/screen_engine_measure.rs` before and after anything on a hot path.
 - **Keys in a screen**: Tab, Return and Space are the runtime's default actions (`renderer.mjs` `key`); a stock screen changes
   them only through its own `preventDefault`. F6 is `focus.region.next` in `keymap.rs`. Settings > Keyboard lists
-  `SETTINGS_ORDER` (the web's commands, in its order), which the Tab-order parity gate compares.
+  `SETTINGS_ORDER` (the web's commands, in its order) and then a group of every other command; the Tab-order parity gate compares the first and expects the second's stops on native only (`keyboardNativeOnly` and `keyboardNativeOnlyStops` in `fixtures/settings.json`: change them with a new native-only command).
 - The core owns every fact (sessions, their order, state, cwd). Unknown is shown as unknown,
   never as exited; never relaunch or fall back to local execution on uncertainty
   (root `AGENTS.md`).

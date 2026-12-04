@@ -124,17 +124,13 @@ const WEB_ONLY_BINDINGS: &[&str] = &[
     "Add project",
     "New workspace (worktree)",
     "Open this project's worktree menu",
-    // Worded for the web's launcher, which also offers files and browsers.
-    "New session: pick a project, then an agent, terminal or file",
 ];
 
-/// The native window's rows the web's help has not: its wording of New session and its terminal
-/// select-all.
+/// The native window's rows the web's help has not: its terminal select-all and the region keys.
 const NATIVE_ONLY_BINDINGS: &[&str] = &[
     // F6 moves the keyboard between the window's parts; the web page does that with Tab alone.
     "Move the keyboard to the next part of the window",
     "Move the keyboard to the previous part of the window",
-    "New session: pick a computer, a project, then an agent or terminal",
     "Select all of the terminal's text",
 ];
 

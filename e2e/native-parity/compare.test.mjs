@@ -275,6 +275,20 @@ test("the Tab order of a state: the same list passes, a different one fails with
   assert.equal(compareTabOrder("demo/one", {}, { tabOrder: [] }).pass, false, "no tabOrder on the web");
 });
 
+test("the stops of controls only the native app has are the native list's last run, as many as the fixture says, and nowhere else", () => {
+  const web = { tabOrder: ["a", "b", "c"] };
+  const state = { keyboardNativeOnly: "^x-", keyboardNativeOnlyStops: 2 };
+  assert.equal(compareTabOrder("demo/own", web, { tabOrder: ["a", "b", "c", "x-1", "x-2"] }, state).pass, true);
+  assert.equal(compareTabOrder("demo/own", web, { tabOrder: ["a", "x-1", "x-2", "b", "c"] }, state).pass, false, "not at the end");
+  assert.equal(compareTabOrder("demo/own", web, { tabOrder: ["a", "b", "c"] }, state).pass, false, "none of them natively: the mark is stale");
+  assert.equal(compareTabOrder("demo/own", web, { tabOrder: ["a", "b", "c", "x-1"] }, state).pass, false, "one of two: a row is missing");
+  assert.equal(compareTabOrder("demo/own", web, { tabOrder: ["a", "b", "c", "x-1", "x-2", "x-3"] }, state).pass, false, "a new row");
+  assert.equal(compareTabOrder("demo/own", web, { tabOrder: ["a", "b", "x-1", "c", "x-2"] }, state).pass, false, "not one run");
+  assert.equal(compareTabOrder("demo/own", web, { tabOrder: ["a", "c", "b", "x-1", "x-2"] }, state).pass, false, "the rest still in the web's order");
+  assert.equal(compareTabOrder("demo/own", { tabOrder: ["a", "x-1"] }, { tabOrder: ["a", "x-1", "x-2"] }, state).pass, false, "the web has one");
+  assert.equal(compareTabOrder("demo/own", web, { tabOrder: ["a", "b", "c", "x-1"] }).pass, false, "an extra stop without the mark fails");
+});
+
 test("an empty Tab order passes only for a state marked keyboard none; an unchecked state is reported, not failed", () => {
   assert.equal(compareTabOrder("demo/busy", { tabOrder: [] }, { tabOrder: [] }, { keyboard: "none" }).pass, true);
   assert.equal(compareTabOrder("demo/busy", { tabOrder: [] }, { tabOrder: [] }).pass, false, "empty and not marked");

@@ -46,7 +46,7 @@ pub const ACTIONS: [Action; 17] = [
     ),
     action(
         "sessions.new",
-        "New session: pick a computer, a project, then an agent or terminal",
+        "New session: pick a project, then an agent, terminal or file",
         &["cmd+shift+t", "alt+shift+t"],
     ),
     action("nests.scratchpad", "New quickchat", &["cmd+shift+n", ""]),
