@@ -91,9 +91,9 @@ function SearchBox({ value, onChange }) {
   });
 }
 
-/** The most Keyboard rows a search draws: every row costs script time and the results draw every
- * section at once. ponytail: the web lists every match; a search that draws a long list without rebuilding it each frame
- * would too. */
+/** The most Keyboard rows a search draws: the results draw every section at once, and every row costs script time.
+ * ponytail: the web lists every match; the page itself now draws all 113 rows (one section), but a search adds the other
+ * sections' rows to them, so it stays capped. */
 const KEYBOARD_RESULT_ROWS = 8;
 
 /** The Keyboard rows a search matches, by their name or a reason they have no key, at most `KEYBOARD_RESULT_ROWS`: the

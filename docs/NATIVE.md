@@ -110,25 +110,25 @@ through [scripts/deploy-relay.sh](../scripts/deploy-relay.sh).
 
 ## Keyboard focus
 
-Tab, Shift-Tab, Return, Space, F6 and Escape work in every stock screen ([decision](DECISIONS.md), plan
+Tab, Shift-Tab, Return, Space, F6 and Escape work in the stock screens that take the keyboard (not the toasts or the tab-drag ghost) ([decision](DECISIONS.md), plan
 `plans/261202-1818-native-tab-navigation`). Always on; it does not follow macOS's Keyboard navigation setting.
 
 - Focus lives in each screen's own script DOM (`document.activeElement`), not in GPUI. Tab and Shift-Tab follow the web's
   order, which `e2e/native-parity` gates for seven screens against WebKit's Option-Tab (a keyboard result is never
-  waived). Return and Space are the runtime's default actions on a button, link, summary or switch
-  (`renderer.mjs` `key`); a screen changes them only with its own `preventDefault`.
+  waived). Return presses a button, link or summary and Space a button, summary or `role=button`, and ticks a check box or radio
+  (`renderer.mjs` `key`: the runtime's default actions); a screen changes them only with its own `preventDefault`.
 - A key's focus shows the web's `:focus-visible` ring (2px accent outline); a click shows none and hides one. A click
   never moves the keyboard to a button, so typing stays in the terminal.
-- F6 and Shift-F6 (`focus.region.next` and `.prev`, rebindable in Settings > Keyboard) move the keyboard between the
+- F6 and Shift-F6 (`focus.region.next` and `.prev`, rebindable only in the `keybindings` of the settings file, since the page does not list them) move the keyboard between the
   parts of the window: sidebar, tab strip, pane header, content, drawer, status bar. Tab past an in-flow screen's last
   control continues into the next part. Modal screens (Settings, dialogs, menus) wrap inside themselves, which the
   web's confirm does not (an accepted difference). Escape with nothing to cancel gives the keyboard to the active pane.
 - A terminal, the editor and a browser page that hold the keyboard keep Tab. The window's own shortcuts run first.
-- Settings > Keyboard lists the commands the web lists, in its order, all on one page; a command only this client has
+- Settings > Keyboard lists the web's commands (not its package commands), in its order, all on one page; a command only this client has
   (copy, paste, the region keys, ...) is bound in the `keybindings` of the settings file, not on the page
   (`SETTINGS_ORDER` in `keymap.rs`).
 - Budget: a Tab press is one handler call and one describe. Release, 44 sessions: median 8.5 ms, worst 14 ms of
-  script; Settings > Keyboard (240 stops) 12 ms. A 300-file Review misses the 16 ms target (about 20 ms median, 28 ms
+  script; Settings > Keyboard (241 stops, 14 of them the section list) 12 ms over 180 presses, with no script error. A 300-file Review misses the 16 ms target (about 20 ms median, 28 ms
   worst; `git_many_files_window` prints it and asserts 100 ms): the cost is the focus change on a rail row
   (restyle and describe), not release code: a debug build costs as much.
 - Not done: VoiceOver does not read the stock screens (the script's focus is not an AccessKit node); see the

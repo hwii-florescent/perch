@@ -22,14 +22,16 @@ The owner approved the seven decisions of `plans/261202-1818-native-tab-navigati
 - The focus ring is the web's own: the 2px accent outline and each control's `focus-visible:` styles.
 - Tab carries on from an in-flow screen to the next part of the window, in the web's order; modal screens (Settings,
   dialogs, menus) wrap. A terminal, editor or browser page with the keyboard keeps Tab.
-- F6 and Shift-F6 move the keyboard between the parts of the window, rebindable in Settings > Keyboard. Terminal
+- F6 and Shift-F6 move the keyboard between the parts of the window, rebindable in Settings > Keyboard (see the last line:
+  the page no longer lists them, so they are rebound in the settings file). Terminal
   programs no longer get F6 unless it is rebound.
 - Escape in an in-flow screen with nothing to cancel gives the keyboard back to the focused pane (native only).
 - The pane header, status bar, agent control, Start and Project Home join the Tab order; notifications stay out.
 - VoiceOver comes in a separate plan after this one ships.
 - Settings > Keyboard lists the commands the web lists, in the web's order, all on one page (the lead's call when the
-  Tab order was gated; the owner has not seen it). Commands only the native app has are bound in the settings file's
-  `keybindings`, not on the page.
+  Tab order was gated; the owner has not seen it). The 15 commands only the native app has, among them F6 and
+  Shift-F6, are bound in the settings file's `keybindings`, not on the page. Open: the owner may prefer them in a
+  group of their own, which the gate's Tab order would then need to expect.
 
 ## 2026-12-02 — Bots in the sidebar (owner)
 

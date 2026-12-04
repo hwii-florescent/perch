@@ -788,7 +788,7 @@ fn press(rig: &mut Rig, spec: &str) {
     rig.draw_frame(false);
 }
 
-/// Tab and Shift-Tab through Settings > Keyboard, the page of every command (about 240 stops): each press costs, at the
+/// Tab and Shift-Tab through Settings > Keyboard, the page of every command (241 stops): each press costs, at the
 /// 90th percentile, under 16 ms of script (the worst under 32 ms), as the sidebar's does.
 fn settings_keyboard_press(rig: &mut Rig) {
     rig.ws(|ws, window, cx| {
@@ -801,10 +801,16 @@ fn settings_keyboard_press(rig: &mut Rig) {
     })
     .unwrap();
     rig.settle();
+    assert_eq!(
+        rig.ws(|ws, _, cx| ws.screen_error("settings", cx)),
+        None,
+        "Settings > Keyboard draws within the budgets"
+    );
     press(rig, "tab");
     let mut times = vec![];
+    // 90 presses forward walk past the first screenful, so the page scrolls to follow the focus.
     for spec in ["tab", "shift-tab"] {
-        for _ in 0..30 {
+        for _ in 0..90 {
             let metrics = rig.metrics();
             press(rig, spec);
             times.push(rig.metrics().since(&metrics).script_time());
@@ -824,6 +830,11 @@ fn settings_keyboard_press(rig: &mut Rig) {
         "Tab presses on the Keyboard page took {} (90th percentile) and {} (worst) of script (budget 16 ms, worst 32 ms)",
         ms(p90),
         ms(worst)
+    );
+    assert_eq!(
+        rig.ws(|ws, _, cx| ws.screen_error("settings", cx)),
+        None,
+        "Settings > Keyboard still draws within the budgets after the presses"
     );
     press(rig, "escape");
     rig.settle();

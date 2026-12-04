@@ -349,9 +349,9 @@ fn scenario(rig: &mut Rig, named: bool) {
             }
         }
     }
-    // A press onto a row of the rail costs 25-35 ms in a debug and a release build alike (a press onto a header button 11 ms),
-    // and a named screen adds its naming pass: the 16 ms target of the sidebar is missed (printed, worst press), so what is
-    // asserted is a ceiling that catches a regression.
+    // A press onto a row of the rail costs about 20 ms in release (28 ms worst; 26 ms in debug) with parity names off, and
+    // a named screen adds its naming pass, about 38 ms; a press onto a header button 11 ms. The sidebar's 16 ms target is
+    // missed (printed, worst press), so what is asserted is a ceiling that catches a regression.
     let worst = *presses.last().unwrap();
     println!(
         "target a Tab press under 16 ms: {}",
@@ -368,6 +368,11 @@ fn scenario(rig: &mut Rig, named: bool) {
             ms(worst)
         );
     }
+    assert_eq!(
+        error(&mut h),
+        None,
+        "the review draws without a script error"
+    );
     if !cfg!(debug_assertions) {
         assert!(
             load_slowest < Duration::from_millis(50) && update_slowest < Duration::from_millis(50),

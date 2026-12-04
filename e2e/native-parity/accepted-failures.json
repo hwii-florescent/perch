@@ -57,11 +57,11 @@
     },
     {
       "state": "settings/keyboard/dark",
-      "reason": "The whole page is drawn and its 241 Tab stops match the web's. What differs is the page's x: the web's classic scrollbar narrows the column by 6 px so its content sits 3 px left of native's, which has overlay scrollbars (247 of the 248 failed checks), and one row title (#14) is 417 px wide natively where the web's is 364 px."
+      "reason": "The whole page is drawn and its 241 Tab stops equal the web's. Native's column sits 3 px right of the web's in 247 of the 248 failed checks (cause not found: the web's General page, also taller than the window, is at the native x), and one row title differs on purpose: native's "New session" says to pick a computer first (417 px against 364 px)."
     },
     {
       "state": "settings/keyboard/light",
-      "reason": "The whole page is drawn and its 241 Tab stops match the web's. What differs is the page's x: the web's classic scrollbar narrows the column by 6 px so its content sits 3 px left of native's, which has overlay scrollbars (247 of the 248 failed checks), and one row title (#14) is 417 px wide natively where the web's is 364 px."
+      "reason": "The whole page is drawn and its 241 Tab stops equal the web's. Native's column sits 3 px right of the web's in 247 of the 248 failed checks (cause not found: the web's General page, also taller than the window, is at the native x), and one row title differs on purpose: native's "New session" says to pick a computer first (417 px against 364 px)."
     },
     {
       "state": "start/workspace-long-name/dark",
