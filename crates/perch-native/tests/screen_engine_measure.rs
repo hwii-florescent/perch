@@ -776,10 +776,33 @@ fn focus_of(rig: &mut Rig, key: &str) -> Value {
 }
 
 /// One key press, to the settled frame.
-/// The wall time the collection between frames has taken so far (the heap check, outside `script_time`).
-fn heap_check(rig: &mut Rig) -> Duration {
+/// What the collection between frames has cost so far: runs, collections among them, and the wall time of the
+/// runs that did not collect (the heap check, outside `script_time`).
+fn heap_check(rig: &mut Rig) -> (u64, u64, Duration) {
     rig.cx
-        .update(|cx| cx.global::<WindowMods>().host.collect_cost().1)
+        .update(|cx| cx.global::<WindowMods>().host.collect_cost())
+}
+
+/// The check's cost of each press that ran it, as a line to print.
+fn check_line(checks: &mut [Duration], presses: usize) -> String {
+    checks.sort();
+    format!(
+        "heap check ran after {} of {presses} presses: median {}, worst {}",
+        checks.len(),
+        ms(checks[checks.len() / 2]),
+        ms(*checks.last().unwrap())
+    )
+}
+
+/// Adds a press's check to `checks` when it ran one.
+fn note_check(
+    checks: &mut Vec<Duration>,
+    before: (u64, u64, Duration),
+    after: (u64, u64, Duration),
+) {
+    if after.0 > before.0 {
+        checks.push(after.2 - before.2);
+    }
 }
 
 fn press(rig: &mut Rig, spec: &str) {
@@ -822,14 +845,13 @@ fn settings_keyboard_press(rig: &mut Rig) {
             let checked = heap_check(rig);
             press(rig, spec);
             times.push(rig.metrics().since(&metrics).script_time());
-            checks.push(heap_check(rig) - checked);
+            let after = heap_check(rig);
+            note_check(&mut checks, checked, after);
         }
     }
-    checks.sort();
     println!(
-        "settings keyboard tab press heap check: median {}, worst {}",
-        ms(checks[checks.len() / 2]),
-        ms(*checks.last().unwrap())
+        "settings keyboard tab press {}",
+        check_line(&mut checks, times.len())
     );
     times.sort();
     let (median, worst) = (times[times.len() / 2], *times.last().unwrap());
@@ -904,7 +926,8 @@ fn tab_press(rig: &mut Rig) {
             let checked = heap_check(rig);
             press(rig, spec);
             times.push(rig.metrics().since(&metrics).script_time());
-            checks.push(heap_check(rig) - checked);
+            let after = heap_check(rig);
+            note_check(&mut checks, checked, after);
             assert_eq!(
                 rig.ws(|ws, _, _| ws.keyboard_holder().map(str::to_string))
                     .as_deref(),
@@ -920,12 +943,7 @@ fn tab_press(rig: &mut Rig) {
         ms(median),
         ms(worst)
     );
-    checks.sort();
-    println!(
-        "tab press heap check: median {}, worst {}",
-        ms(checks[checks.len() / 2]),
-        ms(*checks.last().unwrap())
-    );
+    println!("tab press {}", check_line(&mut checks, times.len()));
     // The 90th percentile is held to the budget and the worst to twice it: a press that shares the machine with a build can
     // cross the budget alone without the code having changed.
     let p90 = times[times.len() * 9 / 10];

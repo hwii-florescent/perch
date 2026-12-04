@@ -24,7 +24,6 @@ pub mod runtime;
 pub mod test_support;
 
 use core::ops::Deref;
-use rquickjs_core::allocator::{Allocator, RustAllocator};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -4403,50 +4402,80 @@ impl JitRuntimeBuilder {
     }
 }
 
-/// PERCH: QuickJS's own allocator (the Rust global one), counting the bytes it holds, so a host can read
-/// how big the script heap is in one atomic load: `JS_ComputeMemoryUsage` walks every object (5 to 30 ms
-/// on a 50 MB heap) to report the same figure.
+/// PERCH: QuickJS's default allocator (libc's malloc, as `JS_NewRuntime` uses) counting the bytes it holds
+/// the way QuickJS's own `malloc_size` does (a block's usable size plus `MALLOC_OVERHEAD`), so a host
+/// reads the script heap's size in one atomic load: `JS_ComputeMemoryUsage` walks every object (5 to
+/// 30 ms on a 50 MB heap) to report the same figure.
 struct CountingAllocator(Arc<AtomicUsize>);
 
-// SAFETY: every method delegates to `RustAllocator`, which this only counts around.
+/// QuickJS's `MALLOC_OVERHEAD`: what it adds to every block's usable size in its own count.
+const MALLOC_OVERHEAD: usize = if cfg!(target_vendor = "apple") { 0 } else { 8 };
+
+/// QuickJS's `js__malloc_usable_size` (cutils.h): 0 where libc has no such call, and the count is then 0.
+unsafe fn block_size(ptr: *mut u8) -> usize {
+    #[cfg(target_vendor = "apple")]
+    return libc::malloc_size(ptr.cast());
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return libc::malloc_usable_size(ptr.cast());
+    #[cfg(windows)]
+    {
+        extern "C" {
+            fn _msize(ptr: *mut libc::c_void) -> usize;
+        }
+        return _msize(ptr.cast());
+    }
+    #[cfg(not(any(
+        target_vendor = "apple",
+        target_os = "linux",
+        target_os = "android",
+        windows
+    )))]
+    {
+        let _ = ptr;
+        0
+    }
+}
+
+fn counted(ptr: *mut u8) -> usize {
+    unsafe { block_size(ptr) + MALLOC_OVERHEAD }
+}
+
+// SAFETY: every method is libc's, which this only counts around.
 unsafe impl rquickjs_core::allocator::Allocator for CountingAllocator {
     fn alloc(&mut self, size: usize) -> *mut u8 {
-        let ptr = RustAllocator.alloc(size);
+        let ptr = unsafe { libc::malloc(size) }.cast::<u8>();
         if !ptr.is_null() {
-            let size = unsafe { RustAllocator::usable_size(ptr) };
-            self.0.fetch_add(size, Ordering::Relaxed);
+            self.0.fetch_add(counted(ptr), Ordering::Relaxed);
         }
         ptr
     }
 
     fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
-        let ptr = RustAllocator.calloc(count, size);
+        let ptr = unsafe { libc::calloc(count, size) }.cast::<u8>();
         if !ptr.is_null() {
-            let size = unsafe { RustAllocator::usable_size(ptr) };
-            self.0.fetch_add(size, Ordering::Relaxed);
+            self.0.fetch_add(counted(ptr), Ordering::Relaxed);
         }
         ptr
     }
 
     unsafe fn dealloc(&mut self, ptr: *mut u8) {
-        let size = RustAllocator::usable_size(ptr);
-        self.0.fetch_sub(size, Ordering::Relaxed);
-        RustAllocator.dealloc(ptr)
+        self.0.fetch_sub(counted(ptr), Ordering::Relaxed);
+        libc::free(ptr.cast());
     }
 
     unsafe fn realloc(&mut self, ptr: *mut u8, new_size: usize) -> *mut u8 {
-        let old = RustAllocator::usable_size(ptr);
-        let moved = RustAllocator.realloc(ptr, new_size);
+        let old = counted(ptr);
+        let moved = libc::realloc(ptr.cast(), new_size).cast::<u8>();
         // A failed realloc leaves the old block alone.
         if !moved.is_null() {
-            let new = RustAllocator::usable_size(moved);
-            self.0.fetch_add(new.wrapping_sub(old), Ordering::Relaxed);
+            self.0
+                .fetch_add(counted(moved).wrapping_sub(old), Ordering::Relaxed);
         }
         moved
     }
 
     unsafe fn usable_size(ptr: *mut u8) -> usize {
-        RustAllocator::usable_size(ptr)
+        block_size(ptr)
     }
 }
 
@@ -4474,9 +4503,8 @@ impl JitRuntime {
         self.jit.is_some()
     }
 
-    /// PERCH: the bytes QuickJS holds from its allocator right now (blocks' usable sizes; the figure
-    /// `JS_ComputeMemoryUsage` reports as `malloc_size` less its eight bytes of bookkeeping a block),
-    /// read without walking the heap.
+    /// PERCH: the bytes QuickJS holds from its allocator right now, as `JS_ComputeMemoryUsage` reports
+    /// them as `malloc_size`, read without walking the heap.
     pub fn heap_bytes(&self) -> usize {
         self.heap.load(Ordering::Relaxed)
     }
@@ -4986,5 +5014,51 @@ mod production_environment_tests {
         assert_ne!(base.abi_fingerprint, 0);
         assert_ne!(base.config_fingerprint, other_config.config_fingerprint);
         assert_ne!(base.cpu_features, 0);
+    }
+}
+
+#[cfg(test)]
+mod heap_bytes_tests {
+    use super::JitRuntime;
+    use rquickjs_core::Context;
+
+    /// The allocator's count is QuickJS's own `malloc_size`, through growth and release, with and
+    /// without a JIT attached: the collection between frames reads one in place of the other.
+    #[test]
+    fn heap_bytes_is_quickjs_malloc_size() {
+        for runtime in [
+            JitRuntime::builder().build_interpreter().unwrap(),
+            JitRuntime::builder().build().unwrap(),
+        ] {
+            let walked = |runtime: &JitRuntime| runtime.memory_usage().malloc_size as usize;
+            let context = Context::full(&runtime).unwrap();
+            assert_eq!(runtime.heap_bytes(), walked(&runtime), "a fresh runtime");
+            let held = runtime.heap_bytes();
+            context.with(|ctx| {
+                ctx.eval::<(), _>(
+                    "globalThis.a = []; for (let i = 0; i < 50000; i++) a.push({ i, s: 'x' + i, t: [i] });",
+                )
+                .unwrap()
+            });
+            let grown = runtime.heap_bytes();
+            assert_eq!(grown, walked(&runtime), "after growth");
+            assert!(
+                grown > held + 1_000_000,
+                "growth is counted: {held} to {grown}"
+            );
+            context.with(|ctx| {
+                ctx.eval::<(), _>(
+                    "globalThis.a.length = 10; globalThis.a.push('z'.repeat(100000));",
+                )
+                .unwrap()
+            });
+            runtime.run_gc();
+            let shrunk = runtime.heap_bytes();
+            assert_eq!(shrunk, walked(&runtime), "after release and a realloc");
+            assert!(
+                shrunk < grown / 2,
+                "release is counted: {grown} to {shrunk}"
+            );
+        }
     }
 }

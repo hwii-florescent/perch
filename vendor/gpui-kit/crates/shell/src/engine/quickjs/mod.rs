@@ -1460,8 +1460,9 @@ pub struct ShellRuntime {
     next_application_generation: Cell<u64>,
     /// PERCH: the heap's size after the last collection between frames (`collect_between_frames`).
     collected: Cell<usize>,
-    /// PERCH: how many times `collect_between_frames` ran, and the wall time they took in all.
-    collect_cost: Cell<(u64, std::time::Duration)>,
+    /// PERCH: what `collect_between_frames` has cost so far: how many times it ran, how many of those
+    /// collected, and the wall time of the runs that did not (the check itself).
+    collect_cost: Cell<(u64, u64, std::time::Duration)>,
     /// Held so the context stays alive, and so the module loader can be scoped
     /// to an application directory when one is loaded.
     js_runtime: JitRuntime,
@@ -1773,7 +1774,7 @@ impl ShellRuntime {
             dependency_store,
             next_application_generation: Cell::new(1),
             collected: Cell::new(0),
-            collect_cost: Cell::new((0, std::time::Duration::ZERO)),
+            collect_cost: Cell::new((0, 0, std::time::Duration::ZERO)),
             js_runtime,
         });
 
@@ -2140,17 +2141,19 @@ impl ShellRuntime {
         let started = std::time::Instant::now();
         let used = self.js_runtime.heap_bytes();
         let last = self.collected.get();
+        let (checks, collections, time) = self.collect_cost.get();
         if last == 0 || used >= last + last / 2 {
             self.collect();
+            self.collect_cost.set((checks + 1, collections + 1, time));
+        } else {
+            self.collect_cost
+                .set((checks + 1, collections, time + started.elapsed()));
         }
-        let (calls, total) = self.collect_cost.get();
-        self.collect_cost
-            .set((calls + 1, total + started.elapsed()));
     }
 
-    /// PERCH: how many times `collect_between_frames` ran and the wall time they took, for tests
-    /// that bound what the heap check costs a press.
-    pub fn collect_cost(&self) -> (u64, std::time::Duration) {
+    /// PERCH: what `collect_between_frames` has cost: runs, collections among them, and the wall time
+    /// of the runs that did not collect, for tests that bound what the heap check costs a press.
+    pub fn collect_cost(&self) -> (u64, u64, std::time::Duration) {
         self.collect_cost.get()
     }
 

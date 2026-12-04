@@ -53,9 +53,10 @@ fn metrics(h: &mut Harness) -> gpui_shell::RuntimeMetrics {
     h.cx.update(|cx| cx.global::<WindowMods>().host.metrics())
 }
 
-/// The wall time the collection between frames has taken so far (the heap check, outside `script_time`).
-fn heap_check(h: &mut Harness) -> Duration {
-    h.cx.update(|cx| cx.global::<WindowMods>().host.collect_cost().1)
+/// What the collection between frames has cost so far: runs, collections among them, and the wall time of the
+/// runs that did not collect (the heap check, outside `script_time`).
+fn heap_check(h: &mut Harness) -> (u64, u64, Duration) {
+    h.cx.update(|cx| cx.global::<WindowMods>().host.collect_cost())
 }
 
 fn error(h: &mut Harness) -> Option<String> {
@@ -306,6 +307,7 @@ fn scenario(rig: &mut Rig, named: bool) {
     let review = holder(&mut h).unwrap();
     let mut presses = vec![];
     let mut checks = vec![];
+    let mut collections = 0;
     for spec in ["tab", "shift-tab"] {
         for _ in 0..30 {
             let before = metrics(&mut h);
@@ -313,7 +315,11 @@ fn scenario(rig: &mut Rig, named: bool) {
             assert!(h.press(spec), "the window took {spec}");
             h.settle();
             presses.push(metrics(&mut h).since(&before).script_time());
-            checks.push(heap_check(&mut h) - checked);
+            let after = heap_check(&mut h);
+            if after.0 > checked.0 {
+                checks.push(after.2 - checked.2);
+            }
+            collections += after.1 - checked.1;
             assert_eq!(
                 holder(&mut h).as_deref(),
                 Some(review.as_str()),
@@ -331,13 +337,19 @@ fn scenario(rig: &mut Rig, named: bool) {
     );
     checks.sort();
     println!(
-        "{FILES} files, names {}: heap check per press: median {}, worst {}",
+        "{FILES} files, names {}: the heap check ran after {} of {} presses (and collected {collections} times): median {}, worst {}",
         if named { "on" } else { "off" },
+        checks.len(),
+        presses.len(),
         ms(checks[checks.len() / 2]),
         ms(*checks.last().unwrap())
     );
-    // The check reads the allocator's byte count: a walk of the heap, as it once was, took 5 to 30 ms a press here.
+    // The check reads the allocator's byte count: a walk of the heap, as it once was, took 5 to 30 ms each time here.
     if !cfg!(debug_assertions) {
+        assert!(
+            checks.len() >= presses.len() / 2,
+            "the heap check ran after most presses"
+        );
         assert!(
             checks[checks.len() / 2] < Duration::from_millis(1),
             "the heap check after a press took a median of {}",

@@ -1024,9 +1024,9 @@ impl ModHost {
         self.0.runtime.js_heap_counters()
     }
 
-    /// How many times the collection between frames ran and the wall time they took in all, for
-    /// tests that bound what the heap check costs a press.
-    pub fn collect_cost(&self) -> (u64, std::time::Duration) {
+    /// How many times the collection between frames ran, how many of those collected, and the wall time
+    /// of the runs that did not (the check), for tests that bound what it costs a press.
+    pub fn collect_cost(&self) -> (u64, u64, std::time::Duration) {
         self.0.runtime.collect_cost()
     }
 
