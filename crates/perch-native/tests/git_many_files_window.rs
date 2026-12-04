@@ -258,6 +258,55 @@ fn scenario(rig: &mut Rig) {
         error(&mut h)
     );
     assert_eq!(error(&mut h), None, "refreshes stay within the budgets");
+    // Tab through the review's stops (a rail of 300 files, each a stop): the script each press costs.
+    // F6 walks the window's parts until the review has the keyboard.
+    let holder = |h: &mut Harness| h.ws(|ws, _| ws.keyboard_holder().map(str::to_string));
+    for _ in 0..10 {
+        if holder(&mut h).is_some_and(|key| key.starts_with("review")) {
+            break;
+        }
+        assert!(h.press("f6"));
+        h.settle();
+    }
+    assert!(
+        holder(&mut h).is_some_and(|key| key.starts_with("review")),
+        "the review took the keyboard: {:?}",
+        holder(&mut h)
+    );
+    let mut presses = vec![];
+    for spec in ["tab", "shift-tab"] {
+        for _ in 0..30 {
+            let before = metrics(&mut h);
+            assert!(h.press(spec), "the window took {spec}");
+            h.settle();
+            presses.push(metrics(&mut h).since(&before).script_time());
+        }
+    }
+    presses.sort();
+    println!(
+        "{FILES} files, {} Tab presses: median {}, worst {}",
+        presses.len(),
+        ms(presses[presses.len() / 2]),
+        ms(*presses.last().unwrap())
+    );
+    // A press here describes the whole review again: the 16 ms target of the sidebar is missed (printed), so what is
+    // asserted is a ceiling that catches a regression, about twice what an M4 Pro measures today.
+    let worst = *presses.last().unwrap();
+    println!(
+        "target a Tab press under 16 ms: {}",
+        if worst <= Duration::from_millis(16) {
+            "met"
+        } else {
+            "missed"
+        }
+    );
+    if !cfg!(debug_assertions) {
+        assert!(
+            worst < Duration::from_millis(100),
+            "a Tab press in the review took {} of script (ceiling 100 ms)",
+            ms(worst)
+        );
+    }
     if !cfg!(debug_assertions) {
         assert!(
             load.slowest_script_render() < Duration::from_millis(50)
