@@ -318,26 +318,48 @@ pub fn window_from(data: &Value, model: &Model) -> WindowState {
         .iter()
         .filter_map(|s| s["id"].as_str().map(str::to_string))
         .collect();
-    // The web's file tabs follow its sessions (a review or a browser tab is not a file's).
-    let files: Vec<&Value> = data["fileTabs"]["tabs"]
+    // The web's resource tabs follow its sessions, in the order it opened them: files, the review and browser pages.
+    let resources: Vec<&Value> = data["fileTabs"]["tabs"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|t| t["kind"].as_str().unwrap_or("file") == "file")
         .collect();
-    let file_id = |t: &Value| {
-        format!(
-            "{}\n{}",
+    let tab_id = |t: &Value| {
+        let (workspace, path) = (
             t["workspaceId"].as_str().unwrap_or(""),
-            t["path"].as_str().unwrap_or("")
-        )
+            t["path"].as_str().unwrap_or(""),
+        );
+        match t["kind"].as_str().unwrap_or("file") {
+            "review" => perch_native::workspace::review_tab_id(workspace),
+            "browser" => format!("{workspace}\n\0browser\n{path}"),
+            _ => format!("{workspace}\n{path}"),
+        }
     };
-    strip.extend(files.iter().map(|t| file_id(t)));
-    let previews: Vec<String> = files
+    strip.extend(resources.iter().map(|t| tab_id(t)));
+    let previews: Vec<String> = resources
         .iter()
         .filter(|t| t["preview"] == true)
-        .map(|t| file_id(t))
+        .map(|t| tab_id(t))
         .collect();
+    // A browser tab's entry of `useWorkspaceTabs`: its page's title is the fixture's `browserPages`.
+    let browser_tabs: serde_json::Map<String, Value> = resources
+        .iter()
+        .filter(|t| t["kind"] == "browser")
+        .map(|t| {
+            let id = tab_id(t);
+            let path = t["path"].as_str().unwrap_or("");
+            let title = data["browserPages"][id.as_str()]["title"]
+                .as_str()
+                .unwrap_or(path);
+            let entry = json!({
+                "id": id, "kind": "browser", "label": title, "title": path, "dirty": false, "preview": false,
+                "path": path, "workspaceId": t["workspaceId"], "url": path, "icon": null, "blank": false,
+                "provider": null,
+            });
+            (id, entry)
+        })
+        .collect();
+
     // A focused file tab has the keyboard and the pane, as on the web.
     let file_focus = data["fileTabs"]["active"]
         .as_str()
@@ -418,6 +440,7 @@ pub fn window_from(data: &Value, model: &Model) -> WindowState {
         notifications,
         new_tab: 0,
         terminals: Default::default(),
+        browser_tabs: Value::Object(browser_tabs),
         ..WindowState::default()
     }
 }
