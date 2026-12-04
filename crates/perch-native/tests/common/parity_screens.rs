@@ -353,8 +353,7 @@ pub fn window_from(data: &Value, model: &Model) -> WindowState {
                 .unwrap_or(path);
             let entry = json!({
                 "id": id, "kind": "browser", "label": title, "title": path, "dirty": false, "preview": false,
-                "path": path, "workspaceId": t["workspaceId"], "url": path, "icon": null, "blank": false,
-                "provider": null,
+                "path": path, "workspaceId": t["workspaceId"], "url": path, "icon": "", "blank": false,
             });
             (id, entry)
         })
