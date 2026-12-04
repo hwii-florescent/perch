@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "The keyboard reaches and leaves each screen"
-status: pending
+status: done
 priority: P2
 effort: "2-2.5d"
 dependencies: [1]

@@ -2427,7 +2427,7 @@ impl Perch {
                     .filter(|t| *t.to == *id && t.to_load == load)
                     .map_or(0, |t| t.hops + 1);
                 let from = json!({ "from": &*id, "load": load, "dir": dir, "hops": hops });
-                let _ = perch.in_window("focus.region.leave", Some(from))?;
+                drop(perch.in_window("focus.region.leave", Some(from))?);
                 Ok(HostValue::Null)
             }
         })
