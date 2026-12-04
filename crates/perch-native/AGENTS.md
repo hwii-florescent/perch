@@ -45,6 +45,9 @@ inside `mods/`.
     re-renders**, and their script stays under 4 ms a move with 20 tabs (`tests/tab_order_window.rs`, release);
   - keep props small and stable; memoise rows; never send a whole store to a screen per tick;
   - measure with `tests/screen_engine_measure.rs` before and after anything on a hot path.
+- **Keys in a screen**: Tab, Return and Space are the runtime's default actions (`renderer.mjs` `key`); a stock screen changes
+  them only through its own `preventDefault`. F6 is `focus.region.next` in `keymap.rs`. Settings > Keyboard lists
+  `SETTINGS_ORDER` (the web's commands, in its order), which the Tab-order parity gate compares.
 - The core owns every fact (sessions, their order, state, cwd). Unknown is shown as unknown,
   never as exited; never relaunch or fall back to local execution on uncertainty
   (root `AGENTS.md`).

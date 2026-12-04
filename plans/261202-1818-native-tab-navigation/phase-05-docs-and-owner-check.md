@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "Docs and the owner's check"
-status: pending
+status: done
 priority: P2
 effort: "0.5d"
 dependencies: [4]

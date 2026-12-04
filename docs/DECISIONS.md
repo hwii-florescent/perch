@@ -27,6 +27,9 @@ The owner approved the seven decisions of `plans/261202-1818-native-tab-navigati
 - Escape in an in-flow screen with nothing to cancel gives the keyboard back to the focused pane (native only).
 - The pane header, status bar, agent control, Start and Project Home join the Tab order; notifications stay out.
 - VoiceOver comes in a separate plan after this one ships.
+- Settings > Keyboard lists the commands the web lists, in the web's order, all on one page (the lead's call when the
+  Tab order was gated; the owner has not seen it). Commands only the native app has are bound in the settings file's
+  `keybindings`, not on the page.
 
 ## 2026-12-02 — Bots in the sidebar (owner)
 
