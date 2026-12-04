@@ -333,6 +333,16 @@ impl Browsers {
         page.everyday.zoom = (next != NORMAL).then_some(next);
     }
 
+    /// The page on screen that has the keyboard, or is about to take it (a request not yet drawn).
+    pub fn keyboard_page_soon(&self) -> Option<String> {
+        self.keyboard_page().or_else(|| {
+            self.pages
+                .iter()
+                .find(|(_, p)| p.visible && p.focus_pending)
+                .map(|(key, _)| key.clone())
+        })
+    }
+
     /// The page on screen that has the keyboard.
     pub fn keyboard_page(&self) -> Option<String> {
         self.pages

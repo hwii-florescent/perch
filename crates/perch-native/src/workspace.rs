@@ -1518,25 +1518,19 @@ impl Workspace {
                 view.update(cx, |view, cx| view.refresh(cx))
             });
         }
-        let (dismissed, shown) = (result.is_null(), self.tabs.active().map(str::to_string));
+        let dismissed = result.is_null();
         if let Some(then) = open.on_result {
             then(self, result, window, cx);
         }
-        // The last modal is gone and its result has run: the screen that held the keyboard before it takes it back, unless
-        // the result went somewhere else (a session picked, a tab closed). Looked at once what the result did has taken
-        // effect (a session opened through the sidebar shows a frame later).
+        // The last modal was dismissed: the screen that held the keyboard before it takes it back. A modal that closed
+        // with a result sends the keyboard where the result goes (a session that starts later, a tab shown), so it is
+        // not given back.
         if self.screens.top_modal().is_none() {
-            let this = cx.entity();
-            window.defer(cx, move |window, cx| {
-                this.update(cx, |this, cx| {
-                    let same = dismissed || this.tabs.active().map(str::to_string) == shown;
-                    if same && this.screens.top_modal().is_none() {
-                        this.give_back_to_holder(window, cx);
-                    } else {
-                        this.holder_before_modal = None;
-                    }
-                })
-            });
+            if dismissed {
+                self.give_back_to_holder(window, cx);
+            } else {
+                self.holder_before_modal = None;
+            }
         }
         cx.notify();
     }
@@ -3063,7 +3057,9 @@ impl Workspace {
             return true;
         }
         // A request a screen never answered ends, whether or not the window is drawing.
-        self.watch_transfer(cx);
+        if self.watch_transfer(cx) {
+            cx.notify();
+        }
         let keymap = self.keymap(cx);
         // A modal screen has the keyboard. Escape dismisses it, here and not in each mod, and so
         // does the Navigator's own key while the Navigator is up; every other key is the mod's.

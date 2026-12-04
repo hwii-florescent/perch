@@ -297,15 +297,15 @@ fn f6_walk(rig: &mut Rig) {
     // A second F6 before the first is answered goes on from where the first was going.
     assert!(rig.press("shift-f6"));
     assert!(rig.terminal_focused());
-    command(rig, "focus.region.next", json!({})).unwrap();
-    command(rig, "focus.region.next", json!({})).unwrap();
+    command(rig, "focus.region.prev", json!({})).unwrap();
+    command(rig, "focus.region.prev", json!({})).unwrap();
     rig.draw();
     assert_eq!(
         holder(rig).as_deref(),
-        Some("sidebar"),
-        "status, then the sidebar after it"
+        Some("tabs"),
+        "two parts back from the terminal, not the last part"
     );
-    assert!(rig.press("shift-f6") && rig.press("shift-f6"));
+    assert!(rig.press("escape"));
     assert!(rig.terminal_focused());
     println!("f6 walk: ok");
 }
@@ -472,32 +472,50 @@ fn dropped_requests(rig: &mut Rig) {
 /// with the keyboard in the window, not looping.
 fn no_stops_end_the_walk(rig: &mut Rig) {
     rig.open("alpha");
-    rig.ws(|_, window, cx| window.blur(cx));
-    rig.draw();
+    // F6 until the strip holds the keyboard.
+    let hold_strip = |rig: &mut Rig| {
+        for _ in 0..8 {
+            if holder(rig).as_deref() == Some("tabs") {
+                return;
+            }
+            assert!(rig.press("f6"));
+        }
+        panic!("the strip never took the keyboard");
+    };
+    hold_strip(rig);
+    assert!(!rig.terminal_focused(), "the strip has the keyboard");
     let load = rig
         .cx
         .update(|cx| cx.global::<WindowMods>().perch.loads("tabs"));
-    // The strip has asked for the keyboard and gave it up as it had no stop, `regions.len()` times over: the walk ends.
+    // The walk has gone a full round of screens with no stop: no screen is asked again, and the window's frame gives
+    // the keyboard to the terminal.
     command(
         rig,
         "focus.region.leave",
         json!({"from": "tabs", "load": load, "dir": "next", "hops": 99}),
     )
     .unwrap();
-    rig.draw();
     assert!(!on_its_way(rig));
     assert_eq!(holder(rig), None);
-    // One hop short of that, the next part is asked.
+    rig.draw();
+    assert!(rig.terminal_focused());
+    // With hops to spare, the next part (the pane's controls) is asked.
+    hold_strip(rig);
+    let load = rig
+        .cx
+        .update(|cx| cx.global::<WindowMods>().perch.loads("tabs"));
     command(
         rig,
         "focus.region.leave",
         json!({"from": "tabs", "load": load, "dir": "next", "hops": 0}),
     )
     .unwrap();
-    assert!(
-        rig.terminal_focused(),
-        "the part after the strip is the terminal"
-    );
+    assert!(on_its_way(rig), "the part after the strip is asked");
+    rig.draw();
+    if holder(rig).is_some() {
+        assert!(rig.press("escape"));
+    }
+    assert!(rig.terminal_focused());
     println!("no stops end the walk: ok");
 }
 
