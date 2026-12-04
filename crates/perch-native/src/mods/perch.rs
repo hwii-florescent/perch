@@ -67,8 +67,9 @@ pub struct Transfer {
     /// How many screens in a row had no stop to take it: the window stops after a full round.
     pub hops: usize,
     pub serial: u64,
-    /// Frames drawn while it waited.
+    /// Frames drawn while it waited, and when it was asked.
     pub frames: u32,
+    pub at: std::time::Instant,
 }
 
 /// What each jump key would land on while the person holds its modifiers, as the web's
@@ -861,6 +862,7 @@ impl Perch {
             hops,
             serial,
             frames: 0,
+            at: std::time::Instant::now(),
         });
         serial
     }
@@ -2390,7 +2392,12 @@ impl Perch {
             let id = id.clone();
             move |_| {
                 Ok(match perch.transfer() {
-                    Some(t) if *t.to == *id && t.to_load == load => {
+                    // Not while a modal screen is up: the keyboard is its.
+                    Some(t)
+                        if *t.to == *id
+                            && t.to_load == load
+                            && perch.0.data.borrow().top_modal.is_none() =>
+                    {
                         to_host(&json!({ "serial": t.serial, "edge": t.edge }))
                     }
                     _ => HostValue::Null,

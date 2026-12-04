@@ -22,6 +22,7 @@ pub(super) enum Region {
 
 /// Frames a request waits for its screen to answer before it is dropped.
 const FRAMES_TO_ANSWER: u32 = 30;
+const TIME_TO_ANSWER: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Workspace {
     /// The parts drawn now, in the web's document order: the sidebar, the strip, the active tab's header and
@@ -80,16 +81,38 @@ impl Workspace {
         regions
     }
 
-    /// Where the keyboard is now: the screen that holds it, else the terminal or page that has it.
+    /// Where the keyboard is now: the screen it is on its way to, else the screen that holds it, else the page or terminal
+    /// that has it.
     fn current_region(&self, window: &Window, cx: &App) -> Option<Region> {
+        // A request its screen has not answered yet: a second F6 goes on from there, not from where the keyboard was.
+        if let Some(transfer) = screens::mods(cx).and_then(|(_, perch)| perch.transfer()) {
+            return Some(Region::Screen(transfer.to));
+        }
         if let Some((key, _)) = &self.keyboard_held {
             return Some(Region::Screen(key.clone()));
         }
-        if let Some((id, _)) = self.focused_terminal(window, cx) {
-            return Some(Region::Pane(id));
+        // A page that is the first responder has the keys, whichever view the window's focus is on.
+        let page = self
+            .browsing
+            .pages
+            .as_ref()
+            .and_then(|pages| pages.borrow().keyboard_page());
+        if let Some(page) = page {
+            return Some(Region::Page(page));
         }
-        let page = self.browsing.pages.as_ref()?.borrow().keyboard_page()?;
-        Some(Region::Page(page))
+        let (id, _) = self.focused_terminal(window, cx)?;
+        Some(Region::Pane(id))
+    }
+
+    /// Where screen `key` stands among `regions`: its own place, else that of the pane it is over (a find bar, a page's
+    /// notes tray, a screen of a split pane that is not the active one).
+    fn place_of(&self, regions: &[Region], key: &str) -> Option<usize> {
+        let at = |region: Region| regions.iter().position(|r| *r == region);
+        let id = key.split_once('#').map(|(_, id)| id.to_string());
+        at(Region::Screen(key.to_string()))
+            .or_else(|| at(Region::Pane(id.clone()?)))
+            .or_else(|| at(Region::Page(id?)))
+            .or_else(|| at(Region::Pane(self.tabs.active()?.to_string())))
     }
 
     /// F6 (`forward`) or Shift-F6: the keyboard goes to the next or previous part, from nothing to the first or last.
@@ -103,15 +126,11 @@ impl Workspace {
         if regions.is_empty() {
             return;
         }
-        let at = |region: &Region| regions.iter().position(|r| r == region);
-        let from = self.current_region(window, cx).and_then(|current| {
-            // A screen that is no part of its own (a find bar) is the part of the pane it is over.
-            at(&current).or_else(|| {
-                self.tabs
-                    .active()
-                    .and_then(|id| at(&Region::Pane(id.to_string())))
-            })
-        });
+        let from = match self.current_region(window, cx) {
+            Some(Region::Screen(key)) => self.place_of(&regions, &key),
+            Some(other) => regions.iter().position(|r| *r == other),
+            None => None,
+        };
         let n = regions.len();
         let to = match from {
             Some(i) if forward => (i + 1) % n,
@@ -161,12 +180,20 @@ impl Workspace {
         }
         let regions = self.regions(cx);
         if dir == "pane" {
+            // The active tab's content: its terminal or page, or its chat, file or review screen (which takes the keyboard
+            // back at the control it left).
             let active = self.tabs.active().map(str::to_string);
-            let pane = regions.into_iter().find(|r| match r {
-                Region::Pane(id) | Region::Page(id) => Some(id) == active.as_ref(),
-                Region::Screen(_) => false,
+            let content = regions.into_iter().find(|r| match (r, &active) {
+                (Region::Pane(id) | Region::Page(id), Some(active)) => id == active,
+                (Region::Screen(key), Some(active)) => ["chat", "files", "review"]
+                    .iter()
+                    .any(|screen| *key == format!("{screen}#{active}")),
+                _ => false,
             });
-            match pane {
+            match content {
+                Some(Region::Screen(key)) => {
+                    self.go_region(Region::Screen(key), "restore", 0, window, cx)
+                }
                 Some(pane) => self.go_region(pane, "first", 0, window, cx),
                 None => {
                     self.let_go_for_move(window, cx);
@@ -176,10 +203,7 @@ impl Workspace {
             return;
         }
         // One full round of screens with no stop ends the walk: the keyboard stays with the window.
-        let Some(at) = regions
-            .iter()
-            .position(|r| *r == Region::Screen(from.to_string()))
-        else {
+        let Some(at) = self.place_of(&regions, from) else {
             return;
         };
         let n = regions.len();
@@ -290,11 +314,12 @@ impl Workspace {
         let gone = self.screens.top_modal().is_some()
             || self.screens.inflow(&transfer.to).is_none()
             || perch.loads(&transfer.to) != transfer.to_load;
-        if gone
-            || perch
-                .age_transfer()
-                .is_some_and(|frames| frames > FRAMES_TO_ANSWER)
-        {
+        // Frames drawn, and time for a window that is not drawing: a screen that never answers frees the keyboard.
+        let late = perch
+            .age_transfer()
+            .is_some_and(|frames| frames > FRAMES_TO_ANSWER)
+            || transfer.at.elapsed() > TIME_TO_ANSWER;
+        if gone || late {
             perch.end_transfer(Some(transfer.serial));
         }
     }

@@ -222,6 +222,18 @@ fn command(rig: &mut Rig, name: &str, args: Value) -> Result<(), String> {
     rig.ws(|ws, window, cx| ws.run_command(name, Some(&args), window, cx))
 }
 
+/// One frame, as `draw` runs three.
+fn frame(rig: &mut Rig) {
+    rig.cx.advance_clock(POLL);
+    rig.cx.run_until_parked();
+    rig.cx
+        .update_window(rig.window.into(), |_, window: &mut Window, cx| {
+            window.refresh();
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+}
+
 /// Whether a request for a screen's keyboard is on its way.
 fn on_its_way(rig: &mut Rig) -> bool {
     rig.cx.update(|cx| {
@@ -268,6 +280,32 @@ fn f6_walk(rig: &mut Rig) {
     assert!(rig.press("f6"));
     assert_eq!(holder(rig).as_deref(), Some("status"));
     assert!(rig.press("shift-f6"));
+    assert!(rig.terminal_focused());
+    // Frame by frame, the terminal does not take the keyboard back while the screen has not answered (a key typed
+    // meanwhile would reach the program).
+    command(rig, "focus.region.next", json!({})).unwrap();
+    assert!(on_its_way(rig));
+    for _ in 0..10 {
+        assert!(!rig.terminal_focused(), "the terminal has let go");
+        if holder(rig).is_some() {
+            break;
+        }
+        frame(rig);
+    }
+    assert_eq!(holder(rig).as_deref(), Some("status"));
+    assert!(!rig.terminal_focused());
+    // A second F6 before the first is answered goes on from where the first was going.
+    assert!(rig.press("shift-f6"));
+    assert!(rig.terminal_focused());
+    command(rig, "focus.region.next", json!({})).unwrap();
+    command(rig, "focus.region.next", json!({})).unwrap();
+    rig.draw();
+    assert_eq!(
+        holder(rig).as_deref(),
+        Some("sidebar"),
+        "status, then the sidebar after it"
+    );
+    assert!(rig.press("shift-f6") && rig.press("shift-f6"));
     assert!(rig.terminal_focused());
     println!("f6 walk: ok");
 }
@@ -356,6 +394,25 @@ fn restore_after_modal(rig: &mut Rig) {
     );
     assert!(rig.press("escape"));
     assert!(rig.terminal_focused());
+    // A modal that closes with a result that shows another tab gives the keyboard to that tab's terminal, not back to
+    // the sidebar.
+    rig.open("alpha");
+    assert!(rig.press("f6") && rig.press("f6"));
+    assert_eq!(holder(rig).as_deref(), Some("sidebar"));
+    let on_result: perch_native::mods::screens::OnResult = Box::new(|ws, _, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "bravo".into(), Some("claude".into()), cx)
+        })
+    });
+    assert!(rig.ws(|ws, _, cx| ws.open_screen("settings", json!({}), None, Some(on_result), cx)));
+    rig.draw();
+    assert_eq!(holder(rig), None, "the modal has the keyboard");
+    rig.ws(|ws, window, cx| ws.screen_closed("settings", json!({"changed": true}), window, cx));
+    rig.draw();
+    assert_eq!(rig.active().as_deref(), Some("bravo"));
+    assert_eq!(holder(rig), None, "the sidebar does not take it back");
+    assert!(!on_its_way(rig));
+    assert!(rig.terminal_focused(), "the picked tab's terminal has it");
     println!("restore after a modal: ok");
 }
 
@@ -409,6 +466,65 @@ fn dropped_requests(rig: &mut Rig) {
     assert!(!on_its_way(rig));
     assert!(rig.terminal_focused());
     println!("dropped requests: ok");
+}
+
+/// A screen with no stop to take the keyboard hands it on, and a walk of screens that all have none ends after one round
+/// with the keyboard in the window, not looping.
+fn no_stops_end_the_walk(rig: &mut Rig) {
+    rig.open("alpha");
+    rig.ws(|_, window, cx| window.blur(cx));
+    rig.draw();
+    let load = rig
+        .cx
+        .update(|cx| cx.global::<WindowMods>().perch.loads("tabs"));
+    // The strip has asked for the keyboard and gave it up as it had no stop, `regions.len()` times over: the walk ends.
+    command(
+        rig,
+        "focus.region.leave",
+        json!({"from": "tabs", "load": load, "dir": "next", "hops": 99}),
+    )
+    .unwrap();
+    rig.draw();
+    assert!(!on_its_way(rig));
+    assert_eq!(holder(rig), None);
+    // One hop short of that, the next part is asked.
+    command(
+        rig,
+        "focus.region.leave",
+        json!({"from": "tabs", "load": load, "dir": "next", "hops": 0}),
+    )
+    .unwrap();
+    assert!(
+        rig.terminal_focused(),
+        "the part after the strip is the terminal"
+    );
+    println!("no stops end the walk: ok");
+}
+
+/// Tab out of the find bar over a terminal, which is no part of its own, goes on from the terminal's part.
+fn tab_out_of_the_find_bar(rig: &mut Rig) {
+    rig.open("alpha");
+    let id = rig.active().unwrap();
+    command(rig, "terminal.find", json!({})).unwrap();
+    rig.draw();
+    let bar = format!("terminal-search#{id}");
+    assert_eq!(
+        holder(rig).as_deref(),
+        Some(bar.as_str()),
+        "the find field has the keyboard"
+    );
+    let stops = focus_of(rig, &bar)["order"].as_array().unwrap().len();
+    for _ in 0..stops {
+        assert!(rig.press("tab"));
+    }
+    assert_eq!(
+        holder(rig).as_deref(),
+        Some("status"),
+        "the part after the terminal's"
+    );
+    assert!(rig.press("shift-f6"));
+    rig.press("escape");
+    println!("tab out of the find bar: ok");
 }
 
 /// No tab, as a window starts: F6 from nothing lands on the sidebar, then the strip, then the start page, whose first
@@ -1341,12 +1457,14 @@ fn main() {
 
     f6_without_a_tab(&mut rig);
     quickchat_before_first(&mut rig);
+    history(&mut rig);
+    next_project(&mut rig);
     f6_walk(&mut rig);
     tab_into_the_next_part(&mut rig);
     restore_after_modal(&mut rig);
+    no_stops_end_the_walk(&mut rig);
+    tab_out_of_the_find_bar(&mut rig);
     dropped_requests(&mut rig);
-    history(&mut rig);
-    next_project(&mut rig);
     resize(&mut rig);
     f6_into_a_pane_header(&mut rig);
     add_project(&mut rig);

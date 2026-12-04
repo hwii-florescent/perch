@@ -443,6 +443,7 @@ export function mount(perch, Component, options = {}) {
       const active = document.activeElement;
       const target = active && active !== document.body && document.documentElement.contains(active) ? active : document.body;
       document.lastInput = "key";
+      const described = describes;
       const typed = handle.dispatch(target, "keydown", init);
       if (!typed) return true;
       // A keydown handler may have removed the control: no default action (a submit, an edit, a press) is left for it.
@@ -455,7 +456,8 @@ export function mount(perch, Component, options = {}) {
       if (!init.repeat && !init.ctrlKey && !init.metaKey && !init.altKey && !init.isComposing && press(target, init.key)) return true;
       // Escape with nothing to cancel, in a screen that shares the window's keyboard (an in-flow one: it reports its tab
       // order's edges too): the window gives the keyboard back to the focused pane. A text field keeps its Escape.
-      if (init.key === "Escape" && !init.repeat && (options.tabs ?? "wrap") !== "wrap" && !isTextField(target)) return "escape";
+      // A handler that closed something (a menu) without preventing the key changed the tree: it had something to cancel.
+      if (init.key === "Escape" && !init.repeat && (options.tabs ?? "wrap") !== "wrap" && !isTextField(target) && describes === described) return "escape";
       if (!isTextField(target) || target.props.disabled || target.props.readOnly) return false;
       // Cmd/Ctrl+A selects the whole field: the next character replaces it, Backspace or Delete clears it.
       if ((init.ctrlKey || init.metaKey) && !init.altKey && !init.shiftKey && init.key.toLowerCase() === "a") {

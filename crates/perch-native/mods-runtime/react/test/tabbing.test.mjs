@@ -400,3 +400,24 @@ test("Escape with nothing to cancel is reported by a screen that shares the wind
     assert.equal(edge.handle.key({ key: "Escape" }), true, "a handler that took it keeps it");
   } finally { edge.handle.unmount(); wrap.handle.unmount(); }
 });
+test("Escape that closed something without preventing the key is taken: the keyboard stays where it was", async () => {
+  const { createElement: h, useState } = await import("react");
+  const Menu = () => {
+    const [open, setOpen] = useState(true);
+    return h("div", { onKeyDown: (e) => { if (e.key === "Escape") setOpen(false); } },
+      h("button", { "data-testid": "trigger" }, "menu"),
+      open ? h("div", { "data-testid": "popup" }, "items") : null);
+  };
+  const { runtime } = await loadSidebar();
+  const perch = { isMac: true, renders: 0, render() { perch.renders++; }, error: (e) => { throw e; } };
+  const handle = runtime.mount(perch, () => h(Menu), { container: { width: 300, height: 300 }, tabs: "edge" });
+  await settle();
+  try {
+    tab(handle);
+    assert.equal(active(handle), "trigger");
+    assert.ok(el(handle, "popup"));
+    assert.notEqual(handle.key({ key: "Escape" }), "escape", "the menu closed: the key was spent");
+    assert.equal(el(handle, "popup"), null);
+    assert.equal(handle.key({ key: "Escape" }), "escape", "with nothing left to close, it leaves");
+  } finally { handle.unmount(); }
+});
