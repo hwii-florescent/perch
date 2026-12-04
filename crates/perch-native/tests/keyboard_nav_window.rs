@@ -212,6 +212,17 @@ fn shot(rig: &mut Rig, name: &str) {
 }
 
 /// Presses Tab until the ring is over `id` (fails after 60).
+/// Shift-Tab back to `id`: the last stops of a screen are a wrap away from its first.
+fn shift_tab_to(rig: &mut Rig, key: &str, id: &str) {
+    for _ in 0..80 {
+        if focus_of(rig, key)["active"] == id {
+            return;
+        }
+        assert!(rig.press("shift-tab"));
+    }
+    panic!("Shift-Tab never reached {id}: {}", focus_of(rig, key));
+}
+
 fn tab_to(rig: &mut Rig, key: &str, id: &str) {
     for _ in 0..60 {
         if focus_of(rig, key)["active"] == id {
@@ -400,7 +411,7 @@ fn recorder(rig: &mut Rig) {
     tab_to(rig, "settings", "settings-nav-keyboard");
     assert!(rig.press("enter"));
     tab_to(rig, "settings", "keybinding-global.navigator");
-    // The page draws every command at once: the web's 241 stops, 14 of them Settings' own.
+    // The page draws every command at once: the web's 241 stops and the 20 of the last group, 14 of them Settings' own.
     let stops = focus_of(rig, "settings")["order"]
         .as_array()
         .map_or(0, Vec::len);
@@ -420,6 +431,22 @@ fn recorder(rig: &mut Rig) {
         focus_of(rig, "settings")["active"],
         "keybinding-global.navigator",
         "the chord ended the recording"
+    );
+    // The commands only this app has are the page's last group, and F6 (the window's own key for the next part) is a key a
+    // row records, not a key the window acts on while one records.
+    shift_tab_to(rig, "settings", "keybinding-focus.region.next");
+    assert!(rig.press("enter"), "Enter starts recording");
+    rig.press("f6");
+    assert_eq!(
+        focus_of(rig, "settings")["active"],
+        "keybinding-focus.region.next",
+        "F6 went to the recorder, not to the window"
+    );
+    assert!(rig.press("tab"));
+    assert_ne!(
+        focus_of(rig, "settings")["active"],
+        "keybinding-focus.region.next",
+        "F6 ended the recording"
     );
     assert!(rig.press("escape"));
     rig.draw();

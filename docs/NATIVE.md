@@ -119,16 +119,17 @@ Tab, Shift-Tab, Return, Space, F6 and Escape work in the stock screens that take
   (`renderer.mjs` `key`: the runtime's default actions); a screen changes them only with its own `preventDefault`.
 - A key's focus shows the web's `:focus-visible` ring (2px accent outline); a click shows none and hides one. A click
   never moves the keyboard to a button, so typing stays in the terminal.
-- F6 and Shift-F6 (`focus.region.next` and `.prev`, rebindable only in `keys.json`, e.g. `{"global": {"f7": "focus.region.next"}}`, since the page does not list them) move the keyboard between the
+- F6 and Shift-F6 (`focus.region.next` and `.prev`, rebindable in Settings > Keyboard, in its last group) move the keyboard between the
   parts of the window: sidebar, tab strip, pane header, content, drawer, status bar. Tab past an in-flow screen's last
   control continues into the next part. Modal screens (Settings, dialogs, menus) wrap inside themselves, which the
   web's confirm does not (an accepted difference). Escape with nothing to cancel gives the keyboard to the active pane.
 - A terminal, the editor and a browser page that hold the keyboard keep Tab. The window's own shortcuts run first.
-- Settings > Keyboard lists the web's commands (not its package commands), in its order, all on one page; a command only this client has
-  (copy, paste, the region keys, ...) is bound in `keys.json` (or the core's `keybindings` setting), not on the page
-  (`SETTINGS_ORDER` in `keymap.rs`).
+- Settings > Keyboard lists the web's commands (not its package commands), in its order, all on one page (`SETTINGS_ORDER` in
+  `keymap.rs`), then a last group, "Only in this app", of the commands the web has not (copy, paste, the region keys,
+  ...), so every command can be rebound there. The gate leaves that group's Tab stops out (`keyboardNativeOnly` in the
+  fixture) and expects them on native only.
 - Budget: a Tab press is one handler call and one describe. Release, 44 sessions: median 8.5 ms, worst 14 ms of
-  script; Settings > Keyboard (241 stops, 14 of them the section list) 12 ms over 180 presses, with no script error. A 300-file Review misses the 16 ms target (about 20 ms median, 28 ms
+  script; Settings > Keyboard (261 stops: the web's 241 and the last group's 20) a median of 14 ms, worst 15 ms over 180 presses, with no script error. A 300-file Review misses the 16 ms target (about 20 ms median, 28 ms
   worst; `git_many_files_window` prints it and asserts 100 ms): the cost is the focus change on a rail row
   (restyle and describe), not release code: a debug build costs as much.
 - Not done: VoiceOver does not read the stock screens (the script's focus is not an AccessKit node); see the

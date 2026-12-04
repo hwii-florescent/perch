@@ -29,8 +29,8 @@ The owner approved the seven decisions of `plans/261202-1818-native-tab-navigati
 - VoiceOver comes in a separate plan after this one ships.
 - Settings > Keyboard lists the commands the web lists, in the web's order, all on one page (the lead's call when the
   Tab order was gated; the owner has not seen it). The 15 commands only the native app has, among them F6 and
-  Shift-F6, are bound in `keys.json` (or the `keybindings` setting), not on the page, so F6 is no longer rebindable
-  there. Open: the owner may prefer them in a group of their own, which the gate's Tab order would then need to expect.
+  Shift-F6, are a last group of their own, "Only in this app", so F6 stays rebindable there (decision 4); the gate
+  expects that group's Tab stops on the native side only.
 
 ## 2026-12-02 — Bots in the sidebar (owner)
 

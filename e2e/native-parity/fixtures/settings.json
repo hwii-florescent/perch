@@ -139,6 +139,7 @@
     {
       "id": "keyboard",
       "title": "Keyboard: the commands and their keys",
+      "keyboardNativeOnly": "^keybinding(-clear|-reset)?-(global\\.needsYouPrev|sidebar\\.organize|global\\.storage|agent\\.consent\\.stop|focus\\.region\\.next|focus\\.region\\.prev|terminal\\.scrollPageUp|terminal\\.scrollPageDown|terminal\\.copy|terminal\\.paste|terminal\\.selectAll|terminal\\.takeControl|terminal\\.takeBack|terminal\\.takeBackAll|terminal\\.kill)$",
       "steps": [
         {
           "click": "[data-testid=\"settings-nav-keyboard\"]"

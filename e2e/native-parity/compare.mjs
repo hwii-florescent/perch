@@ -293,7 +293,9 @@ export const KEYBOARD_SCREENS = ["sidebar", "settings", "dialog", "confirm", "ta
  * each by key (`data-testid`, else the parity name, else `<tag>:<label>`), must be the same list. `web` and `native` are
  * the two documents (null for a missing one); `state` is the fixture's state: `keyboard: "none"` says it has no enabled
  * control (an empty list passes only then), `keyboardUnchecked` names why a state's order cannot be compared yet (shown in the
- * report, not failed). It is never waived through the accepted failures list.
+ * report, not failed). `keyboardNativeOnly` is a regular expression for the stops of controls only the native app has (Settings >
+ * Keyboard's group of its own commands): they must all be in the native list, in one run, and none in the web's, and are left
+ * out of the comparison. It is never waived through the accepted failures list.
  */
 export function compareTabOrder(label, web, native, state = {}) {
   const result = { label: `${label}/keyboard`, keyboard: true, pass: false, failures: [], widths: [], info: { textDiffs: [], colourDiffs: 0, fontDiffs: 0 }, counts: { web: 0, native: 0, missing: 0, extra: 0 }, pixels: null, pixelNote: "" };
@@ -301,7 +303,16 @@ export function compareTabOrder(label, web, native, state = {}) {
   if (!web || !Array.isArray(web.tabOrder)) return fail("web tab order", "missing", "", "the web reference has no tabOrder: regenerate the references");
   if (!native) return fail("native tab order", "", "missing", "the native capture is missing or unreadable");
   if (!Array.isArray(native.tabOrder)) return fail("native tab order", "", "missing", "the native capture has no tabOrder");
-  const [a, b] = [web.tabOrder, native.tabOrder];
+  const a = web.tabOrder;
+  let b = native.tabOrder;
+  if (typeof state.keyboardNativeOnly === "string" && state.keyboardNativeOnly) {
+    const own = new RegExp(state.keyboardNativeOnly);
+    const at = b.flatMap((stop, i) => (own.test(stop) ? [i] : []));
+    if (a.some((stop) => own.test(stop))) return fail("keyboardNativeOnly", a.filter((stop) => own.test(stop)).join(", "), "", "the web reference has a stop the fixture says only the native app has");
+    if (!at.length) return fail("keyboardNativeOnly", "", "(none)", "the native list has none of the stops the fixture says only it has: remove keyboardNativeOnly");
+    if (at.some((i, k) => k && i !== at[k - 1] + 1)) return fail("keyboardNativeOnly", "", at.map((i) => b[i]).join(", "), "the native-only stops are not in one run");
+    b = b.filter((stop) => !own.test(stop));
+  }
   result.counts = { web: a.length, native: b.length, missing: 0, extra: 0 };
   // A state whose order cannot be compared yet still needs both lists, and fails once they match: the mark is then stale.
   if (typeof state.keyboardUnchecked === "string" && state.keyboardUnchecked.trim()) {

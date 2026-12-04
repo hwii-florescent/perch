@@ -535,9 +535,9 @@ pub fn all_shortcuts() -> impl Iterator<Item = Shortcut> {
         .chain(SHORTCUTS.iter().copied())
 }
 
-/// The commands Settings > Keyboard lists, in the order the web's page lists them (its Tab order is gated against this
-/// client's). A command only this client has (a terminal's copy, the region keys) is not a row: its key is the
-/// `keybindings` entry of the settings file.
+/// The commands the web's Settings > Keyboard lists, in its order (its Tab order is gated against this client's). A
+/// command only this client has (a terminal's copy, the region keys) is in [`NATIVE_GROUP`] after them.
+
 const SETTINGS_ORDER: &[&str] = &[
     "global.navigator",
     "global.navigatorAlt",
@@ -653,6 +653,10 @@ const SETTINGS_ORDER: &[&str] = &[
     "resize.up",
     "resize.right",
 ];
+
+/// The last group of Settings > Keyboard: id and title. The web has no such group; the parity gate expects its stops on
+/// this client only (`keyboardNativeOnly` in `fixtures/settings.json`).
+const NATIVE_GROUP: (&str, &str) = ("native", "Only in this app");
 
 /// The jump ranges the keybind help lists as one row: id prefix, what is jumped to, the span.
 const JUMP_RANGES: [(&str, &str, &str); 3] = [
@@ -1230,7 +1234,8 @@ impl Keymap {
     }
 
     /// Settings > Keyboard's groups (`KeybindingsSection`): the commands of `SETTINGS_ORDER` with their
-    /// key as the person has it (`""` for none) and whether they changed it from the default.
+    /// key as the person has it (`""` for none) and whether they changed it from the default, then a group of
+    /// the commands only this client has (`NATIVE_GROUP`), which the web's page does not have.
     /// The jump ranges are rows of their own here, one per key, as in the web's table.
     pub fn settings_groups(&self) -> Value {
         const GROUPS: [(&str, &str); 10] = [
@@ -1245,26 +1250,34 @@ impl Keymap {
             ("leader", "Leader and follow-up keys"),
             ("resize", "Resize mode"),
         ];
-        let groups: Vec<Value> = GROUPS
+        let row = |s: Shortcut| {
+            let keys = effective_spec(&s, &self.chosen, self.mac)
+                .map(|c| self.format(&c))
+                .unwrap_or_default();
+            serde_json::json!({
+                "id": s.id, "description": s.title, "keys": keys,
+                "edited": self.chosen.contains_key(s.id),
+            })
+        };
+        let mut groups: Vec<Value> = GROUPS
             .iter()
             .map(|(id, title)| {
                 let rows: Vec<Value> = SETTINGS_ORDER
                     .iter()
                     .filter(|command| help_group(command) == *id)
                     .filter_map(|command| all_shortcuts().find(|s| s.id == *command))
-                    .map(|s| {
-                        let keys = effective_spec(&s, &self.chosen, self.mac)
-                            .map(|c| self.format(&c))
-                            .unwrap_or_default();
-                        serde_json::json!({
-                            "id": s.id, "description": s.title, "keys": keys,
-                            "edited": self.chosen.contains_key(s.id),
-                        })
-                    })
+                    .map(row)
                     .collect();
                 serde_json::json!({ "id": id, "title": title, "rows": rows })
             })
             .collect();
+        let only_here: Vec<Value> = all_shortcuts()
+            .filter(|s| !SETTINGS_ORDER.contains(&s.id))
+            .map(row)
+            .collect();
+        groups.push(serde_json::json!({
+            "id": NATIVE_GROUP.0, "title": NATIVE_GROUP.1, "rows": only_here,
+        }));
         Value::Array(groups)
     }
 
@@ -2001,7 +2014,7 @@ mod tests {
     }
 
     #[test]
-    fn the_keyboard_page_lists_the_web_commands_once_each_and_only_those() {
+    fn the_keyboard_page_lists_every_command_once_the_web_ones_first() {
         let mut seen = std::collections::BTreeSet::new();
         for id in SETTINGS_ORDER {
             assert!(
@@ -2011,21 +2024,56 @@ mod tests {
             assert!(seen.insert(*id), "{id} is listed once");
         }
         let m = keymap(&[], None);
-        let listed: Vec<String> = m
-            .settings_groups()
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|g| g["rows"].as_array().unwrap().iter())
-            .map(|r| r["id"].as_str().unwrap().to_string())
-            .collect();
+        let groups = m.settings_groups();
+        let groups = groups.as_array().unwrap();
+        let ids = |g: &Value| -> Vec<String> {
+            g["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let (last, web) = groups.split_last().unwrap();
         assert_eq!(
-            listed.len(),
-            SETTINGS_ORDER.len(),
-            "every listed command is in a group"
+            last["id"], NATIVE_GROUP.0,
+            "the group of this client's own commands is last"
         );
-        // A command only this client has is bound in the settings file, not on the page.
-        assert!(!listed.iter().any(|id| id == "terminal.copy"));
+        let web_rows: Vec<String> = web.iter().flat_map(ids).collect();
+        assert_eq!(
+            web_rows.len(),
+            SETTINGS_ORDER.len(),
+            "every web command is in a group"
+        );
+        let own = ids(last);
+        // Every command of the table has a row, once, so none is only reachable by editing a file.
+        assert_eq!(web_rows.len() + own.len(), all_shortcuts().count());
+        for id in [
+            "focus.region.next",
+            "focus.region.prev",
+            "terminal.copy",
+            "agent.consent.stop",
+        ] {
+            assert!(own.iter().any(|o| o == id), "{id} has a row of its own");
+        }
+    }
+
+    #[test]
+    fn f6_can_be_rebound_from_the_keyboard_page_and_f6_can_be_recorded() {
+        let m = keymap(&[], None);
+        // The row of "next part of the window" takes a new key.
+        let saved = m
+            .record("focus.region.next", &json!({"key": "F7"}))
+            .expect("a key");
+        assert_eq!(saved["kind"], "saved");
+        assert_eq!(saved["keybindings"]["focus.region.next"], "f7");
+        // F6 itself is a key a command can take (a function key needs no modifier); the command that had it loses it.
+        let saved = m
+            .record("global.help", &json!({"key": "F6"}))
+            .expect("a key");
+        assert_eq!(saved["kind"], "saved");
+        assert_eq!(saved["keybindings"]["global.help"], "f6");
+        assert_eq!(saved["keybindings"]["focus.region.next"], "");
     }
 
     #[test]
