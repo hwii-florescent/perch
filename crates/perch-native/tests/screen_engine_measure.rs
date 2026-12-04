@@ -776,6 +776,36 @@ fn focus_of(rig: &mut Rig, key: &str) -> Value {
 }
 
 /// One key press, to the settled frame.
+/// What the collection between frames has cost so far: runs, collections among them, and the wall time of the
+/// runs that did not collect (the heap check, outside `script_time`).
+fn heap_check(rig: &mut Rig) -> (u64, u64, Duration) {
+    rig.cx
+        .update(|cx| cx.global::<WindowMods>().host.collect_cost())
+}
+
+/// The check's cost of each press that ran it, as a line to print.
+fn check_line(checks: &mut [Duration], presses: usize) -> String {
+    checks.sort();
+    format!(
+        "heap check ran after {} of {presses} presses: median {}, worst {}",
+        checks.len(),
+        ms(checks.get(checks.len() / 2).copied().unwrap_or_default()),
+        ms(checks.last().copied().unwrap_or_default())
+    )
+}
+
+/// Adds a press's check to `checks` when it ran one.
+fn note_check(
+    checks: &mut Vec<Duration>,
+    before: (u64, u64, Duration),
+    after: (u64, u64, Duration),
+) {
+    // A run that collected is not a check: only the runs that did not are timed.
+    if after.0 - before.0 > after.1 - before.1 {
+        checks.push(after.2 - before.2);
+    }
+}
+
 fn press(rig: &mut Rig, spec: &str) {
     let keystroke = gpui::Keystroke::parse_with_os(spec, gpui::OperatingSystem::Mac).unwrap();
     rig.cx
@@ -808,14 +838,22 @@ fn settings_keyboard_press(rig: &mut Rig) {
     );
     press(rig, "tab");
     let mut times = vec![];
+    let mut checks = vec![];
     // 90 presses forward walk past the first screenful, so the page scrolls to follow the focus.
     for spec in ["tab", "shift-tab"] {
         for _ in 0..90 {
             let metrics = rig.metrics();
+            let checked = heap_check(rig);
             press(rig, spec);
             times.push(rig.metrics().since(&metrics).script_time());
+            let after = heap_check(rig);
+            note_check(&mut checks, checked, after);
         }
     }
+    println!(
+        "settings keyboard tab press {}",
+        check_line(&mut checks, times.len())
+    );
     times.sort();
     let (median, worst) = (times[times.len() / 2], *times.last().unwrap());
     println!(
@@ -882,11 +920,15 @@ fn tab_press(rig: &mut Rig) {
     // As shipped (no parity names, no focus report): the script every press costs, and the keyboard staying on the sidebar.
     let presses = 30;
     let mut times = vec![];
+    let mut checks = vec![];
     for spec in ["tab", "shift-tab"] {
         for _ in 0..presses {
             let metrics = rig.metrics();
+            let checked = heap_check(rig);
             press(rig, spec);
             times.push(rig.metrics().since(&metrics).script_time());
+            let after = heap_check(rig);
+            note_check(&mut checks, checked, after);
             assert_eq!(
                 rig.ws(|ws, _, _| ws.keyboard_holder().map(str::to_string))
                     .as_deref(),
@@ -902,6 +944,7 @@ fn tab_press(rig: &mut Rig) {
         ms(median),
         ms(worst)
     );
+    println!("tab press {}", check_line(&mut checks, times.len()));
     // The 90th percentile is held to the budget and the worst to twice it: a press that shares the machine with a build can
     // cross the budget alone without the code having changed.
     let p90 = times[times.len() * 9 / 10];

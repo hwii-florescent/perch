@@ -1019,6 +1019,17 @@ impl ModHost {
         self.0.runtime.collect_between_frames()
     }
 
+    /// The script heap's bytes by the allocator's count and by QuickJS's walk, which agree.
+    pub fn js_heap_counters(&self) -> (usize, usize) {
+        self.0.runtime.js_heap_counters()
+    }
+
+    /// How many times the collection between frames ran, how many of those collected, and the wall time
+    /// of the runs that did not (the check), for tests that bound what it costs a press.
+    pub fn collect_cost(&self) -> (u64, u64, std::time::Duration) {
+        self.0.runtime.collect_cost()
+    }
+
     /// Adds a host module mods may import, built for each mod (by id) as it loads. Modules
     /// registered later reach mods loaded later; a reload keeps the modules it was loaded with.
     pub fn register_module(&self, factory: impl Fn(&str) -> HostModule + 'static) {

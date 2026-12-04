@@ -53,6 +53,12 @@ fn metrics(h: &mut Harness) -> gpui_shell::RuntimeMetrics {
     h.cx.update(|cx| cx.global::<WindowMods>().host.metrics())
 }
 
+/// What the collection between frames has cost so far: runs, collections among them, and the wall time of the
+/// runs that did not collect (the heap check, outside `script_time`).
+fn heap_check(h: &mut Harness) -> (u64, u64, Duration) {
+    h.cx.update(|cx| cx.global::<WindowMods>().host.collect_cost())
+}
+
 fn error(h: &mut Harness) -> Option<String> {
     h.ws(|ws, cx| ws.screen_error("review", cx))
 }
@@ -300,12 +306,21 @@ fn scenario(rig: &mut Rig, named: bool) {
     // The script each press costs, and the keyboard staying on the review.
     let review = holder(&mut h).unwrap();
     let mut presses = vec![];
+    let mut checks = vec![];
+    let mut collections = 0;
     for spec in ["tab", "shift-tab"] {
         for _ in 0..30 {
             let before = metrics(&mut h);
+            let checked = heap_check(&mut h);
             assert!(h.press(spec), "the window took {spec}");
             h.settle();
             presses.push(metrics(&mut h).since(&before).script_time());
+            let after = heap_check(&mut h);
+            // A run that collected is not a check: only the runs that did not are timed.
+            if after.0 - checked.0 > after.1 - checked.1 {
+                checks.push(after.2 - checked.2);
+            }
+            collections += after.1 - checked.1;
             assert_eq!(
                 holder(&mut h).as_deref(),
                 Some(review.as_str()),
@@ -321,6 +336,28 @@ fn scenario(rig: &mut Rig, named: bool) {
         ms(presses[presses.len() / 2]),
         ms(*presses.last().unwrap())
     );
+    checks.sort();
+    println!(
+        "{FILES} files, names {}: the heap check ran after {} of {} presses (and collected {collections} times): median {}, worst {}",
+        if named { "on" } else { "off" },
+        checks.len(),
+        presses.len(),
+        ms(checks.get(checks.len() / 2).copied().unwrap_or_default()),
+        ms(checks.last().copied().unwrap_or_default())
+    );
+    // The check reads the allocator's byte count: a walk of the heap, as it once was, took 5 to 30 ms each time here.
+    if !cfg!(debug_assertions) {
+        assert!(
+            checks.len() >= presses.len() / 2,
+            "the heap check ran after most presses"
+        );
+        let median = checks[checks.len() / 2];
+        assert!(
+            median < Duration::from_millis(1),
+            "the heap check after a press took a median of {}",
+            ms(median)
+        );
+    }
     // With the focus report (a named screen has it): every press moves the focus and runs one describe (a press that did
     // nothing costs nothing).
     if named {
