@@ -52,7 +52,7 @@ NATIVE.md "Keyboard focus" (the contract, the budget and the follow-ups; the "Ta
 The lead records the result in docs/ROADMAP.md and the plan. Until then it reads "built, waiting for the owner's check".
 
 ## Review
-REVIEW_PLACEHOLDER
+Claude opus via `claude -p` (adversarial), two rounds: [1](../../reports/review-261204-tab-navigation-p5-round-1.md) REQUEST_CHANGES (1 blocker: the 15 native-only commands off the page contradict decision 4's F6 rebinding, left to the lead; 5 important, 10 minor) and [2](../../reports/review-261204-tab-navigation-p5-round-2.md) REQUEST_CHANGES (1 blocker I introduced: unescaped quotes made accepted-failures.json invalid; 2 important; 8 minor). All were fixed or declared except the open decision. A third round was started and stopped at the lead's message, so the fixes after round 2 were not reviewed (the JSON fix is checked by compare.test.mjs 23 pass and the gate exit 0; the `mods_screen_data` change by that target passing).
 
 ## Unresolved questions
 - Does the owner accept the 15 native-only commands (F6 and Shift-F6 among them) having no row on the Keyboard page, which means F6 is no longer rebindable there as decision 4 says? Options: keep it (bind in `keys.json`), or give them a group of their own and teach the gate to expect it.
