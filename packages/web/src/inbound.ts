@@ -101,12 +101,14 @@ export function useInboundAvailable(): boolean {
   return usePerchStore((state) => state.serverInfo?.capabilities?.includes(CAPABILITY) === true);
 }
 
-/** The mode and held messages of `sessionId`; the default (accepting, nothing held) while unknown. */
-export function useInbound(sessionId: string): { state: InboundState; refresh: () => void } {
+/** The mode and held messages of `sessionId`; the default (accepting, nothing held) while unknown. `settled`: the core
+ * has answered (or failed to) for this session, or will not be asked, so what `state` says is no longer a guess. */
+export function useInbound(sessionId: string): { state: InboundState; settled: boolean; refresh: () => void } {
   const connected = usePerchStore((state) => state.connected);
   const local = usePerchStore((state) => (state.sessions.find((session) => session.id === sessionId)?.hostId ?? "local") === "local");
   const capable = useInboundAvailable();
-  const [answer, setAnswer] = useState<{ sessionId: string; state: InboundState }>({ sessionId, state: NONE });
+  // `state: null`: asked and not answered (an error or a timeout), which still ends the wait.
+  const [answer, setAnswer] = useState<{ sessionId: string; state: InboundState | null }>({ sessionId: "", state: NONE });
   const enabled = connected && local && capable;
   const live = useRef(true);
   // Answers can arrive out of order: one asked for before the one shown never replaces it.
@@ -116,7 +118,8 @@ export function useInbound(sessionId: string): { state: InboundState; refresh: (
     if (!enabled) return;
     const asked = ++order.current.asked;
     void ask(sessionId).then((state) => {
-      if (!live.current || !state || asked < order.current.shown) return;
+      if (!live.current || asked < order.current.shown) return;
+      if (!state) { setAnswer((was) => (was.sessionId === sessionId ? was : { sessionId, state: null })); return; }
       order.current.shown = asked;
       setAnswer({ sessionId, state });
     });
@@ -128,5 +131,6 @@ export function useInbound(sessionId: string): { state: InboundState; refresh: (
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   }, [enabled, sessionId, refresh]);
-  return { state: enabled && answer.sessionId === sessionId ? answer.state : NONE, refresh };
+  const answered = enabled && answer.sessionId === sessionId;
+  return { state: (answered && answer.state) || NONE, settled: !enabled || answered, refresh };
 }

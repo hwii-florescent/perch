@@ -12,6 +12,9 @@ export function nowLine(state) {
         return { text: "CLI exited", tone: "alert" };
     if (!state.ready && state.stopped)
         return { text: BOT_STOPPED, tone: "quiet" };
+    // A bot lead the core has not yet answered for may be stopped: neither words are true yet.
+    if (!state.ready && state.checking)
+        return null;
     if (!state.ready)
         return { text: "Connecting to CLI…", tone: "quiet" };
     if (state.waiting)

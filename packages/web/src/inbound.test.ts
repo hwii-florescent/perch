@@ -66,3 +66,27 @@ it("never goes back to an answer asked for before the one it shows", async () =>
   expect(held).toBe(1);
   await act(async () => root.unmount());
 });
+
+it("is settled only once the core has answered, or failed to, and never for an answer it was not asked", async () => {
+  vi.useFakeTimers();
+  usePerchStore.setState({ connected: true, sessions: [] });
+  let settled: boolean | undefined;
+  const Shown = () => { settled = useInbound("s1").settled; return null; };
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(createElement(Shown)));
+  expect(settled).toBe(false);
+  const requestId = send.mock.calls.flatMap(([message]) => (message.type === "inbound.get" ? [message.requestId] : []))[0];
+  await act(async () => tell({ type: "inbound.state", requestId: "someone else's", sessionId: "s1", mode: "accept", held: [] }));
+  expect(settled).toBe(false);
+  // No answer within the wait: unknown, but no longer pending, and still not stopped.
+  await act(async () => { vi.advanceTimersByTime(6000); });
+  expect(settled).toBe(true);
+  await act(async () => tell({ type: "inbound.state", requestId, sessionId: "s1", mode: "accept", held: [] }));
+  expect(settled).toBe(true);
+  // Where the core is never asked, nothing is pending.
+  usePerchStore.setState({ serverInfo: { capabilities: [] } as never });
+  await act(async () => root.render(createElement(Shown)));
+  expect(settled).toBe(true);
+  await act(async () => root.unmount());
+  vi.useRealTimers();
+});

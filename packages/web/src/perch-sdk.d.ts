@@ -1797,7 +1797,9 @@ declare module "@perch/sdk" {
     menu: { open: boolean; items: ComposerMenuItem[]; active: number; label: string; setActive(index: number): void; dismiss(): void; move(step: 1 | -1): void; pick(index: number): { text: string; caret: number } | null; slashCommands: boolean };
     family: { rows: CrewRow[]; refresh(): void; act?: (childSessionId: string, action: "message" | "steer" | "interrupt" | "stop", text: string | undefined, onProgress: (result: ActOutcome) => void) => Promise<ActOutcome> };
     suggestions: { cards: SuggestionCard[]; act(cardId: string, click: Omit<SuggestionAction, "sessionId" | "generation" | "cardId">): Promise<SuggestionOutcome>; sendHere(task: string): Promise<{ ok: boolean; reason?: string }> };
-    inbound: { state: InboundState; act(click: InboundClick): Promise<InboundOutcome> };
+    /** `checking`: this session leads a bot and the core has not yet said whether the bot is stopped, so the chat
+     * says neither that it is stopped nor that it is connecting. Absent from an older host: nothing to wait for. */
+    inbound: { state: InboundState; checking?: boolean; act(click: InboundClick): Promise<InboundOutcome> };
     /** The files the last settled turn changed (Git), and one file's diff of that turn. */
     lastTurn: AgentTurnSummary | null;
     loadTurnDiff(path: string): Promise<GitDiffFile[]>;
