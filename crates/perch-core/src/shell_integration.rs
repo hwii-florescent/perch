@@ -1424,7 +1424,9 @@ mod tests {
         // The core puts a deleted marker back, exactly as the shim writes it.
         let dir = directory(&key).unwrap();
         fs::create_dir_all(&dir).unwrap();
-        // Perch's own wrapper directory is private; one that is not is never written into.
+        // Perch's own wrapper directory is private; one that is not is never written into (whatever
+        // the umask made it).
+        fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         assert!(restore_marker(&key, &agent).is_err());
         fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         assert_eq!(launched(&key).unwrap(), None);
