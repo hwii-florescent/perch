@@ -886,7 +886,8 @@ the rows for a clone. The actions (next section) stay the core's, with no button
   native `sidebar/navigation.rs`). The native client also keeps the saved bots (`bots.list`, asked on connect and on
   `bots.changed`), so there every bot has a row, Stopped or Unknown when it does not run, and a menu with Start or Stop.
   The group is always drawn there, as its heading and + with no bots and no empty-state text (owner, 2026-12-03); it is drawn
-  where the client has the saved list (`navigation.savedBots`). The web and the phone list the bots that have a session,
+  where the client has the saved list (`navigation.savedBots`), and from the first frame while that core lists them and has not yet
+  (`navigation.savedBotsPending`), so the Projects header below it does not move when the list arrives. The web and the phone list the bots that have a session,
   and draw the group only when there are some. A bot's session is in By status and the Needs you count whatever runs in it; the filter for plain terminals does not apply to it. Bots, Projects and Quickchat fold from their
   headers into the per-device list that also keeps folded projects (`perch.sidebar.collapsedProjects`; native `.sidebar.json`).
 - *Notes folder.* One per run under the private native directory (`/tmp/perch-native-<uid>/notes/<lead

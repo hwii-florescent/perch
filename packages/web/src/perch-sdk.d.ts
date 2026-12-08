@@ -576,6 +576,9 @@ declare module "@perch/sdk" {
     /** Every saved bot on this computer by name, with a session or without. Absent on a remote host, from a core without
      * `bots.v1`, until listed, and in the web client. */
     savedBots?: SavedBotInfo[];
+    /** True in the desktop window while its core lists saved bots and `savedBots` has not arrived yet; the sidebar draws
+     * its Bots heading from the first frame so nothing below it moves. Never set in the web client. */
+    savedBotsPending?: boolean;
     /** Every listed session of the host, newest first. */
     sessions: SessionInfo[];
     /** The listed sessions by status, newest first in each, empty sections left out. */
