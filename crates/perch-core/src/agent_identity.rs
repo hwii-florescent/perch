@@ -94,6 +94,18 @@ pub trait IdentityStore: Send + Sync {
     fn issue_launcher(&self, key: &AgentKey) -> anyhow::Result<String>;
     /// End the identity issued to one agent process of the session (confirmed exited or replaced).
     fn revoke_launch(&self, session_id: &str, pid: u32) -> anyhow::Result<()>;
+    /// Undo an end that was a mistake: the session's newest incarnation, issued to agent process
+    /// `pid` of `provider`, is live again. True when that incarnation is live afterwards. Never
+    /// revives an older incarnation, one of another process or one of a deleted session.
+    /// `started_ms` is when that process started: one that started after the incarnation was
+    /// issued is another process with a reused pid.
+    fn reinstate_launch(
+        &self,
+        session_id: &str,
+        pid: u32,
+        provider: &str,
+        started_ms: u64,
+    ) -> anyhow::Result<bool>;
     /// End the session's live incarnation and launcher. Revoking twice is fine.
     fn revoke_session(&self, key: &AgentKey) -> anyhow::Result<()>;
 }

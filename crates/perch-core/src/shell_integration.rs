@@ -83,6 +83,12 @@ fn directory(key: &AgentKey) -> anyhow::Result<PathBuf> {
 /// A runtime confirmed gone leaves nothing in the private directory: its own files, its shell
 /// wrapper, and those of the agents typed in that shell.
 pub(crate) fn remove_files(key: &AgentKey) {
+    native_ui::remove_files(&private_keys(key));
+}
+
+/// The runtime's own key and those of the agents typed into its shell: whose files it keeps in
+/// Perch's private directory.
+pub(crate) fn private_keys(key: &AgentKey) -> Vec<AgentKey> {
     let shell = format!("shell-{}", key.session_id);
     let mut keys = vec![key.clone()];
     keys.extend(
@@ -90,7 +96,7 @@ pub(crate) fn remove_files(key: &AgentKey) {
             .iter()
             .filter_map(|provider| AgentKey::new(&key.workspace_id, &shell, *provider).ok()),
     );
-    native_ui::remove_files(&keys);
+    keys
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +133,71 @@ pub(crate) fn launched(key: &AgentKey) -> anyhow::Result<Option<ShellAgent>> {
         key: bridge_key(key, provider)?,
         pid,
     }))
+}
+
+/// The agent typed into a shell after one more process snapshot. `foreground` is the pid of the
+/// foreground agent the snapshot shows, if any. An agent ends only when that process is seen gone
+/// or replaced: a missing marker (macOS deletes idle temp files) or an unreadable one says nothing
+/// about the process, so the agent already known stays while it is still the foreground one.
+pub(crate) fn next_shell_agent(
+    current: Option<&ShellAgent>,
+    marker: &anyhow::Result<Option<ShellAgent>>,
+    foreground: Option<u32>,
+) -> Option<ShellAgent> {
+    let alive = |agent: &&ShellAgent| foreground == Some(agent.pid);
+    match marker {
+        // The marker names the foreground agent: it, or its replacement.
+        Ok(Some(agent)) if alive(&agent) => Some(agent.clone()),
+        // Missing, unreadable, or naming a process that is not in the foreground (a nested
+        // launch that took a cleaned marker): the known agent stays while it is the foreground one.
+        _ => current.filter(alive).cloned(),
+    }
+}
+
+/// Write the launch marker for `agent`, which the core knows is the foreground agent, when the
+/// file is gone or names another process. The shim reads it to keep a second agent from taking
+/// the shell's native bridge. Replaced atomically.
+pub(crate) fn restore_marker(key: &AgentKey, agent: &ShellAgent) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = directory(key)?;
+        if let Err(error) = fs::DirBuilder::new().mode(0o700).create(&dir) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(error.into());
+            }
+        }
+        // The same check `prepare_with` makes: never write through a link or into another user's folder.
+        let metadata = fs::symlink_metadata(&dir)?;
+        anyhow::ensure!(
+            metadata.is_dir()
+                && metadata.uid() == unsafe { libc::geteuid() }
+                && metadata.permissions().mode() & 0o077 == 0,
+            "unsafe shell integration directory"
+        );
+        let active = dir.join("active");
+        let temporary = dir.join(format!("active.restore.{}", std::process::id()));
+        let _ = fs::remove_file(&temporary);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        writeln!(file, "{} {}", agent.key.agent_id, agent.pid)?;
+        drop(file);
+        let renamed = fs::rename(&temporary, &active);
+        if renamed.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        Ok(renamed?)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (key, agent);
+        Ok(())
+    }
 }
 
 pub(crate) fn snapshot_matches(agent: &ShellAgent, pid: u32) -> bool {
@@ -1302,5 +1373,76 @@ mod tests {
             let _ = fs::remove_file(&paths.extension);
             let _ = fs::remove_file(file(provider));
         }
+    }
+
+    /// macOS deletes temp files nobody touched for days, the launch marker of a long-running agent
+    /// among them. That is not the agent's exit: it ends only when its process is seen gone or replaced.
+    #[test]
+    fn a_missing_marker_is_not_an_exit_and_is_put_back() {
+        let key = AgentKey::new("marker", uuid::Uuid::new_v4().to_string(), "terminal").unwrap();
+        let agent = ShellAgent {
+            key: bridge_key(&key, "claude").unwrap(),
+            pid: 4242,
+        };
+        let other = ShellAgent {
+            key: bridge_key(&key, "pi").unwrap(),
+            pid: 77,
+        };
+        let unreadable = || Err(anyhow::anyhow!("oversized shell agent marker"));
+        // The marker names the foreground agent, as ever.
+        assert_eq!(
+            next_shell_agent(None, &Ok(Some(agent.clone())), Some(4242)),
+            Some(agent.clone())
+        );
+        // Gone, unreadable, or never seen: the known agent stays while its process is foreground.
+        assert_eq!(
+            next_shell_agent(Some(&agent), &Ok(None), Some(4242)),
+            Some(agent.clone())
+        );
+        assert_eq!(
+            next_shell_agent(Some(&agent), &unreadable(), Some(4242)),
+            Some(agent.clone())
+        );
+        assert_eq!(next_shell_agent(None, &Ok(None), Some(4242)), None);
+        // Confirmed exit (the shell is foreground again, or nothing is) or replacement.
+        assert_eq!(next_shell_agent(Some(&agent), &Ok(None), Some(10)), None);
+        assert_eq!(next_shell_agent(Some(&agent), &Ok(None), None), None);
+        assert_eq!(
+            next_shell_agent(Some(&agent), &Ok(Some(other.clone())), Some(77)),
+            Some(other.clone())
+        );
+        // A nested launch took the marker, but the known agent is still the foreground one.
+        assert_eq!(
+            next_shell_agent(Some(&agent), &Ok(Some(other)), Some(4242)),
+            Some(agent.clone())
+        );
+        assert_eq!(
+            next_shell_agent(Some(&agent), &Ok(Some(agent.clone())), Some(10)),
+            None
+        );
+
+        // The core puts a deleted marker back, exactly as the shim writes it.
+        let dir = directory(&key).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        // Perch's own wrapper directory is private; one that is not is never written into.
+        assert!(restore_marker(&key, &agent).is_err());
+        fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        assert_eq!(launched(&key).unwrap(), None);
+        restore_marker(&key, &agent).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("active")).unwrap(),
+            "claude 4242\n"
+        );
+        assert_eq!(launched(&key).unwrap(), Some(agent.clone()));
+        // A marker naming another process (a nested launch that took the cleaned one) is replaced too.
+        fs::write(dir.join("active"), "pi 99\n").unwrap();
+        restore_marker(&key, &agent).unwrap();
+        assert_eq!(launched(&key).unwrap(), Some(agent.clone()));
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no temporary file is left"
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
