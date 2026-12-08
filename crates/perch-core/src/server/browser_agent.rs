@@ -3815,6 +3815,52 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn real_input_goes_only_to_a_window_that_has_it() {
+        let (fx, _heard, sent) = fixture(true);
+        fx.saw("d1");
+        let frames = window(fx.registry.clone(), sent, |verb, _| match verb {
+            "where" => Ok(place("d1", "http://localhost:3000/", "Form")),
+            "click" => {
+                Ok(json!({ "ok": true, "before": place("d1", "http://localhost:3000/", "Form") }))
+            }
+            _ => Err("bad_request".into()),
+        });
+        let twice = json!({ "verb": "click", "ref": "e3", "clicks": 2, "modifiers": "Alt+Shift", "dialog": "accept" });
+        let refused = fx.run(twice.clone()).await.unwrap().unwrap_err();
+        assert_eq!(refused.code, "window_too_old");
+        assert!(
+            sent_verbs(&frames, "click").is_empty(),
+            "the older window heard nothing"
+        );
+        fx.run(json!({ "verb": "click", "ref": "e3" }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            sent_verbs(&frames, "click").len(),
+            1,
+            "a plain click needs nothing new"
+        );
+        let pages = fx.host.pages.lock().unwrap().clone();
+        let newer = [
+            rules::ACT_CAPABILITY.to_string(),
+            rules::INPUT_CAPABILITY.to_string(),
+        ];
+        fx.registry.report_from("A", &fx.host.out, pages, &newer);
+        fx.run(twice).await.unwrap().unwrap();
+        let call =
+            rules::call_of(sent_verbs(&frames, "click")[1]["script"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            (
+                call["clicks"].clone(),
+                call["modifiers"].clone(),
+                call["dialog"].clone()
+            ),
+            (json!(2), json!(["Shift", "Alt"]), json!("accept"))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_fresh_page_opens_only_in_a_window_that_gives_it_its_own_store() {
         let (fx, _heard, sent) = unseen();
         let frames = window(fx.registry.clone(), sent, |_, _| Ok(json!({ "ok": true })));

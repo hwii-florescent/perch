@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn keys_have_the_characters_and_codes_of_a_us_keyboard() {
-        let key = |name: &str| key_of(name).map(|(c, i, code)| (c, i, code));
+        let key = key_of;
         assert_eq!(key("a"), Some(("a".into(), "a".into(), 0)));
         assert_eq!(key("A"), Some(("A".into(), "a".into(), 0)));
         assert_eq!(key("b"), Some(("b".into(), "b".into(), 11)));

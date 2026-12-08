@@ -1448,7 +1448,7 @@ mod probe {
                                     ($verb:expr, $script:expr) => {{
                                         asked += 1;
                                         let id = format!("i{asked}");
-                                        pages.borrow_mut().command(&inp, &id, $verb, Some(&$script)).unwrap();
+                                        pages.borrow_mut().command(&inp, &id, $verb, Some(AsRef::<str>::as_ref(&$script))).unwrap();
                                         answer(&mut rx, &pages, &exec, &id).await.expect("answered")
                                     }};
                                 }
@@ -1616,7 +1616,7 @@ mod probe {
                                 act!("click", call_for(json!({ "verb": "click", "ref": prompt["ref"], "dialog": "Bo" }), Some(&prompt), None, None));
                                 act!("click", call_for(json!({ "verb": "click", "ref": prompt["ref"] }), Some(&prompt), None, None));
                                 let said = page_says!("JSON.parse(document.body.dataset.d || '[]')");
-                                let counted = inp_ask!("text", "JSON.stringify({ ok: true })".to_string());
+                                let counted = inp_ask!("text", "JSON.stringify({ ok: true })");
                                 let notes: Vec<String> = counted["dialogNotes"].as_array().into_iter().flatten()
                                     .map(|n| format!("{}:{}", n["kind"].as_str().unwrap_or_default(), n["answer"].as_str().unwrap_or_default()))
                                     .collect();
