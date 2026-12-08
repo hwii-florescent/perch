@@ -12,7 +12,8 @@
 //! A bot's session also holds the bot's posts that wait for the person and messages from other sessions (`inbound.get`,
 //! again on `inbound.changed`): the chip counts them and the dialog answers them (`inbound.act`), as the chat does. While
 //! the bot is stopped no view can hold its input, so a post's answer and a task's Cancel go on the window's own
-//! connection without it; the core takes them only then.
+//! connection without it; the core takes them only then. When `inbound.get` fails while `suggestions.get` answers, what was
+//! known of the bot stays and `inbound.get` is asked again after 2, 4 and 8 seconds ([`inbound_retry`]).
 
 use super::context_bridge::{settled, within, Answer};
 use super::*;
@@ -46,6 +47,12 @@ pub(super) struct Suggestions {
     stale: bool,
     /// The terminal whose decisions dialog is open.
     dialog: Option<String>,
+}
+
+/// How long to wait before asking again after the `attempt`th failure of `inbound.get` in a row (2, 4, then 8 seconds);
+/// none after that: the next change the core tells, or a new connection, asks again.
+fn inbound_retry(attempt: u8) -> Option<Duration> {
+    (attempt < 3).then(|| Duration::from_secs(2 << attempt))
 }
 
 /// The tasks of these cards that wait for the person.
@@ -155,6 +162,11 @@ impl Workspace {
     }
 
     fn ask_suggestions(&mut self, session_id: String, cx: &mut Context<Self>) {
+        self.ask_attempt(session_id, 0, cx);
+    }
+
+    /// `attempt`: how many times `inbound.get` has failed in a row for this session (see [`inbound_retry`]).
+    fn ask_attempt(&mut self, session_id: String, attempt: u8, cx: &mut Context<Self>) {
         if let Some(again) = self.suggestions.asking.get_mut(&session_id) {
             *again = true;
             return;
@@ -172,10 +184,12 @@ impl Workspace {
         );
         cx.spawn(async move |this, cx| {
             let state = answer.await;
+            let asked_inbound = inbound.is_some();
             let inbound = match inbound {
                 Some(inbound) => inbound.await.ok().and_then(Result::ok),
                 None => None,
-            };
+            }
+            .filter(|state| state["error"].is_null());
             let _ = this.update(cx, |ws, cx| {
                 let again = ws.suggestions.asking.remove(&session_id);
                 if again == Some(true) {
@@ -185,8 +199,25 @@ impl Workspace {
                 let Ok(state) = state else {
                     return;
                 };
-                if let Some(inbound) = inbound.filter(|state| state["error"].is_null()) {
+                // The cards and what the bot holds are two answers: when only the second fails, what was known of it
+                // stays (a number that is old, not one that is wrong) and it is asked for again, a few times.
+                if let Some(inbound) = inbound {
                     ws.suggestions.inbound.insert(session_id.clone(), inbound);
+                } else if asked_inbound {
+                    if let Some(wait) = inbound_retry(attempt) {
+                        let id = session_id.clone();
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(wait).await;
+                            let _ = this.update(cx, |ws, cx| {
+                                if ws.sidebar.read(cx).model().connected
+                                    && ws.tabs.shown().iter().any(|shown| *shown == id)
+                                {
+                                    ws.ask_attempt(id, attempt + 1, cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    }
                 }
                 // Nothing known stays nothing shown; a session that cannot have cards is not asked again.
                 let cards: Vec<Value> = state
@@ -372,6 +403,13 @@ mod tests {
         );
         assert_eq!(pending(&[card(&["started", "dismissed"])]), 0);
         assert_eq!(pending(&[]), 0);
+    }
+
+    #[test]
+    fn a_failed_inbound_get_is_asked_again_three_times_with_longer_waits() {
+        let waits: Vec<_> = (0..5).map(inbound_retry).collect();
+        let secs = |s| Some(Duration::from_secs(s));
+        assert_eq!(waits, [secs(2), secs(4), secs(8), None, None]);
     }
 
     #[test]
