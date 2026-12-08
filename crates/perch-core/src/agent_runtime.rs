@@ -118,6 +118,46 @@ pub fn terminal_key(key: &AgentKey) -> String {
     format!("agent-{:x}", hash.finalize())
 }
 
+/// Whether process `pid` exists (it may belong to another user).
+fn process_alive(pid: u32) -> bool {
+    i32::try_from(pid).is_ok_and(|pid| {
+        pid > 1
+            && (unsafe { libc::kill(pid, 0) } == 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+    })
+}
+
+/// Seconds in `ps`'s elapsed time, `[[dd-]hh:]mm:ss`.
+fn parse_elapsed(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, text),
+    };
+    let parts = clock
+        .split(':')
+        .map(|part| part.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let clock = match parts[..] {
+        [minutes, seconds] => minutes * 60 + seconds,
+        [hours, minutes, seconds] => (hours * 60 + minutes) * 60 + seconds,
+        _ => return None,
+    };
+    Some(days * 86_400 + clock)
+}
+
+/// When process `pid` started (epoch ms), from `ps`'s elapsed time; None when it is not running or
+/// the output is not understood.
+fn process_started_ms(pid: u32) -> Option<u64> {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "etime=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let elapsed = parse_elapsed(&String::from_utf8_lossy(&output.stdout))?;
+    now_millis().checked_sub(elapsed * 1000)
+}
+
 /// A live provider runtime owned by one logical agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRuntimeHandle {
@@ -148,6 +188,14 @@ struct ActiveRuntime {
     title_status: Arc<AtomicBool>,
     native_running: bool,
     shell_agent: Option<crate::shell_integration::ShellAgent>,
+    /// The foreground agent process a markerless lookup of the identity table already tried.
+    adoption_tried: Option<u32>,
+    /// The adopted agent whose identity lookup could not be answered yet (its start time was
+    /// unknown): asked again each tick.
+    unsettled: Option<u32>,
+    /// Agents that left the foreground but whose process still runs (Ctrl-Z, `bg`): their run
+    /// goes on and ends when the process is gone.
+    parked: Vec<crate::shell_integration::ShellAgent>,
     observed_provider: String,
     title_tracker: Arc<Mutex<crate::agent_title::TitleTracker>>,
     output_detection: Arc<Mutex<(crate::agent_fleet::StatusDetection, String)>>,
@@ -285,6 +333,8 @@ pub struct AgentRuntimeAdapter {
     instructions: std::sync::OnceLock<InstructionsResolver>,
     bare: std::sync::OnceLock<BareResolver>,
     identities: std::sync::OnceLock<Arc<dyn crate::agent_identity::IdentityStore>>,
+    /// When the private files of the live runtimes were last kept from the OS's cleaning, and whose.
+    kept: Mutex<(Option<std::time::Instant>, HashSet<AgentKey>)>,
     /// Per terminal, the desktop view a phone took the size from and the PTY size it had then:
     /// when the phone gives the size up, that view has it again at that size
     /// ([`Self::give_size_back`]). A desktop taking the size clears it.
@@ -328,6 +378,7 @@ impl AgentRuntimeAdapter {
             instructions: std::sync::OnceLock::new(),
             bare: std::sync::OnceLock::new(),
             identities: std::sync::OnceLock::new(),
+            kept: Mutex::new((None, HashSet::new())),
             size_before_phone: Mutex::new(HashMap::new()),
             process_table: Mutex::new(None),
             nudge: Arc::new(tokio::sync::Notify::new()),
@@ -504,7 +555,17 @@ impl AgentRuntimeAdapter {
         } else {
             self.process_table(&roots, fresh, foreground_ps).await?
         };
-        let processes = process_snapshot(&text);
+        self.observe_processes(&text, &process_started_ms)
+    }
+
+    /// Apply one successful process snapshot (`ps` text) to every active runtime.
+    /// `started` tells when a process started (epoch ms), if it can.
+    fn observe_processes(
+        &self,
+        text: &str,
+        started: &dyn Fn(u32) -> Option<u64>,
+    ) -> anyhow::Result<Vec<String>> {
+        let processes = process_snapshot(text);
         let mut names = HashMap::new();
         for manifest in self.providers.list() {
             if manifest.id == crate::agent_fleet::TERMINAL_PROVIDER {
@@ -576,22 +637,118 @@ impl AgentRuntimeAdapter {
             }
             // A tool-launched agent is also a descendant, but only the enclosing
             // foreground agent may own this tab's native status (even for the same provider).
-            let launched = crate::shell_integration::launched(key)?.filter(|agent| {
-                foreground
-                    .as_ref()
-                    .is_some_and(|(pid, _)| *pid == agent.pid)
+            // An agent ends only when its process is seen gone or replaced: a launch marker the
+            // OS's temp cleaning removed (or one that cannot be read) is an unknown, not an exit.
+            let marker = crate::shell_integration::launched(key);
+            if let Err(error) = &marker {
+                tracing::debug!(%error, "could not read the shell agent marker");
+            }
+            let foreground_pid = foreground.as_ref().map(|(pid, _)| *pid);
+            let mut launched = crate::shell_integration::next_shell_agent(
+                runtime.shell_agent.as_ref(),
+                &marker,
+                foreground_pid,
+            );
+            // No marker and nothing known: the core restarted after the marker was cleaned. The
+            // identity table still names the process Perch issued; if it is the newest of this
+            // tab and is the live foreground agent, it is that agent (once per process).
+            let markerless = matches!(marker, Ok(None));
+            // Only the very process the identity was issued to is revived: unknown is refused.
+            let reinstate = |pid: u32, provider: &str| -> Option<bool> {
+                let Some(identities) = self.identities.get() else {
+                    return Some(false);
+                };
+                // An unknown start time is no answer: the lookup is tried again.
+                let started_ms = started(pid)?;
+                Some(
+                    identities
+                        .reinstate_launch(&key.session_id, pid, provider, started_ms)
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "could not look up the agent's identity");
+                            false
+                        }),
+                )
+            };
+            let mut reinstated = false;
+            match foreground.as_ref() {
+                Some((pid, provider))
+                    if launched.is_none()
+                        && markerless
+                        && provider != crate::agent_fleet::TERMINAL_PROVIDER
+                        && runtime.adoption_tried != Some(*pid) =>
+                {
+                    if let Ok(bridge) = crate::shell_integration::bridge_key(key, provider) {
+                        let answer = reinstate(*pid, provider);
+                        if answer.is_some() {
+                            runtime.adoption_tried = Some(*pid);
+                        }
+                        if answer == Some(true) {
+                            reinstated = true;
+                            launched = Some(crate::shell_integration::ShellAgent {
+                                key: bridge,
+                                pid: *pid,
+                            });
+                        }
+                    }
+                }
+                Some(_) => {}
+                None => runtime.adoption_tried = None,
+            }
+            // Newly adopted (a core restart): an earlier end of its identity was a mistake, not an
+            // exit, when the process is the one it was issued to. Unanswered, it is asked again.
+            let pending = launched.as_ref().filter(|agent| {
+                !reinstated
+                    && (runtime.shell_agent.as_ref() != Some(agent)
+                        || runtime.unsettled == Some(agent.pid))
             });
+            runtime.unsettled = pending.and_then(|agent| {
+                reinstate(agent.pid, &agent.key.agent_id)
+                    .is_none()
+                    .then_some(agent.pid)
+            });
+            if let Some(agent) = &launched {
+                runtime.parked.retain(|parked| parked.pid != agent.pid);
+            }
+            // A parked agent's run ends with its process, which the snapshot confirms gone.
+            runtime.parked.retain(|parked| {
+                let there = processes.contains_key(&parked.pid);
+                if !there {
+                    if let Some(identities) = self.identities.get() {
+                        if let Err(error) = identities.revoke_launch(&key.session_id, parked.pid) {
+                            tracing::warn!(%error, "could not retire an ended agent's identity");
+                        }
+                    }
+                }
+                there
+            });
+            let on_disk = marker.as_ref().ok().cloned().flatten();
+            if let Some(agent) = launched.as_ref().filter(|agent| {
+                on_disk.as_ref() != Some(*agent)
+                    && on_disk
+                        .as_ref()
+                        .is_none_or(|other| !process_alive(other.pid))
+            }) {
+                // The marker is gone, unreadable or names a process that no longer runs. The shim
+                // reads it to refuse a second foreground agent: put the foreground agent's back. A
+                // marker naming a live process is left alone: a launch that just replaced the
+                // agent this snapshot still shows, or a nested one.
+                if let Err(error) = crate::shell_integration::restore_marker(key, agent) {
+                    tracing::debug!(%error, "could not restore the shell agent marker");
+                }
+            }
             if runtime.shell_agent != launched {
                 if let Some(ended) = runtime.shell_agent.as_ref() {
                     // That invocation's identity ends with it; the shell's launcher stays for
-                    // the next one the person starts.
-                    if let Some(identities) = self.identities.get() {
+                    // the next one the person starts. One that left the foreground but still runs
+                    // (suspended, in the background) is only parked: its run is not over.
+                    if launched.is_none() && processes.contains_key(&ended.pid) {
+                        runtime.parked.push(ended.clone());
+                    } else if let Some(identities) = self.identities.get() {
                         if let Err(error) = identities.revoke_launch(&key.session_id, ended.pid) {
                             tracing::warn!(%error, "could not retire an ended agent's identity");
                         }
                     }
-                    // A successful process snapshot confirmed that invocation
-                    // ended or was replaced. This is not a silence timeout.
+                    // The foreground agent left: the tab's native status is no longer its own.
                     runtime.native_status.store(false, Ordering::Release);
                     runtime.native_running = false;
                     self.lifecycle.transition(
@@ -786,6 +943,33 @@ impl AgentRuntimeAdapter {
             })
             .map(|(key, _)| key.clone())
             .collect()
+    }
+
+    /// Mark the private files of every live runtime (and its shell's agents) as used, so the OS's
+    /// temp cleaning leaves them while the runtime lives. `run_of` names a session's current run,
+    /// whose notes folder is kept too (the first run is named by the session itself).
+    /// Cheap to call every tick: it acts when a runtime it has not kept yet is live (a tab that
+    /// reattaches after the core started), and otherwise once an hour.
+    pub fn keep_private_files(&self, run_of: &dyn Fn(&str) -> Option<String>) {
+        let live: HashSet<AgentKey> = self.active.lock().unwrap().keys().cloned().collect();
+        {
+            let mut kept = self.kept.lock().unwrap();
+            let due = kept
+                .0
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(3600));
+            if !due && live.is_subset(&kept.1) {
+                return;
+            }
+            *kept = (Some(std::time::Instant::now()), live.clone());
+        }
+        let mut keys = Vec::new();
+        let mut notes = Vec::new();
+        for key in &live {
+            keys.extend(crate::shell_integration::private_keys(key));
+            notes.push(key.session_id.clone());
+            notes.extend(run_of(&key.session_id));
+        }
+        crate::native_ui::keep_files(&keys, &notes);
     }
 
     pub(crate) fn shell_agents(&self) -> Vec<(AgentKey, crate::shell_integration::ShellAgent)> {
@@ -1554,6 +1738,9 @@ impl AgentRuntimeAdapter {
                     title_status,
                     native_running: false,
                     shell_agent: None,
+                    adoption_tried: None,
+                    unsettled: None,
+                    parked: Vec::new(),
                     observed_provider: handle.provider_id.clone(),
                     title_tracker,
                     output_detection,
@@ -3547,6 +3734,249 @@ mod tests {
         let lifecycle = Arc::new(AgentLifecycleRegistry::new());
         let terminals = Arc::new(AgentTerminalRegistry::new(Arc::new(|_| {})));
         AgentRuntimeAdapter::new(providers, lifecycle, terminals)
+    }
+
+    /// A shell tab whose pid 10 runs a foreground `claude` (pid 11) typed into it, seen by one tick.
+    const WITH_AGENT: &str = "10 1 S zsh zsh\n11 10 S+ claude claude";
+    const AT_PROMPT: &str = "10 1 S+ zsh zsh";
+
+    fn shell_tab(adapter: &AgentRuntimeAdapter, session: &str) -> AgentKey {
+        let tab = AgentKey::new("ws", session, "terminal").unwrap();
+        adapter
+            .lifecycle
+            .register(AgentRegistration {
+                key: tab.clone(),
+                provider_id: "terminal".into(),
+                provider_session_id: None,
+                resumable: false,
+                now_ms: now_millis(),
+            })
+            .unwrap();
+        adapter.active.lock().unwrap().insert(
+            tab.clone(),
+            ActiveRuntime {
+                handle: AgentRuntimeHandle {
+                    key: tab.clone(),
+                    provider_id: "terminal".into(),
+                    provider_session_id: None,
+                    terminal: TerminalRuntimeIdentity {
+                        session_id: session.into(),
+                        terminal_id: "t".into(),
+                        process_id: Some(10),
+                        daemon_session: Some("d".into()),
+                        incarnation: None,
+                    },
+                },
+                cwd: PathBuf::from("/"),
+                suppress_exit_signal: Arc::new(AtomicBool::new(false)),
+                native_status: Arc::new(AtomicBool::new(false)),
+                title_status: Arc::new(AtomicBool::new(false)),
+                native_running: false,
+                shell_agent: None,
+                adoption_tried: None,
+                unsettled: None,
+                parked: Vec::new(),
+                observed_provider: "terminal".into(),
+                title_tracker: Arc::new(Mutex::new(Default::default())),
+                output_detection: Arc::new(Mutex::new((
+                    StatusDetection::ExitStatus,
+                    String::new(),
+                ))),
+                replay: Arc::new(Mutex::new(crate::terminal::TerminalReplay::new(80, 24))),
+                _bootstrap: None,
+            },
+        );
+        tab
+    }
+
+    /// macOS deletes temp files nobody touched for days; the launch marker of an agent that has run
+    /// that long goes with them. The agent is alive, so its run, and the token it holds, must not end
+    /// (it did: every `perch` command then said the token was unknown). Only a confirmed exit ends it.
+    #[test]
+    fn a_launch_marker_cleaned_while_the_agent_lives_does_not_end_its_run() {
+        use crate::agent_identity::IdentityStore;
+        let db = Arc::new(
+            crate::db::HistoryDb::open(std::env::temp_dir().join(format!(
+                "perch-cleaned-marker-{}.sqlite",
+                uuid::Uuid::new_v4()
+            )))
+            .unwrap(),
+        );
+        let adapter = adapter();
+        let mut claude = fixture_manifest();
+        claude.id = "claude".into();
+        claude.launch.executable = "claude".into();
+        claude
+            .launch
+            .mode_overrides
+            .get_mut(&AgentMode::Cli)
+            .unwrap()
+            .executable = "claude".into();
+        adapter.providers.register(claude).unwrap();
+        adapter.set_identity_store(db.clone()).unwrap();
+
+        let session = format!("cleaned-marker-{}", uuid::Uuid::new_v4());
+        let tab = shell_tab(&adapter, &session);
+        let launcher = db
+            .authenticate_launcher(&db.issue_launcher(&tab).unwrap())
+            .unwrap()
+            .unwrap();
+        let token = db
+            .issue_for_launch(&launcher, "claude", 11)
+            .unwrap()
+            .unwrap()
+            .token;
+        let alive = || db.authenticate_agent(&token).unwrap().is_some();
+        let dir = crate::native_ui::paths(&tab)
+            .unwrap()
+            .socket
+            .with_extension("shell");
+        let marker = dir.join("active");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        std::fs::write(&marker, "claude 11\n").unwrap();
+
+        let long_ago = |_: u32| Some(0);
+        adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert_eq!(adapter.shell_agents().len(), 1);
+        assert!(alive());
+
+        // The OS removes the marker. The agent runs on: nothing ends, and the core puts the marker back.
+        std::fs::remove_file(&marker).unwrap();
+        for _ in 0..2 {
+            adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
+            assert!(alive(), "a missing marker revoked the agent's token");
+        }
+        assert_eq!(adapter.shell_agents().len(), 1);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
+
+        // A nested launch took the cleaned marker while the agent is still the foreground one: it
+        // stays. The nested agent runs, so the marker is left as it is; once it is gone, put back.
+        let nested = format!("pi {}\n", std::process::id());
+        std::fs::write(&marker, &nested).unwrap();
+        adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(
+            alive(),
+            "a nested launch's marker revoked the foreground agent"
+        );
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), nested);
+        std::fs::write(&marker, "pi 2000000000\n").unwrap();
+        adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(alive());
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
+
+        // The core restarts after the marker was cleaned, and an earlier build had already ended the
+        // token: the newest identity of the tab, issued to this very process, is the agent. It lives again.
+        std::fs::remove_file(&marker).unwrap();
+        db.revoke_launch_pid(&session, 11).unwrap();
+        assert!(!alive());
+        // A process that started after the token was issued is another one with a reused pid.
+        let other_core = adapter_like(&adapter);
+        shell_tab(&other_core, &session);
+        other_core
+            .observe_processes(WITH_AGENT, &|_| Some(now_millis() + 60_000))
+            .unwrap();
+        assert!(!alive(), "a reused pid revived someone else's token");
+        assert!(other_core.shell_agents().is_empty());
+        let restarted = adapter_like(&adapter);
+        shell_tab(&restarted, &session);
+        // The start time of the process is unknown: nothing is revived, and the lookup is retried.
+        restarted.observe_processes(WITH_AGENT, &|_| None).unwrap();
+        assert!(!alive());
+        restarted.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(alive(), "a live agent's token was not reinstated");
+        assert_eq!(restarted.shell_agents().len(), 1);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
+
+        // Suspended with Ctrl-Z it leaves the foreground, but its process runs: its run goes on, and
+        // `fg` brings the same agent back.
+        let suspended = "10 1 S zsh zsh\n11 10 T claude claude";
+        restarted.observe_processes(suspended, &long_ago).unwrap();
+        assert!(alive(), "a suspended agent lost its token");
+        assert!(restarted.shell_agents().is_empty());
+        restarted.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(alive());
+        assert_eq!(restarted.shell_agents().len(), 1);
+
+        // Only the process being gone ends the run: suspended, then gone, with or without a marker.
+        restarted.observe_processes(suspended, &long_ago).unwrap();
+        assert!(alive());
+        std::fs::remove_file(&marker).unwrap();
+        restarted.observe_processes(AT_PROMPT, &long_ago).unwrap();
+        assert!(!alive());
+        assert!(restarted.shell_agents().is_empty());
+
+        // A marker that is there but whose start time cannot be told yet: adopted, and asked again.
+        let third = adapter_like(&adapter);
+        shell_tab(&third, &session);
+        std::fs::write(&marker, "claude 11\n").unwrap();
+        third.observe_processes(WITH_AGENT, &|_| None).unwrap();
+        assert_eq!(third.shell_agents().len(), 1);
+        assert!(!alive());
+        third.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(alive(), "the lookup was not asked again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The private files of a live runtime are kept at once when it appears and then hourly, not
+    /// every tick, and a tab that attaches after the first pass is not left for an hour.
+    #[test]
+    fn private_files_are_kept_when_a_runtime_appears_and_then_hourly() {
+        let adapter = adapter();
+        let asked = std::cell::Cell::new(0);
+        let run_of = |_: &str| {
+            asked.set(asked.get() + 1);
+            None
+        };
+        adapter.keep_private_files(&run_of);
+        assert_eq!(asked.get(), 0, "nothing is live");
+        let id = uuid::Uuid::new_v4();
+        shell_tab(&adapter, &format!("kept-a-{id}"));
+        adapter.keep_private_files(&run_of);
+        assert_eq!(asked.get(), 1);
+        adapter.keep_private_files(&run_of);
+        assert_eq!(
+            asked.get(),
+            1,
+            "the same runtimes are not kept again within the hour"
+        );
+        shell_tab(&adapter, &format!("kept-b-{id}"));
+        adapter.keep_private_files(&run_of);
+        assert_eq!(
+            asked.get(),
+            3,
+            "a runtime that appeared later is kept at once"
+        );
+        adapter.kept.lock().unwrap().0 =
+            std::time::Instant::now().checked_sub(Duration::from_secs(3601));
+        adapter.keep_private_files(&run_of);
+        assert_eq!(asked.get(), 5, "and every runtime again after an hour");
+    }
+
+    #[test]
+    fn elapsed_time_of_ps_is_read_in_all_its_shapes() {
+        assert_eq!(parse_elapsed(" 05:07\n"), Some(307));
+        assert_eq!(parse_elapsed("01:02:03"), Some(3723));
+        assert_eq!(parse_elapsed("4-11:15:09"), Some(4 * 86_400 + 40_509));
+        for bad in ["", "7", "a:b", "1-2", "1:2:3:4", "-5:00"] {
+            assert_eq!(parse_elapsed(bad), None, "{bad:?}");
+        }
+        // This test's own process: running for a moment, not in the future.
+        let started = process_started_ms(std::process::id()).unwrap();
+        assert!(started <= now_millis() && started + 3_600_000 > now_millis());
+        assert_eq!(process_started_ms(u32::MAX - 1), None);
+    }
+
+    /// A second adapter over the same providers and identity store: the core after a restart.
+    fn adapter_like(first: &AgentRuntimeAdapter) -> AgentRuntimeAdapter {
+        let next = adapter();
+        for manifest in first.providers.list() {
+            let _ = next.providers.register(manifest);
+        }
+        next.set_identity_store(first.identities.get().unwrap().clone())
+            .unwrap();
+        next
     }
 
     /// A line entered wakes the foreground observer at once, so a tab shows an agent starting

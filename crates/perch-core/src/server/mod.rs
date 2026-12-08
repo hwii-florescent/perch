@@ -1704,6 +1704,11 @@ fn spawn_agent_lifecycle_task(state: AppState) {
                     true
                 }
             };
+            // Live runtimes rely on files in Perch's temp directory for days; keep the OS from
+            // cleaning them as idle.
+            state
+                .agent_runtime
+                .keep_private_files(&|session| state.db.run_of(session).ok().flatten());
             match state.agent_runtime.refresh_current_providers(nudged).await {
                 Ok(changed) => {
                     for session_id in changed {
