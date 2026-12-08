@@ -118,6 +118,15 @@ pub fn terminal_key(key: &AgentKey) -> String {
     format!("agent-{:x}", hash.finalize())
 }
 
+/// Whether process `pid` exists (it may belong to another user).
+fn process_alive(pid: u32) -> bool {
+    i32::try_from(pid).is_ok_and(|pid| {
+        pid > 1
+            && (unsafe { libc::kill(pid, 0) } == 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+    })
+}
+
 /// Seconds in `ps`'s elapsed time, `[[dd-]hh:]mm:ss`.
 fn parse_elapsed(text: &str) -> Option<u64> {
     let text = text.trim();
@@ -181,6 +190,12 @@ struct ActiveRuntime {
     shell_agent: Option<crate::shell_integration::ShellAgent>,
     /// The foreground agent process a markerless lookup of the identity table already tried.
     adoption_tried: Option<u32>,
+    /// The adopted agent whose identity lookup could not be answered yet (its start time was
+    /// unknown): asked again each tick.
+    unsettled: Option<u32>,
+    /// Agents that left the foreground but whose process still runs (Ctrl-Z, `bg`): their run
+    /// goes on and ends when the process is gone.
+    parked: Vec<crate::shell_integration::ShellAgent>,
     observed_provider: String,
     title_tracker: Arc<Mutex<crate::agent_title::TitleTracker>>,
     output_detection: Arc<Mutex<(crate::agent_fleet::StatusDetection, String)>>,
@@ -679,22 +694,44 @@ impl AgentRuntimeAdapter {
                 Some(_) => {}
                 None => runtime.adoption_tried = None,
             }
-            if let Some(agent) = launched
-                .as_ref()
-                .filter(|agent| !reinstated && runtime.shell_agent.as_ref() != Some(agent))
-            {
-                // Newly adopted (a core restart, or an agent back in the foreground after being
-                // suspended): an earlier end of its identity was a mistake, not an exit, when
-                // the process is the one it was issued to.
-                reinstate(agent.pid, &agent.key.agent_id);
+            // Newly adopted (a core restart): an earlier end of its identity was a mistake, not an
+            // exit, when the process is the one it was issued to. Unanswered, it is asked again.
+            let pending = launched.as_ref().filter(|agent| {
+                !reinstated
+                    && (runtime.shell_agent.as_ref() != Some(agent)
+                        || runtime.unsettled == Some(agent.pid))
+            });
+            runtime.unsettled = pending.and_then(|agent| {
+                reinstate(agent.pid, &agent.key.agent_id)
+                    .is_none()
+                    .then_some(agent.pid)
+            });
+            if let Some(agent) = &launched {
+                runtime.parked.retain(|parked| parked.pid != agent.pid);
             }
+            // A parked agent's run ends with its process, which the snapshot confirms gone.
+            runtime.parked.retain(|parked| {
+                let there = processes.contains_key(&parked.pid);
+                if !there {
+                    if let Some(identities) = self.identities.get() {
+                        if let Err(error) = identities.revoke_launch(&key.session_id, parked.pid) {
+                            tracing::warn!(%error, "could not retire an ended agent's identity");
+                        }
+                    }
+                }
+                there
+            });
             let on_disk = marker.as_ref().ok().cloned().flatten();
-            if let Some(agent) = launched
-                .as_ref()
-                .filter(|agent| on_disk.as_ref() != Some(agent))
-            {
-                // The marker is gone, unreadable or names a nested launch. The shim reads it to
-                // refuse a second foreground agent: put the foreground agent's back.
+            if let Some(agent) = launched.as_ref().filter(|agent| {
+                on_disk.as_ref() != Some(*agent)
+                    && on_disk
+                        .as_ref()
+                        .is_none_or(|other| !process_alive(other.pid))
+            }) {
+                // The marker is gone, unreadable or names a process that no longer runs. The shim
+                // reads it to refuse a second foreground agent: put the foreground agent's back. A
+                // marker naming a live process is left alone: a launch that just replaced the
+                // agent this snapshot still shows, or a nested one.
                 if let Err(error) = crate::shell_integration::restore_marker(key, agent) {
                     tracing::debug!(%error, "could not restore the shell agent marker");
                 }
@@ -702,14 +739,16 @@ impl AgentRuntimeAdapter {
             if runtime.shell_agent != launched {
                 if let Some(ended) = runtime.shell_agent.as_ref() {
                     // That invocation's identity ends with it; the shell's launcher stays for
-                    // the next one the person starts.
-                    if let Some(identities) = self.identities.get() {
+                    // the next one the person starts. One that left the foreground but still runs
+                    // (suspended, in the background) is only parked: its run is not over.
+                    if launched.is_none() && processes.contains_key(&ended.pid) {
+                        runtime.parked.push(ended.clone());
+                    } else if let Some(identities) = self.identities.get() {
                         if let Err(error) = identities.revoke_launch(&key.session_id, ended.pid) {
                             tracing::warn!(%error, "could not retire an ended agent's identity");
                         }
                     }
-                    // A successful process snapshot confirmed that invocation
-                    // ended or was replaced. This is not a silence timeout.
+                    // The foreground agent left: the tab's native status is no longer its own.
                     runtime.native_status.store(false, Ordering::Release);
                     runtime.native_running = false;
                     self.lifecycle.transition(
@@ -1700,6 +1739,8 @@ impl AgentRuntimeAdapter {
                     native_running: false,
                     shell_agent: None,
                     adoption_tried: None,
+                    unsettled: None,
+                    parked: Vec::new(),
                     observed_provider: handle.provider_id.clone(),
                     title_tracker,
                     output_detection,
@@ -3733,6 +3774,8 @@ mod tests {
                 native_running: false,
                 shell_agent: None,
                 adoption_tried: None,
+                unsettled: None,
+                parked: Vec::new(),
                 observed_provider: "terminal".into(),
                 title_tracker: Arc::new(Mutex::new(Default::default())),
                 output_detection: Arc::new(Mutex::new((
@@ -3808,14 +3851,19 @@ mod tests {
         assert_eq!(adapter.shell_agents().len(), 1);
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
 
-        // A nested launch took the cleaned marker while the agent is still the foreground one: it stays,
-        // and the marker is put back.
-        std::fs::write(&marker, "pi 99\n").unwrap();
+        // A nested launch took the cleaned marker while the agent is still the foreground one: it
+        // stays. The nested agent runs, so the marker is left as it is; once it is gone, put back.
+        let nested = format!("pi {}\n", std::process::id());
+        std::fs::write(&marker, &nested).unwrap();
         adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
         assert!(
             alive(),
             "a nested launch's marker revoked the foreground agent"
         );
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), nested);
+        std::fs::write(&marker, "pi 2000000000\n").unwrap();
+        adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(alive());
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
 
         // The core restarts after the marker was cleaned, and an earlier build had already ended the
@@ -3841,23 +3889,33 @@ mod tests {
         assert_eq!(restarted.shell_agents().len(), 1);
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
 
-        // Suspended with Ctrl-Z it leaves the foreground, which ends the invocation; `fg` brings the
-        // very same process, and its token, back.
-        restarted
-            .observe_processes("10 1 S zsh zsh\n11 10 T claude claude", &long_ago)
-            .unwrap();
-        assert!(!alive());
+        // Suspended with Ctrl-Z it leaves the foreground, but its process runs: its run goes on, and
+        // `fg` brings the same agent back.
+        let suspended = "10 1 S zsh zsh\n11 10 T claude claude";
+        restarted.observe_processes(suspended, &long_ago).unwrap();
+        assert!(alive(), "a suspended agent lost its token");
+        assert!(restarted.shell_agents().is_empty());
         restarted.observe_processes(WITH_AGENT, &long_ago).unwrap();
-        assert!(
-            alive(),
-            "an agent brought back with fg stayed without its token"
-        );
+        assert!(alive());
+        assert_eq!(restarted.shell_agents().len(), 1);
 
-        // A confirmed exit still ends the run, with or without a marker.
+        // Only the process being gone ends the run: suspended, then gone, with or without a marker.
+        restarted.observe_processes(suspended, &long_ago).unwrap();
+        assert!(alive());
         std::fs::remove_file(&marker).unwrap();
         restarted.observe_processes(AT_PROMPT, &long_ago).unwrap();
         assert!(!alive());
         assert!(restarted.shell_agents().is_empty());
+
+        // A marker that is there but whose start time cannot be told yet: adopted, and asked again.
+        let third = adapter_like(&adapter);
+        shell_tab(&third, &session);
+        std::fs::write(&marker, "claude 11\n").unwrap();
+        third.observe_processes(WITH_AGENT, &|_| None).unwrap();
+        assert_eq!(third.shell_agents().len(), 1);
+        assert!(!alive());
+        third.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(alive(), "the lookup was not asked again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
