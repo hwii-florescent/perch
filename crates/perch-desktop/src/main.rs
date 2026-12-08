@@ -6,6 +6,7 @@
 //! supplies the native window chrome.
 
 mod browser;
+mod everyday;
 #[cfg(target_os = "macos")]
 mod glass;
 #[cfg(target_os = "macos")]
@@ -274,6 +275,8 @@ fn main() {
         // Close Tab uses the effective Settings > Keyboard binding in every webview.
         .on_menu_event(|app, event| {
             #[cfg(target_os = "macos")]
+            menu::on_menu_event(app, &event);
+            #[cfg(target_os = "macos")]
             browser::on_menu_event(app, event);
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
@@ -302,7 +305,13 @@ fn main() {
             browser::browser_action,
             browser::browser_url,
             browser::browser_info,
-            browser::browser_shortcuts
+            browser::browser_shortcuts,
+            everyday::browser_status,
+            everyday::browser_find,
+            everyday::browser_download,
+            everyday::browser_appearance,
+            everyday::browser_clear_data,
+            everyday::browser_remove_profile
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]

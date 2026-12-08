@@ -48,6 +48,7 @@ export const SEARCH_ENGINES = [
   { id: "brave", label: "Brave" },
 ];
 const PANE_LABELS = "perch.paneLabels.enabled";
+const NO_LOCAL_ACCESS = Object.freeze([]);
 
 export function useGeneralProps() {
   const { settings, updateSettings } = useSettings();
@@ -55,16 +56,21 @@ export function useGeneralProps() {
   const storage = host().storage;
   const [paneLabels, setPaneLabels] = useState(() => storage.getItem(PANE_LABELS) !== "0");
   const [sendWhileWorking, setSend] = useState(() => (storage.getItem(SEND_WHILE_WORKING_KEY) === "queue" ? "queue" : "steer"));
+  const canStorage = useHostSnapshot((perch) => perch.coreCan("storage.v1"));
+  const localAccess = useHostSnapshot((perch) => perch.localAccess?.() ?? NO_LOCAL_ACCESS);
   return {
     settings, isMobile: false, paneLabels, sendWhileWorking,
     agentChoices: choices.map((choice) => ({ id: choice.id, label: choice.label })),
-    searchEngines: SEARCH_ENGINES,
+    searchEngines: SEARCH_ENGINES, localAccess,
     actions: {
+      endLocalAccess: (id) => { host().command("browser.endLocalAccess", { id }); },
       updateSettings,
       setPaneLabels: (on) => { storage.setItem(PANE_LABELS, on ? "1" : "0"); setPaneLabels(on); },
       setSendWhileWorking: (mode) => { storage.setItem(SEND_WHILE_WORKING_KEY, mode); setSend(mode); },
       // The history is the core's (the desktop app's address bar reads it), so clearing it here clears it there.
       clearBrowsingHistory: () => { host().send("browser.history.clear", {}); },
+      // Storage is this computer's core's: offered once it can scan (`storage.v1`).
+      openStorage: canStorage ? () => { host().command("global.storage"); } : undefined,
     },
   };
 }
@@ -113,25 +119,6 @@ export function useTerminalProps() {
 }
 
 // ---- Keyboard ---------------------------------------------------------------------------------------------------------
-
-/** The most rows of the Keyboard page drawn at once. A screen is drawn again each frame inside a 50 ms script budget and a
- * row is a handful of elements, so the whole table (a page of 110 rows) cannot be; the page shows one group at a time,
- * a long group in parts. ponytail: the web scrolls the whole table; a window that draws a long list without rebuilding
- * it each frame (a virtual list) would show it whole. */
-export const KEYBOARD_PAGE_ROWS = 20;
-
-/** The Keyboard page's groups cut into pages of at most `KEYBOARD_PAGE_ROWS` rows: `{id, title, groups}` each, where
- * `groups` is what the stock page takes. A group over the size is cut evenly and its parts titled `(1/2)`. */
-export function keyboardPages(groups) {
-  return groups.flatMap((group) => {
-    const parts = Math.max(1, Math.ceil(group.rows.length / KEYBOARD_PAGE_ROWS));
-    const size = Math.ceil(group.rows.length / parts);
-    return Array.from({ length: parts }, (_, k) => {
-      const title = parts > 1 ? `${group.title} (${k + 1}/${parts})` : group.title;
-      return { id: `${group.id}${parts > 1 ? `-${k + 1}` : ""}`, title, groups: [{ ...group, title, rows: group.rows.slice(k * size, (k + 1) * size) }] };
-    });
-  });
-}
 
 export function useKeyboardProps() {
   const keyboard = useHostSnapshot((perch) => perch.keyboard());
@@ -289,7 +276,7 @@ export function useDevicesProps() {
       pairCancel: () => { setPairing(null); ask("device.pair.cancel").then(take); },
       revoke: (deviceId) => { ask("device.revoke", { deviceId }).then(take); },
       pairLink,
-      openExternal: (url) => { host().command("link.open", { url }); },
+      openExternal: (url) => { host().command("link.open", { url, external: true }); },
     },
   };
 }
@@ -329,7 +316,7 @@ export function useAgentsProps() {
       refresh: () => fetchList(),
       setEnabled: (providerId, enabled) => fetchList({ providerId, enabled }),
       setDefault: (providerId) => fetchList({ providerId, isDefault: true }),
-      openExternal: (url) => { host().command("link.open", { url }); },
+      openExternal: (url) => { host().command("link.open", { url, external: true }); },
     },
   };
 }

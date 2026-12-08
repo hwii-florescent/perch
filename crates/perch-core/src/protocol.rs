@@ -132,6 +132,15 @@ pub struct SettingsData {
     /// Address-bar search suggestions from the search engine. Missing means off.
     #[serde(default)]
     pub browser_search_suggestions: bool,
+    /// Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). Missing means off.
+    #[serde(default)]
+    pub browser_web_inspector: bool,
+    /// Where web links from terminals, chat and Markdown open: "system" or "perch". Missing means perch.
+    #[serde(default = "crate::settings::default_browser_links")]
+    pub browser_links: String,
+    /// The browser profiles the person made (capability `browser.profiles.v1`). Missing means none.
+    #[serde(default)]
+    pub browser_profiles: Vec<crate::settings::BrowserProfile>,
     /// Plan-usage alert threshold in percent; 0 = off. Missing on older peers means 80.
     #[serde(default = "crate::settings::default_usage_limit_alert")]
     pub usage_limit_alert: u8,
@@ -279,6 +288,13 @@ pub struct SettingsPatch {
     pub browser_search_engine: Option<String>,
     #[serde(default)]
     pub browser_search_suggestions: Option<bool>,
+    #[serde(default)]
+    pub browser_web_inspector: Option<bool>,
+    #[serde(default)]
+    pub browser_links: Option<String>,
+    /// The whole list; one with no id is new and gets one.
+    #[serde(default)]
+    pub browser_profiles: Option<Vec<crate::settings::BrowserProfile>>,
     #[serde(default)]
     pub usage_limit_alert: Option<u8>,
     #[serde(default)]
@@ -516,6 +532,65 @@ pub struct SuggestionItem {
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
+}
+
+/// One browser page a window holds (`browser.pages`, capability `browser.agent.v1`). Only pages with an address
+/// are reported; whether one has a live view is the window's to say when a command comes (`page_not_shown`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserPageReport {
+    /// The window's key for the page: a browser tab's id (`<workspace>\n\0browser\n<url>`) or a drawer page's
+    /// `drawer\n<id>`. Agents never see it; the core derives the page id they use from it.
+    pub key: String,
+    pub workspace_id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub on_screen: bool,
+    /// When the page last came on screen in this window, in milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused_at: Option<u64>,
+    /// The engine that runs the page script (`webkit`); absent where none can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// The page has a live view, on screen or not: it can be read and acted on. An older window never says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
+}
+
+/// What an agent's consent card or grant reaches (capability `agent.consent.v1`): `local_pages` (every loopback page of
+/// the run's workspace), `origin` (one site's pages of the workspace), `pictures` (pictures and PDFs of `origin`'s pages,
+/// which Perch cannot fully check), or `upload` (one file of the workspace into a page of `origin`,
+/// asked every time). Computer use adds its own kinds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentTarget {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+/// One live grant of one agent run (`agent.consent.grants`): it ends with the run, or on Stop.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentGrant {
+    pub session_id: String,
+    pub agent: String,
+    pub workspace_id: String,
+    pub target: ConsentTarget,
+    /// When the person allowed it, in milliseconds since the epoch.
+    pub since: u64,
+}
+
+/// A Project, as a consent card and Settings name it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsentProject {
+    pub id: String,
+    pub name: String,
 }
 
 /// Who may message a bot on one of its sources: the person's stable id there (a Telegram user id,
@@ -852,9 +927,91 @@ pub struct BrowserHistoryEntry {
     pub title: String,
 }
 
+/// A note the person wrote on one element of a browser page in Design mode (capability `browser.notes.v1`,
+/// `crate::browser_notes`). `comment`, `intent` and `strokes` are the person's; `url`, `title`, `origin` and
+/// `element` came from the page and are untrusted. An agent sees a note only once the person sent or shared it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserNote {
+    pub id: String,
+    pub workspace_id: String,
+    /// The page's id, as agents know it (`browser_agent::page_id` of the window's page key).
+    pub page_id: String,
+    /// The page's address when picked, redacted (no fragment, user info or secret query value).
+    pub url: String,
+    pub title: String,
+    pub origin: String,
+    pub element: BrowserNoteElement,
+    pub comment: String,
+    /// `fix`, `change` or `question`.
+    pub intent: String,
+    #[serde(default)]
+    pub strokes: Vec<BrowserNoteStroke>,
+    /// Likely source files, from a workspace search: a guess.
+    #[serde(default)]
+    pub hints: Vec<BrowserNoteHint>,
+    #[serde(default)]
+    pub has_picture: bool,
+    #[serde(default)]
+    pub has_drawing: bool,
+    /// Readable by `perch browser notes` in this workspace.
+    #[serde(default)]
+    pub shared: bool,
+    /// Sent to an agent through Context Bridge.
+    #[serde(default)]
+    pub sent: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// The element a note points at, as the core checked it (`browser_notes::check_element`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserNoteElement {
+    pub tag: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub selector: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub html: String,
+    #[serde(default)]
+    pub styles: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub attributes: std::collections::BTreeMap<String, String>,
+    /// `[x, y, width, height]` in the page's CSS pixels, from the viewport's top left.
+    #[serde(rename = "box")]
+    pub bounds: [f64; 4],
+    /// A password, card or one-time-code field: no name, text or HTML is kept.
+    #[serde(default)]
+    pub secret: bool,
+}
+
+/// One stroke the person drew on a note's picture: `pen` (a line through `points`), `arrow` or `box` (from the first
+/// point to the second). Points are `[x, y]` between 0 and 1 of the picture's width and height.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserNoteStroke {
+    pub tool: String,
+    pub points: Vec<[f64; 2]>,
+}
+
+/// A likely source file of a note's element: a workspace-relative path and a line. A guess, never used to edit.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserNoteHint {
+    pub path: String,
+    pub line: u32,
+}
+
 /// One durable attention event (`server/attention.rs`). `kind`: `question`
 /// (Needs You until answered), `failed` (Needs You until the next turn),
-/// `finished` / `exited` (Recent updates). `certainty`: `verified` (native
+/// `finished` / `exited` (Recent updates), `bot` (Needs You while anything waits for the person at a
+/// bot; `summary` says what, and it is never stored). `certainty`: `verified` (native
 /// bridge or lifecycle evidence), `heuristic` (title/output guess) or
 /// `unconfirmed` (evidence predates a restart). Read is not resolved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1063,7 +1220,9 @@ pub struct WorktreePreservedBranch {
 /// One background worktree create (`worktree.job.start`), as broadcast in
 /// `worktree.jobs`. A job leaves the list when it succeeds (its workspace
 /// arrives as `workspace.updated`) or once a cancel has cleaned up; a failed
-/// job stays, with `error`, until it is retried or dismissed.
+/// job stays, with `error`, until it is retried or dismissed. A job started
+/// with `runSetup` (`project.setup.v1`) stays once it succeeded, as `done`
+/// with its `setup`, until it is dismissed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeJob {
@@ -1072,7 +1231,7 @@ pub struct WorktreeJob {
     pub branch: String,
     /// Where the checkout is being created.
     pub path: String,
-    /// `"running"` | `"cancelling"` | `"failed"`.
+    /// `"running"` | `"cancelling"` | `"failed"` | `"done"`.
     pub status: String,
     /// Human-readable step, e.g. `"Checking out"`.
     pub phase: String,
@@ -1082,6 +1241,76 @@ pub struct WorktreeJob {
     /// Set by a hub on a job relayed from that host (`jobId` is then qualified).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_id: Option<String>,
+    /// A `done` job's setup command: what came of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<WorktreeSetupOutcome>,
+}
+
+/// What came of a new checkout's setup command (`project.setup.v1`): `started` in a new Run terminal
+/// (`sessionId`), `skipped` with nothing run (`reason`), or `unknown`: admitted, and its start not
+/// confirmed (`reason`, and the kept `sessionId`). An unknown start is never retried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeSetupOutcome {
+    /// `"started"` | `"skipped"` | `"unknown"`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One leftover a storage scan found (`storage.state`, capability `storage.v1`). `path` is for
+/// showing only: a clean names items by `id`, from the latest scan, never by path. `lock` says
+/// why it cannot be cleaned now; such an item is never deleted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageItem {
+    pub id: String,
+    /// `"build"` | `"apps"` | `"xcode"` | `"caches"` | `"perch"`.
+    pub category: String,
+    pub label: String,
+    pub path: String,
+    /// On-disk size, as `du` counts it.
+    pub bytes: u64,
+    /// The newest change inside it, in ms since the epoch; 0 when unknown.
+    pub modified_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<String>,
+    /// Why deleting it may disturb work (running Perch sessions in its project). It can still be
+    /// ticked: the person decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// How many folders or files it is: a group of copies counts each.
+    pub parts: u32,
+}
+
+/// A place a storage scan did not read, and why (`"Needs Full Disk Access"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageNote {
+    pub path: String,
+    pub reason: String,
+}
+
+/// Where a running storage scan is: step `done` of `total`, in `root`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageProgress {
+    pub root: String,
+    pub done: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+}
+
+/// What the latest clean did with one item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageResult {
+    pub id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// A request-scoped, persisted approval receipt for a destructive Git action.
@@ -1392,6 +1621,29 @@ pub struct NativeUiSnapshot {
     pub subagents: Vec<NativeUiSubagent>,
 }
 
+/// A picture, SVG or HTML page an agent put into its conversation with `perch show` (`crate::visuals`, capability
+/// `chat.visuals.v1`), drawn after the block named in `after`; empty: after the last block. A client fetches the
+/// copy the core kept from `GET visual?id=`, draws only the kinds it knows and shows any other as a quiet row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUiVisual {
+    pub id: String,
+    pub after: String,
+    /// `picture` (PNG, JPEG, GIF or WebP), `svg`, or `html` (a page, drawn as a card that opens it sandboxed; its
+    /// copy is served under `crate::visuals::HTML_CSP`).
+    pub kind: String,
+    /// Plain text; any control or formatting character is written out.
+    pub title: String,
+    /// The natural size in pixels, when the bytes say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// The file it was copied from, relative to the session's Workspace; absent for one from the run's notes folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 /// One subagent a lead session started.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1665,6 +1917,68 @@ pub enum ClientMessage {
     #[serde(rename = "browser.suggest", rename_all = "camelCase")]
     BrowserSuggest { request_id: String, query: String },
 
+    /// The notes of a workspace's page (`pageKey`, the window's key for it; none: every page of the workspace)
+    /// (capability `browser.notes.v1`). Answered with `browser.notes.result`.
+    #[serde(rename = "browser.notes.list", rename_all = "camelCase")]
+    BrowserNotesList {
+        request_id: String,
+        workspace_id: String,
+        #[serde(default)]
+        page_key: Option<String>,
+    },
+
+    /// Save a note. Without `id`, a new one on the element the window's page script described (`element`, checked by
+    /// the core) with its picture (`picture`, base64 PNG); with `id`, the person's changes to that note (`comment`,
+    /// `intent`, `strokes`). The core draws the strokes on the picture. Answered with `browser.notes.result`.
+    #[serde(rename = "browser.notes.save", rename_all = "camelCase")]
+    BrowserNotesSave {
+        request_id: String,
+        workspace_id: String,
+        page_key: String,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        url: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        element: Option<serde_json::Value>,
+        #[serde(default)]
+        comment: String,
+        #[serde(default)]
+        intent: String,
+        #[serde(default)]
+        strokes: Vec<BrowserNoteStroke>,
+        #[serde(default)]
+        picture: Option<String>,
+    },
+
+    /// Delete notes and their pictures. Answered with `browser.notes.result`.
+    #[serde(rename = "browser.notes.delete", rename_all = "camelCase")]
+    BrowserNotesDelete {
+        request_id: String,
+        workspace_id: String,
+        note_ids: Vec<String>,
+    },
+
+    /// Share notes with the agents of their workspace (`perch browser notes`), or stop sharing them. Answered with
+    /// `browser.notes.result`.
+    #[serde(rename = "browser.notes.share", rename_all = "camelCase")]
+    BrowserNotesShare {
+        request_id: String,
+        workspace_id: String,
+        note_ids: Vec<String>,
+        shared: bool,
+    },
+
+    /// A note's pictures, for the person's tray and editor. Answered with `browser.notes.picture.result`.
+    #[serde(rename = "browser.notes.picture", rename_all = "camelCase")]
+    BrowserNotesPicture {
+        request_id: String,
+        workspace_id: String,
+        note_id: String,
+    },
+
     /// Read the Instructions of a Project (`scope: "project"`) or Workspace (`"workspace"`) on
     /// this core (capability `instructions.v1`). Answered with `instructions.state`.
     #[serde(rename = "instructions.get", rename_all = "camelCase")]
@@ -1733,6 +2047,63 @@ pub enum ClientMessage {
         instance: Option<String>,
         #[serde(default)]
         phase: Option<String>,
+    },
+
+    /// The window's browser pages, whole on every change (capability `browser.agent.v1`: a client sends it only
+    /// to a core that advertises it). The core files them under this connection and forgets them when it closes;
+    /// sending it also subscribes the connection to `browser.activity`.
+    #[serde(rename = "browser.pages", rename_all = "camelCase")]
+    BrowserPages {
+        #[serde(default)]
+        pages: Vec<BrowserPageReport>,
+        /// What the window does beyond reading: `browser.capture.v1` (it records its pages' console and requests and
+        /// makes PDFs) and `browser.act.v1` (it carries out agents' actions with their safeguards). An older window says
+        /// none and is sent no `console`, `network`, `pdf` or action. `browser.background.v1`: it keeps the pages
+        /// agents open live out of sight, gives a fresh one a store of its own, and is asked before one is closed.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
+    },
+
+    /// The window's answer to `browser.command`: the page script's answer (`value`), or a refusal code
+    /// (`error`: `page_not_shown`, `no_page`, `not_on_screen`, `engine_unavailable`, ...). Taken only from the
+    /// connection the command went to.
+    #[serde(rename = "browser.result", rename_all = "camelCase")]
+    BrowserResult {
+        request_id: String,
+        #[serde(default)]
+        ok: bool,
+        #[serde(default)]
+        value: Option<serde_json::Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+
+    /// This viewer shows agents' consent cards and bars (capability `agent.consent.v1`: a client sends it only to a
+    /// core that advertises it). The core answers with every waiting `agent.consent.request` and the
+    /// `agent.consent.grants`, and from then on sends this connection the consent family. A phone's is ignored.
+    #[serde(rename = "agent.consent.watch")]
+    AgentConsentWatch {
+        /// `agent.consent.project.v1`: it offers a local page's card's third answer (`allow_project`) and keeps it. A
+        /// viewer without it is told of no Project.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
+    },
+
+    /// The person's answer to a consent card: `allow`, `not_now` or, where the card names a `project`,
+    /// `allow_project` (local pages for every run of that Project until this viewer goes, Stop or Settings ends it).
+    /// The first answer from a watching viewer wins; a later one, or one for a card that has closed, does nothing.
+    #[serde(rename = "agent.consent.answer", rename_all = "camelCase")]
+    AgentConsentAnswer { request_id: String, answer: String },
+
+    /// Stop on an agent bar: every grant of `sessionId`'s run ends at once and its waiting cards close (no id: every
+    /// run's), and so does its Project's answer. With `projectId` (Settings) only that Project's answer ends, with
+    /// what it gave.
+    #[serde(rename = "agent.consent.revoke", rename_all = "camelCase")]
+    AgentConsentRevoke {
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_id: Option<String>,
     },
 
     /// The index of a Project's memory files on this core (capability `memory.v1`). Answered
@@ -1806,7 +2177,9 @@ pub enum ClientMessage {
         card_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         suggestion_id: Option<String>,
-        generation: u64,
+        /// None from a view that holds no lease: `dismiss` for a stopped bot's session needs none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2646,6 +3019,9 @@ pub enum ClientMessage {
         context_lines: Option<u32>,
         #[serde(default)]
         path: Option<String>,
+        /// With `path`: a renamed file's old path, so it reads as one rename.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_path: Option<String>,
     },
 
     /// Stage exact authorized paths or one validated patch. Exactly one of
@@ -2850,6 +3226,14 @@ pub enum ClientMessage {
         /// Nest the new workspace under this one (capability `workspace.nest`).
         #[serde(default)]
         parent_workspace_id: Option<String>,
+        /// Run the project's setup command in the new checkout (`project.setup.v1`): the command
+        /// exactly as the form showed it. A saved command that differs runs nothing.
+        #[serde(default)]
+        run_setup: Option<String>,
+        /// With `runSetup`: the folder the form showed it running in. A checkout made anywhere else runs
+        /// nothing.
+        #[serde(default)]
+        setup_folder: Option<String>,
     },
 
     /// Remove the worktree checked out at `path`. Refused with
@@ -2907,6 +3291,12 @@ pub enum ClientMessage {
         /// A remote host's job: routed there by the hub, never run here.
         #[serde(default)]
         host_id: Option<String>,
+        /// As `worktree.create`'s: the setup command the form showed (`project.setup.v1`).
+        #[serde(default)]
+        run_setup: Option<String>,
+        /// As `worktree.create`'s: the folder the form showed setup running in.
+        #[serde(default)]
+        setup_folder: Option<String>,
     },
 
     /// Cancel a running job: git is killed and anything the job created (the
@@ -2921,6 +3311,21 @@ pub enum ClientMessage {
     /// Drop a failed job from the list.
     #[serde(rename = "worktree.job.dismiss", rename_all = "camelCase")]
     WorktreeJobDismiss { job_id: String },
+
+    /// Scan this computer for leftovers (capability `storage.v1`, a person's own computer only).
+    /// Starts a scan, or a new one after one finished; ignored while one runs. Progress and the
+    /// result arrive as `storage.state`.
+    #[serde(rename = "storage.scan")]
+    StorageScan {},
+
+    /// Stop a running scan. The last finished scan stays.
+    #[serde(rename = "storage.cancel")]
+    StorageCancel {},
+
+    /// Delete these items of the latest scan, each checked again just before. Ids only, never
+    /// paths; an id the latest scan does not have is refused.
+    #[serde(rename = "storage.clean", rename_all = "camelCase")]
+    StorageClean { ids: Vec<String> },
 
     /// List durable projects on one host.  The request id is echoed by the
     /// response so concurrent sidebar refreshes cannot race each other.
@@ -2949,6 +3354,20 @@ pub enum ClientMessage {
         request_id: String,
         project_id: String,
         commands: Vec<String>,
+    },
+
+    /// Set the project's worktree setup command (`project.setup.v1`), kept in its settings as
+    /// `worktreeSetup` (`{command, forAgents}`); no `command` clears it. Saving runs nothing. A new
+    /// checkout runs it when its create form showed it, and, with `forAgents`, for `perch spawn
+    /// --worktree`. Replies with `project.updated`.
+    #[serde(rename = "project.setup", rename_all = "camelCase")]
+    ProjectSetup {
+        request_id: String,
+        project_id: String,
+        #[serde(default)]
+        command: Option<String>,
+        #[serde(default)]
+        for_agents: bool,
     },
 
     #[serde(rename = "project.rename", rename_all = "camelCase")]
@@ -3104,6 +3523,31 @@ pub enum ServerMessage {
     BrowserSuggestResult {
         request_id: String,
         suggestions: Vec<String>,
+    },
+
+    /// Reply to `browser.notes.list`, `.save`, `.delete` and `.share` (capability `browser.notes.v1`): the notes of
+    /// the page asked about (`pageId`), or of the whole workspace, oldest first. `saved` names the note a save made
+    /// or changed.
+    #[serde(rename = "browser.notes.result", rename_all = "camelCase")]
+    BrowserNotesResult {
+        request_id: String,
+        workspace_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+        notes: Vec<BrowserNote>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved: Option<String>,
+    },
+
+    /// Reply to `browser.notes.picture`: the note's picture and drawing as base64 PNG, when it has them.
+    #[serde(rename = "browser.notes.picture.result", rename_all = "camelCase")]
+    BrowserNotesPictureResult {
+        request_id: String,
+        note_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picture: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drawing: Option<String>,
     },
 
     /// Reply to `instructions.get` and `instructions.set`: what is stored for the scope.
@@ -3318,6 +3762,10 @@ pub enum ServerMessage {
         /// bot's latest posts and every one still waiting for the person, oldest first.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         posts: Vec<BotPost>,
+        /// The session leads a bot that is stopped: its posts are answered and its suggested tasks
+        /// dismissed without the input lease, which no view can hold then.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stopped: bool,
     },
 
     /// Reply to `inbound.act`. `outcome`: `done` or `refused` (nothing changed; `reason` says why).
@@ -3374,6 +3822,103 @@ pub enum ServerMessage {
     /// `bots.list` (an older client is sent nothing new); it asks again.
     #[serde(rename = "bots.changed")]
     BotsChanged {},
+
+    /// One agent command for one page, sent only to the connection that reported it (capability
+    /// `browser.agent.v1`). The window runs `script` in the page's isolated content world `perch-agent` (for
+    /// `shot`, to find the element's box, then takes WebKit's picture of the page alone) and answers
+    /// `browser.result`. It never makes a view for it: a page without one answers `page_not_shown`.
+    #[serde(rename = "browser.command", rename_all = "camelCase")]
+    BrowserCommand {
+        request_id: String,
+        page_id: String,
+        /// The window's own key for the page, as its `browser.pages` named it.
+        key: String,
+        verb: String,
+        /// The verb's arguments; for a window that runs only the page script it ships (`browser.own-scripts.v1`),
+        /// the script's JSON call too (`call`).
+        #[serde(default)]
+        args: serde_json::Value,
+        /// The page script, for a window that does not build its own; absent for one that does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script: Option<String>,
+        /// The agent's session it is for: a window that saw that session stopped runs nothing of it (`stopped`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+
+    /// The core took a Stop of `session_id`'s runs (every run's, without one), told to each window that acts behind
+    /// every `browser.command` it sent that window before: a window that holds the session's commands since its own Stop
+    /// lets later ones run, which the core sent only once the person allowed the run again.
+    #[serde(rename = "browser.stopped", rename_all = "camelCase")]
+    BrowserStopped {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+
+    /// What an agent did in a page, for the person's windows: only connections that sent `browser.pages` get it.
+    #[serde(rename = "browser.activity", rename_all = "camelCase")]
+    BrowserActivity {
+        page_id: String,
+        session_id: String,
+        agent: String,
+        verb: String,
+        summary: String,
+        at: u64,
+    },
+
+    /// An agent's `perch browser open` made browser tab `key` in its workspace (capability `browser.agent.v1`, only to
+    /// connections that sent `browser.pages` with capability `browser.act.v1`, before the tab reaches the shared tabs, and again to one
+    /// that first sends it later): the window starts it at `url`, in the agents' WebKit data store (a fresh page: one of its own that keeps
+    /// nothing), which shares nothing with the person's logins.
+    #[serde(rename = "browser.agent.open", rename_all = "camelCase")]
+    BrowserAgentOpen {
+        key: String,
+        workspace_id: String,
+        session_id: String,
+        url: String,
+        /// The window answers `browser.result` under it: ok when it makes the page, else why not
+        /// (`no_window_grant`: the person allowed the run that site nowhere in this window). Absent when a window that
+        /// reports later is told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
+
+    /// A card asking the person to let an agent go on (capability `agent.consent.v1`, only to viewers that sent
+    /// `agent.consent.watch`). The core wrote its words; a viewer draws them as they are, with `allowLabel` and Not now,
+    /// and answers `agent.consent.answer` once. It closes by `agent.consent.closed`, at `expiresAt` at the latest.
+    #[serde(rename = "agent.consent.request", rename_all = "camelCase")]
+    AgentConsentRequest {
+        request_id: String,
+        session_id: String,
+        agent: String,
+        workspace_id: String,
+        target: ConsentTarget,
+        /// `observe`, `act`, `upload` or `pictures`.
+        class: String,
+        title: String,
+        detail: String,
+        allow_label: String,
+        expires_at: u64,
+        /// The card may be answered `allow_project`, for this Project: a local page's card, told only to a viewer with
+        /// `agent.consent.project.v1`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ConsentProject>,
+    },
+
+    /// A card closed everywhere: `allowed`, `not_now`, `not_answered` or `stopped`.
+    #[serde(rename = "agent.consent.closed", rename_all = "camelCase")]
+    AgentConsentClosed { request_id: String, outcome: String },
+
+    /// Every live grant, whole on every change: what the agent bars show (with Stop).
+    #[serde(rename = "agent.consent.grants", rename_all = "camelCase")]
+    AgentConsentGrants {
+        #[serde(default)]
+        grants: Vec<ConsentGrant>,
+        /// The Projects whose runs may use local pages without a card, for a viewer with
+        /// `agent.consent.project.v1`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        projects: Vec<ConsentProject>,
+    },
 
     /// Reply to `browser.history.search`, best match first.
     #[serde(rename = "browser.history.result", rename_all = "camelCase")]
@@ -4163,6 +4708,9 @@ pub enum ServerMessage {
         /// Remove with `deleteBranch`: the branch git would not delete.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preserved_branch: Option<WorktreePreservedBranch>,
+        /// A create sent with `runSetup`: what came of the setup command.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setup: Option<WorktreeSetupOutcome>,
     },
 
     /// Failure reply to any `worktree.*` request. `dirty` is true only when
@@ -4193,6 +4741,32 @@ pub enum ServerMessage {
         /// Set by a hub on a list relayed from that host; one list per host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host_id: Option<String>,
+    },
+
+    /// This computer's storage scan, whole: sent on connect once there is one, and after every
+    /// change (at most every 250 ms while scanning). `results` and `freedBytes` are the latest
+    /// clean's. Never relayed to another computer's hub.
+    #[serde(rename = "storage.state", rename_all = "camelCase")]
+    StorageState {
+        #[serde(default)]
+        scanning: bool,
+        #[serde(default)]
+        cleaning: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<StorageProgress>,
+        #[serde(default)]
+        items: Vec<StorageItem>,
+        #[serde(default)]
+        not_scanned: Vec<StorageNote>,
+        #[serde(default)]
+        freed_bytes: u64,
+        #[serde(default)]
+        results: Vec<StorageResult>,
+        /// When the items were found, ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scanned_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
 
     /// A local workspace's shared tabs: sent on connect for each workspace that

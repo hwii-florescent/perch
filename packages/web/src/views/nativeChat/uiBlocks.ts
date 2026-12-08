@@ -11,10 +11,23 @@ export type UiBlock =
   | { type: "bars"; title?: string; items: { label: string; value: number }[] };
 
 export const MAX_UI_ITEMS = 200;
+/** A table's most columns; its rows may be longer, and are drawn this wide. */
+export const MAX_UI_COLUMNS = 20;
+/** The most `perch-ui` fences a message draws as blocks; a later one shows as the code it is. */
+export const MAX_UI_FENCES = 20;
 const TONES = ["info", "success", "warning", "error"];
 const STATES = ["todo", "doing", "done", "failed"];
 
 const str = (value: unknown): string | undefined => typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : undefined;
+/** A bar's value as `Number()` reads it, or 0 when that is not finite or throws (an object whose `toString` is no function). */
+const num = (value: unknown): number => {
+  try {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  } catch {
+    return 0;
+  }
+};
 const tone = (value: unknown): Tone | undefined => TONES.includes(value as string) ? value as Tone : undefined;
 const list = (value: unknown): Record<string, unknown>[] | null =>
   Array.isArray(value) && value.length <= MAX_UI_ITEMS && value.every((item) => item && typeof item === "object" && !Array.isArray(item)) ? value as Record<string, unknown>[] : null;
@@ -33,7 +46,7 @@ function block(raw: unknown): UiBlock | null {
       return { type: "stats", items: items.map((i) => ({ label: str(i.label) ?? "", value: str(i.value) ?? "", ...(str(i.hint) ? { hint: str(i.hint) } : {}), ...(tone(i.tone) ? { tone: tone(i.tone) } : {}) })) };
     }
     case "table": {
-      if (!Array.isArray(o.columns) || !Array.isArray(o.rows) || o.columns.length > 20 || o.rows.length > MAX_UI_ITEMS) return null;
+      if (!Array.isArray(o.columns) || !Array.isArray(o.rows) || o.columns.length > MAX_UI_COLUMNS || o.rows.length > MAX_UI_ITEMS) return null;
       if (!o.rows.every(Array.isArray)) return null;
       return { type: "table", columns: o.columns.map((c) => str(c) ?? ""), rows: (o.rows as unknown[][]).map((row) => row.map((cell) => str(cell) ?? "")), ...(str(o.caption) ? { caption: str(o.caption) } : {}) };
     }
@@ -45,7 +58,7 @@ function block(raw: unknown): UiBlock | null {
     case "bars": {
       const items = list(o.items);
       if (!items) return null;
-      return { type: "bars", items: items.map((i) => ({ label: str(i.label) ?? "", value: Number.isFinite(Number(i.value)) ? Number(i.value) : 0 })), ...(str(o.title) ? { title: str(o.title) } : {}) };
+      return { type: "bars", items: items.map((i) => ({ label: str(i.label) ?? "", value: num(i.value) })), ...(str(o.title) ? { title: str(o.title) } : {}) };
     }
     default:
       return null;

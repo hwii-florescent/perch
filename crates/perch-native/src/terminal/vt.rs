@@ -12,7 +12,7 @@
 //! program, in whatever keyboard and mouse modes it has asked for.
 //!
 //! The server keeps its own emulator (`perchd::screen`) to repaint an attach; this one is the
-//! view's. Both have grapheme clustering (mode 2027) on from the start, so their width rules,
+//! view's. Both have grapheme clustering (mode 2027) on from the start and after a reset, so their width rules,
 //! and therefore where a row wraps, agree, and a combining sequence or VS16 emoji is one cell.
 //!
 //! Everything here is a read of, or a write to, native handles that are not thread-safe, so a
@@ -598,8 +598,9 @@ impl Vt {
                 mode: GRAPHEME_CLUSTERING,
                 value: true,
             };
+            // As the reset default, so a program's full reset keeps it on, as perchd's screen does.
             set(
-                g::GHOSTTY_TERMINAL_OPT_MODE,
+                g::GHOSTTY_TERMINAL_OPT_MODE_DEFAULT,
                 &clustering as *const g::GhosttyTerminalModeConfig as *const c_void,
             );
             let hold: g::GhosttyTerminalRenderHoldFn = Some(on_render_hold);
@@ -1623,6 +1624,9 @@ mod tests {
         assert_eq!(frame.rows[0][0].text, "\u{270d}\u{fe0f}");
         assert!(frame.rows[0][0].wide);
         assert_eq!(frame.rows[0][2].text, "x");
+        // A program's full reset leaves the mode on.
+        let mut reset = fed(10, 1, "\x1bc\u{270d}\u{fe0f}x");
+        assert!(reset.frame().rows[0][0].wide);
         // A program that turns the mode off gets the symbol's own width: one cell.
         let mut plain = fed(10, 1, "\x1b[?2027l\u{270d}\u{fe0f}x");
         assert!(!plain.frame().rows[0][0].wide);

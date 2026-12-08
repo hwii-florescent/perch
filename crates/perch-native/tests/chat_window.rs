@@ -6,7 +6,9 @@
 //! staged with the core (`chatUpload`) and their staged paths go out with the next message (`agent.ui.prompt`), while
 //! a text paste still pastes text. A message the person sent with a picture shows it in their bubble (the core staged
 //! it; the window fetches it from the core's upload route) and opens it in the same lightbox as the composer's chip.
-//! `PERCH_NATIVE_SHOT_DIR` saves the composer with its attachments, and the bubble with its picture.
+//! An agent's `perch-ui` block is drawn as the web's `PerchUi` between the Markdown around it, and one that does not
+//! parse is the code card it is.
+//! `PERCH_NATIVE_SHOT_DIR` saves the composer with its attachments, the bubble with its picture, and the block.
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use gpui::{
@@ -271,10 +273,12 @@ fn main() {
     // A streamed line moves only the answer.
     rig.feed(transcript(" And a README."));
     assert_eq!(rig.error(), None);
+    perch_ui_blocks(&mut rig);
 
     attachments(&mut rig, &scratch);
     picker(&mut rig, &scratch);
     message_pictures(&mut rig);
+    chat_visuals(&mut rig);
     composer_grows(&mut rig);
     wide_picture_chip(&mut rig);
     add_menu_one_active_row(&mut rig);
@@ -282,6 +286,208 @@ fn main() {
     decisions(&mut rig);
     println!("chat window: ok");
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// An agent's `perch-ui` block is lifted out of its Markdown and drawn as the web's `PerchUi`: a stats tile shows its
+/// label and value as text, the Markdown before and after it is in the engine, and no code card holds the block. A
+/// block that does not parse stays in the Markdown, as the code card it is.
+fn perch_ui_blocks(rig: &mut Rig) {
+    let held = perch_native::files::markdown::documents;
+    let stats = r#"{"type":"stats","items":[{"label":"Tests","value":"42"}]}"#;
+    rig.feed(transcript(&format!(
+        "\n\n```perch-ui\n{stats}\n```\n\nAll green."
+    )));
+    assert_eq!(
+        rig.error(),
+        None,
+        "the block draws within the chat's budgets"
+    );
+    rig.shot("chat-perch-ui");
+    // `chat-ui` and `chat-ui-stat` are the block's and a tile's parity names (`named-elements.json`).
+    assert_eq!(rig.count("chat-ui"), 1, "the block is drawn as elements");
+    let tile = rig.find("chat-ui-stat").expect("its stats tile is drawn");
+    let background = tile.background.expect("the tile has its own fill");
+    // The label and the value are text in the tile: pixels other than its fill, on two lines.
+    rig.draw();
+    let ink = rig
+        .cx
+        .update_window(rig.window.into(), |_, window: &mut Window, _| {
+            let scale = window.scale_factor();
+            let image = window.render_to_image().unwrap();
+            let fill = background.to_rgb();
+            let fill = [fill.r, fill.g, fill.b].map(|c| (c * 255.).round() as i32);
+            // Inside its rounded corners, so only what is drawn on the fill counts.
+            let inset = tile
+                .corner_radii
+                .iter()
+                .map(|r| f32::from(*r))
+                .fold(0., f32::max)
+                * scale
+                + 2.;
+            let b = tile.bounds;
+            let device = |v: gpui::Pixels| f32::from(v) * scale;
+            // Within the window's picture, should the tile reach past it.
+            let (x0, x1) = (
+                (device(b.origin.x) + inset) as u32,
+                ((device(b.right()) - inset) as u32).min(image.width()),
+            );
+            let (y0, y1) = (
+                (device(b.origin.y) + inset) as u32,
+                ((device(b.bottom()) - inset) as u32).min(image.height()),
+            );
+            let mut rows = std::collections::BTreeSet::new();
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = image.get_pixel(x, y);
+                    if (0..3).any(|i| (p[i] as i32 - fill[i]).abs() > 40) {
+                        rows.insert(y);
+                    }
+                }
+            }
+            rows.len()
+        })
+        .unwrap();
+    // About 28 rows for the value alone and 16 for the label, at the test's scale.
+    assert!(
+        ink > 32,
+        "the tile's label and value are drawn as text ({ink} pixel rows of ink)"
+    );
+    let documents = held();
+    assert!(
+        documents
+            .iter()
+            .all(|d| !d.contains("perch-ui") && !d.contains("Tests")),
+        "no code card holds the block: {documents:?}"
+    );
+    assert!(
+        documents.iter().any(|d| d.contains("Two files"))
+            && documents.iter().any(|d| d.trim() == "All green."),
+        "the Markdown before and after the block is in the engine: {documents:?}"
+    );
+
+    // A block that does not parse is the code it is, in the message's one Markdown slot.
+    let invalid = "\n\n```perch-ui\n{\"type\":\n```";
+    rig.feed(transcript(invalid));
+    assert_eq!(rig.error(), None);
+    assert_eq!(
+        rig.count("chat-ui"),
+        0,
+        "an invalid block is not drawn as one"
+    );
+    let documents = held();
+    assert!(
+        documents
+            .iter()
+            .any(|d| d.contains("Two files") && d.contains("```perch-ui\n{\"type\":")),
+        "an invalid block stays in the Markdown as its code card: {documents:?}"
+    );
+    wide_table_and_bars(rig);
+    streamed_block(rig);
+    rig.feed(transcript(" And a README."));
+    println!("chat perch-ui blocks: ok");
+}
+
+/// Every element named `test_id` (the first is `test_id`, the next `test_id@1` and on), laid out, in the order they
+/// are drawn on the screen (top to bottom, left to right).
+fn boxes(rig: &mut Rig, test_id: &str) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let next = format!("{test_id}@");
+    let mut boxes: Vec<_> = rig
+        .draw()
+        .into_iter()
+        .filter(|r| r.name == test_id || r.name.starts_with(&next))
+        .map(|r| r.bounds)
+        .collect();
+    boxes.sort_by(|a, b| {
+        (f32::from(a.origin.y), f32::from(a.origin.x))
+            .partial_cmp(&(f32::from(b.origin.y), f32::from(b.origin.x)))
+            .unwrap()
+    });
+    boxes
+}
+
+/// A table wider than the message keeps every column readable and scrolls sideways inside its block, as on the web
+/// (20 columns need more than a phone's width for their padding alone); a bar's fill is as wide as its value's share.
+fn wide_table_and_bars(rig: &mut Rig) {
+    let columns: Vec<String> = (0..20).map(|c| format!("Column {c}")).collect();
+    let row: Vec<String> = (0..20).map(|c| format!("cell {c}")).collect();
+    let blocks = json!([
+        {"type": "table", "columns": columns, "rows": [row]},
+        {"type": "bars", "items": [{"label": "a", "value": 2}, {"label": "b", "value": 1}]},
+    ]);
+    rig.feed(transcript(&format!("\n\n```perch-ui\n{blocks}\n```")));
+    assert_eq!(rig.error(), None);
+    let cells = boxes(rig, "chat-ui-cell");
+    assert_eq!(cells.len(), 20, "one row of 20 cells");
+    // A column's least width is 4.8em of its text and 1.5rem of padding: about 80 px here, never its padding alone.
+    for (c, cell) in cells.iter().enumerate() {
+        assert!(
+            f32::from(cell.size.width) >= 60.,
+            "column {c} is readable: {cell:?}"
+        );
+    }
+    let table = rig.find("chat-ui-table").expect("the table's block").bounds;
+    let (first, last) = (cells[0], *cells.last().unwrap());
+    assert!(
+        last.right() > table.right() && f32::from(table.right()) <= 1000.,
+        "the row is wider than its block, which stays in the window: {table:?}, last cell {last:?}"
+    );
+    // A wheel step sideways over the table scrolls it, and only it.
+    rig.input(PlatformInput::Scroll(gpui::ScrollEvent {
+        position: table.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(-300.), px(0.))),
+        ..Default::default()
+    }));
+    let scrolled = boxes(rig, "chat-ui-cell");
+    let moved = f32::from(first.origin.x) - f32::from(scrolled[0].origin.x);
+    assert!(
+        moved > 100.,
+        "the table scrolled sideways inside its block ({moved} px)"
+    );
+    assert_eq!(
+        rig.find("chat-ui-table").unwrap().bounds,
+        table,
+        "the block itself stays where it was"
+    );
+    let fills = boxes(rig, "chat-ui-bar-fill");
+    assert_eq!(fills.len(), 2, "a fill per bar");
+    let (a, b) = (
+        f32::from(fills[0].size.width),
+        f32::from(fills[1].size.width),
+    );
+    assert!(
+        a > 50. && (b - a / 2.).abs() <= 1.,
+        "each fill is its value's share of the largest: {a} and {b}"
+    );
+}
+
+/// While the message streams (its block is `live`), a fence whose JSON already parses stays the code it is until it
+/// closes, as the web shows it; then it is drawn as the block.
+fn streamed_block(rig: &mut Rig) {
+    let held = perch_native::files::markdown::documents;
+    let live = |tail: &str| {
+        let mut snapshot = transcript(tail);
+        snapshot["running"] = json!(true);
+        let blocks = snapshot["transcript"]["blocks"].as_array_mut().unwrap();
+        blocks.last_mut().unwrap()["live"] = json!(true);
+        snapshot
+    };
+    let open = "\n\n```perch-ui\n{\"type\":\"callout\",\"text\":\"Saved\"}";
+    rig.feed(live(open));
+    assert_eq!(rig.error(), None);
+    assert_eq!(
+        rig.count("chat-ui"),
+        0,
+        "an open fence is not drawn as a block while it streams"
+    );
+    assert!(
+        held()
+            .iter()
+            .any(|d| d.contains("```perch-ui\n{\"type\":\"callout\"")),
+        "it is the code it is: {:?}",
+        held()
+    );
+    rig.feed(live(&format!("{open}\n```")));
+    assert_eq!(rig.count("chat-ui"), 1, "drawn once its fence closes");
 }
 
 /// Cmd+V of a picture and a file dropped on the transcript become attachment chips; Enter sends their staged paths
@@ -822,6 +1028,119 @@ fn message_pictures(rig: &mut Rig) {
         "both messages are still drawn"
     );
     println!("chat message pictures: ok");
+}
+
+/// Reads a visual's bytes as the core would serve them, and remembers every read: of a visual, by id, and of any file.
+struct Visuals {
+    svg: Vec<u8>,
+    seen: std::sync::Mutex<Vec<String>>,
+}
+
+impl perch_native::files::media::Fetch for Visuals {
+    fn fetch(&self, _: &str, path: &str, _: u64) -> anyhow::Result<Vec<u8>> {
+        self.seen.lock().unwrap().push(format!("file {path}"));
+        anyhow::bail!("not a visual")
+    }
+    fn fetch_visual(&self, id: &str, _: u64) -> anyhow::Result<Vec<u8>> {
+        self.seen.lock().unwrap().push(format!("visual {id}"));
+        Ok(self.svg.clone())
+    }
+}
+
+/// A picture an agent showed (`perch show`) is drawn after the block it names, from the core's copy (`visual?id=`) and
+/// nothing else: an SVG's script does not run and the web picture it names is never asked for. A page is a card whose
+/// Open puts it in a tab of its own (`visual.open`). A kind the chat does not know is a quiet row. The decoded picture
+/// is let go when the chat is.
+fn chat_visuals(rig: &mut Rig) {
+    // Where the SVG's own picture would be fetched from, if anything fetched it.
+    let watch = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    watch.set_nonblocking(true).unwrap();
+    // And a picture on this computer drawn over the chart, if the renderer read the files an SVG names.
+    let red = std::env::temp_dir().join(format!("perch-chat-visual-{}.png", std::process::id()));
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+        .save(&red)
+        .unwrap();
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150"><script>document.title="ran"</script><image href="http://127.0.0.1:{}/x.png" width="300" height="150"/><rect width="300" height="150" fill="rgb(20,160,40)"/><image href="{}" width="300" height="150"/></svg>"#,
+        watch.local_addr().unwrap().port(),
+        red.display()
+    );
+    let visuals = Arc::new(Visuals {
+        svg: svg.into_bytes(),
+        seen: Default::default(),
+    });
+    rig.cx
+        .update(|cx| cx.global::<WindowMods>().perch.set_fetch(visuals.clone()));
+    let mut snapshot = transcript("");
+    snapshot["transcript"]["visuals"] = json!([
+        {"id": "v1", "after": "r0", "kind": "svg", "title": "Latency by region", "width": 300, "height": 150},
+        {"id": "v2", "after": "a0", "kind": "html", "title": "Latency report"},
+        {"id": "v3", "after": "a0", "kind": "video", "title": "A later kind"}]);
+    rig.feed(snapshot);
+    assert_eq!(
+        rig.error(),
+        None,
+        "a visual draws within the chat's budgets"
+    );
+    assert_eq!(rig.count("chat-visual-open"), 1, "the known kind is drawn");
+    assert_eq!(
+        rig.count("chat-visual-unknown"),
+        1,
+        "the unknown kind is a quiet row, and only it: a page is a card"
+    );
+    assert!(
+        perch_native::mods::chat_visuals::is_ready("v1"),
+        "the picture was fetched and decoded"
+    );
+    let picture = rig.find("chat-visual-open").unwrap().bounds;
+    assert_eq!(
+        rig.pixel(picture.center()),
+        [20, 160, 40],
+        "the SVG is drawn in its box, with no file it names read"
+    );
+    let _ = std::fs::remove_file(&red);
+    rig.shot("after-chat-visual");
+    // A page is a card, not the unknown kind's row (counted above: only the video is one); its Open is offered where
+    // the session has a Workspace to open it in, and this one has none.
+    assert_eq!(rig.count("chat-visual-page-open"), 0);
+    assert_eq!(
+        visuals.seen.lock().unwrap().clone(),
+        ["visual v1"],
+        "only the core's copy was read, once"
+    );
+    assert!(
+        matches!(watch.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "the SVG's web picture was never fetched"
+    );
+
+    // What Open runs puts the page in a tab of this window (where WebKit would draw it), and closing it closes it.
+    rig.ws(|ws, window, cx| {
+        let open = json!({"workspaceId": "w1", "id": "v2", "title": "Latency report", "sessionId": "alpha"});
+        ws.run_command("visual.open", Some(&open), window, cx)
+    })
+    .unwrap();
+    rig.draw();
+    let page = perch_native::browser::visual::tab_id("w1", "v2");
+    assert!(
+        rig.ws(|ws, _, _| ws.tabs().contains(&page)),
+        "Open put the page in a tab"
+    );
+    rig.ws(|ws, window, cx| ws.run_command("tabs.close", Some(&json!({ "id": page })), window, cx))
+        .unwrap();
+    assert!(!rig.ws(|ws, _, _| ws.tabs().contains(&page)));
+    rig.ws(|ws, _, cx| ws.show_session("alpha", cx)).unwrap();
+    rig.show(state("ui"));
+    // The chat goes (Terminal): the decoded picture goes with it.
+    rig.show(state("cli"));
+    assert_eq!(rig.count("chat-visual-open"), 0);
+    assert_eq!(
+        perch_native::mods::chat_visuals::ready_count(),
+        0,
+        "unmounting let the picture go"
+    );
+    rig.show(state("ui"));
+    rig.feed(transcript(""));
+    println!("chat visuals: ok");
 }
 
 /// An asker that stages uploads and accepts prompts, for the composer tests below; every prompt it sees is returned.

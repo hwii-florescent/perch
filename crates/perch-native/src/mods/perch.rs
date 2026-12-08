@@ -57,6 +57,21 @@ const WORKSPACE_HINTS: &str = "hints.workspaces";
 /// press (held for every Command chord) never re-renders the sidebar.
 const TAB_HINTS: &str = "hints.tabs";
 
+/// The keyboard on its way to an in-flow screen (`Perch::request_focus`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transfer {
+    /// The screen's key, and which load of its copy was asked: a copy loaded again is not the one asked.
+    pub to: String,
+    pub to_load: u64,
+    pub edge: &'static str,
+    /// How many screens in a row had no stop to take it: the window stops after a full round.
+    pub hops: usize,
+    pub serial: u64,
+    /// Frames drawn while it waited, and when it was asked.
+    pub frames: u32,
+    pub at: std::time::Instant,
+}
+
 /// What each jump key would land on while the person holds its modifiers, as the web's
 /// `nestShortcutHints`: workspace id, and tab id, to the key part of what jumps there (`1` of
 /// `⌃⇧1`, the modifiers being down already). Empty while nothing that jumps is held.
@@ -173,7 +188,7 @@ pub struct WindowState {
     pub strip: Vec<String>,
     /// The strip's preview tabs (files opened by a single click).
     pub previews: Vec<String>,
-    /// The strip's browser tabs as `useWorkspaceTabs` lists them, by tab id.
+    /// The strip's browser tabs and tabs of pages agents showed, as `useWorkspaceTabs` lists them, by tab id.
     pub browser_tabs: Value,
     pub shown: Vec<String>,
     pub active: Option<String>,
@@ -199,6 +214,8 @@ pub struct WindowState {
     pub worktree_request: Value,
     /// The drawer's browser pages by workspace (`useBrowserPages`).
     pub browser_pages: Value,
+    /// The Projects whose agents may use local pages until Perch quits (`[{id, name}]`), for Settings.
+    pub local_access: Value,
 }
 
 /// The tab a drag `slide` holds off the strip (the strip dims it, as the web's), null when none.
@@ -246,12 +263,20 @@ struct Data {
     /// Which opening of each floating screen is current, by its key (`set_opening`): a copy
     /// loaded for an earlier opening closes nothing.
     openings: HashMap<String, u64>,
+    /// The modal floating screen on top and its opening (`set_top_modal`): a copy of an older opening is not on top.
+    top_modal: Option<(String, u64)>,
+    /// Each screen's last `reportFocus`, by its key, while tests probe (`Perch::focus_report`).
+    focus_reports: HashMap<String, Value>,
+    /// The keyboard hand-over to an in-flow screen that waits for its copy to take it (`Perch::request_focus`).
+    transfer: Option<Transfer>,
+    /// The serial the next hand-over gets: a copy answers only the one it read.
+    transfers: u64,
     /// Each workspace's files as the window's store last published them (`FileStore::snapshot`).
     files: HashMap<String, Value>,
     /// Each workspace's review as the window's Git store last published it, without its diff.
     git: HashMap<String, Value>,
     /// Each workspace's diff, kept here: a screen reads its summary and one file's hunks at a time.
-    git_diffs: HashMap<String, Rc<crate::git::store::DiffSnapshot>>,
+    git_diffs: HashMap<String, std::sync::Arc<crate::git::store::DiffSnapshot>>,
     /// Each chat's transcript (by session and provider, `chat_key`), kept here: its screen reads what changed.
     chats: HashMap<String, super::chat_feed::ChatFeed>,
     /// Each session's terminal as its chat sees it (`TerminalView::chat_view`).
@@ -432,6 +457,59 @@ const PICKED_TEXT_BYTES: u64 = 64_000;
 /// How long a screen may stage a file it was given: an attachment is uploaded as soon as it is attached.
 const CHAT_GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
+/// `perch.run` of a command that loads an address in the person's own browser pages, with their logins, outside
+/// the person's own click or key in that screen.
+const NO_ACTIVATION: &str =
+    "Only the person's own click or key in this screen loads an address in their browser pages or changes their profiles.";
+
+/// Whether `perch.run(id, args)` loads an address in one of the person's own browser pages (with their logins): an
+/// open at an address, the address field's keys (Enter goes), a suggestion picked. A screen runs these only while it
+/// handles the person's own click or key, as a browser's user activation: an agent can write a user mod. A web link
+/// (`link.open`) is a click's too: where Settings, Shift or Cmd/Ctrl say, it opens in a Perch page.
+/// ponytail: the address field's typing (`browser.addressChange`) comes as the text input's change, which carries no
+/// gesture; it only sets the draft that Enter (gated here) loads. A page's profile (whose logins it loads with) and
+/// clearing a profile's data are the person's in the same way.
+fn loads_address(id: &str, args: Option<&Value>) -> bool {
+    match id {
+        "browser.addressKey"
+        | "browser.choose"
+        | "browser.profile"
+        | "browser.profileClear"
+        | "link.open" => true,
+        "browser.open" => args
+            .and_then(|args| args.get("url"))
+            .and_then(Value::as_str)
+            .is_some_and(|url| !url.trim().is_empty()),
+        _ => false,
+    }
+}
+
+/// Refused: a screen asked to start or stop a bot outside the person's click or key in it.
+pub(crate) const BOT_PRESS: &str =
+    "Only the person's own click or key in this screen starts or stops a bot.";
+
+/// The commands that start and stop a bot: `perch.run` hands them to the window while it handles the person's own press,
+/// and `run_command` (a notice's action, another screen's result) refuses them. Nothing else starts a bot.
+pub(crate) fn is_bot_command(id: &str) -> bool {
+    matches!(id, "bots.start" | "bots.stop")
+}
+
+/// Whether question `kind` from the screen of copy `key` is taken only while it handles the person's press: a Start always,
+/// and a Stop or Delete from any screen but Settings, whose answer about the bot's jobs comes back from the confirmation.
+fn bot_ask_needs_press(kind: &str, key: &str) -> bool {
+    match kind {
+        "bots.start" => true,
+        "bots.stop" | "bots.delete" => key.split('#').next() != Some("settings"),
+        _ => false,
+    }
+}
+
+/// The person's own click or key in a screen is being handled, as a browser's user activation.
+fn pressed() -> bool {
+    use gpui_shell::gesture::{current, Gesture};
+    matches!(current(), Some(Gesture::Key(_) | Gesture::Press))
+}
+
 /// Refused: a screen asked for the clipboard or a file outside the person's paste, drop or pick.
 const NO_GESTURE: &str =
     "Only a paste, a drop or a pick of the person's hands a screen files or the clipboard.";
@@ -549,19 +627,24 @@ impl Perch {
         self.0.hosts.borrow_mut().push(host.clone());
         // `perch-markdown` (the `markdown` engine): a Markdown file's rendered preview.
         crate::files::markdown::register(host);
-        // `perch-media` (and the `image` engine), reading bytes from the attached window's core.
+        // `perch-media` (and the `image` engine) and the chat's `chat-visual` engine, reading bytes from the attached
+        // window's core.
+        let source = self.fetch_source();
+        crate::files::media::register(host, source.clone());
+        crate::mods::chat_visuals::register(host, source);
+    }
+
+    /// Where media bytes are read: the fetch a test or fixture set, else the attached window's core.
+    pub fn fetch_source(&self) -> crate::files::media::FetchSource {
         let perch = self.clone();
-        crate::files::media::register(
-            host,
-            Rc::new(move |cx: &App| {
-                if let Some(fetch) = perch.0.fetch.borrow().clone() {
-                    return Some(fetch);
-                }
-                let workspace = perch.0.attached.borrow().as_ref()?.workspace.upgrade()?;
-                let core = workspace.read(cx).core()?;
-                Some(Arc::new(core) as Arc<dyn crate::files::media::Fetch>)
-            }),
-        );
+        Rc::new(move |cx: &App| {
+            if let Some(fetch) = perch.0.fetch.borrow().clone() {
+                return Some(fetch);
+            }
+            let workspace = perch.0.attached.borrow().as_ref()?.workspace.upgrade()?;
+            let core = workspace.read(cx).core()?;
+            Some(Arc::new(core) as Arc<dyn crate::files::media::Fetch>)
+        })
     }
 
     /// Media files are read through `fetch` instead of the window's core (fixtures, tests).
@@ -593,7 +676,7 @@ impl Perch {
             let window = WindowState {
                 strip: ws.drawn_strip(cx),
                 previews: tabs.previews().to_vec(),
-                browser_tabs: ws.browser_tabs(),
+                browser_tabs: ws.browser_tabs(cx),
                 shown: tabs.shown(),
                 active: tabs.active().map(str::to_string),
                 zoomed: tabs.zoomed(),
@@ -604,6 +687,7 @@ impl Perch {
                 add_project_at: ws.add_project_asks().1,
                 worktree_request: ws.worktree_request().clone(),
                 browser_pages: ws.browser_drawer_state(cx),
+                local_access: ws.local_access(),
                 terminals: ws.terminal_states(cx),
                 dragging: dragging(&ws.tab_slide()),
                 notifications: ws
@@ -756,6 +840,63 @@ impl Perch {
             .borrow_mut()
             .openings
             .insert(key.to_string(), opening);
+    }
+
+    /// The modal floating screen on top is `key`, as opening `opening` (none: no modal is open).
+    pub fn set_top_modal(&self, top: Option<(&str, u64)>) {
+        self.0.data.borrow_mut().top_modal = top.map(|(key, opening)| (key.to_string(), opening));
+    }
+
+    /// Asks the in-flow screen `key`, as loaded now, to take the keyboard at `edge` (`"first"`, `"last"` or `"restore"`;
+    /// `hops` counts the screens that had no stop to take it). Its copy answers on its next render (`focusRequest`,
+    /// `focusDone`). The serial of the request.
+    pub fn request_focus(&self, key: &str, edge: &'static str, hops: usize) -> u64 {
+        let to_load = self.loads(key);
+        let mut data = self.0.data.borrow_mut();
+        data.transfers += 1;
+        let serial = data.transfers;
+        data.transfer = Some(Transfer {
+            to: key.to_string(),
+            to_load,
+            edge,
+            hops,
+            serial,
+            frames: 0,
+            at: std::time::Instant::now(),
+        });
+        serial
+    }
+
+    /// The hand-over waiting for its screen, if any.
+    pub fn transfer(&self) -> Option<Transfer> {
+        self.0.data.borrow().transfer.clone()
+    }
+
+    /// Counts a drawn frame against the pending hand-over; its new count.
+    pub fn age_transfer(&self) -> Option<u32> {
+        let mut data = self.0.data.borrow_mut();
+        let transfer = data.transfer.as_mut()?;
+        transfer.frames += 1;
+        Some(transfer.frames)
+    }
+
+    /// Ends the pending hand-over: any (`serial` none), or the one with that serial. Whether there was one.
+    pub fn end_transfer(&self, serial: Option<u64>) -> bool {
+        let mut data = self.0.data.borrow_mut();
+        if data
+            .transfer
+            .as_ref()
+            .is_some_and(|t| serial.is_none_or(|s| s == t.serial))
+        {
+            data.transfer = None;
+            return true;
+        }
+        false
+    }
+
+    /// The latest focus report of screen `key` (`{ active, order, describes }`), kept only while tests probe.
+    pub fn focus_report(&self, key: &str) -> Option<Value> {
+        self.0.data.borrow().focus_reports.get(key).cloned()
     }
 
     /// Gives screen `key` its props (`perch.props()`); a change re-renders it. Call
@@ -1130,7 +1271,7 @@ impl Perch {
                 // A file input with `multiple` takes several, as the chat's does; any other takes one.
                 let multiple = matches!(args.get(0).map(from_host), Some(Value::Bool(true)));
                 // A page's file input opens only on the person's click or key; so does the panel.
-                if !matches!(gpui_shell::gesture::current(), Some(gpui_shell::gesture::Gesture::Key(_) | gpui_shell::gesture::Gesture::Press)) {
+                if !pressed() {
                     return Err(HostError::new(NO_GESTURE));
                 }
                 let previews = picker.chat_previews();
@@ -1636,7 +1777,7 @@ impl Perch {
             push(id, title, Some(args));
         }
         for shortcut in all_shortcuts() {
-            if shortcut.scope != Scope::Leader {
+            if shortcut.scope != Scope::Leader && self.known(shortcut.id) {
                 push(shortcut.id, shortcut.title, None);
             }
         }
@@ -1657,6 +1798,10 @@ impl Perch {
     }
 
     fn known(&self, id: &str) -> bool {
+        // The person's answer to an agent: only their own keys and clicks give it, never a mod (DECISIONS 2026-11-30).
+        if id.starts_with("agent.consent.") {
+            return false;
+        }
         OWN.iter()
             .chain(&WINDOW_COMMANDS)
             .chain(&USAGE_COMMANDS)
@@ -1923,6 +2068,13 @@ impl Perch {
                     .unwrap_or_else(|| json!({ "pages": [], "shownId": null, "tabCount": 0 }))
             }),
         )
+        // The Projects whose agents may use local pages until Perch quits; `browser.endLocalAccess` ends one.
+        .function(
+            "localAccess",
+            reader(WINDOW, |perch, _| {
+                perch.0.data.borrow().window.local_access.clone()
+            }),
+        )
         // The window's requests to a screen, as counts that grow by one per request.
         .function(
             "requests",
@@ -2148,6 +2300,15 @@ impl Perch {
                 Ok(answered(answer))
             }
         })
+        .async_function("inboundAct", {
+            let perch = self.clone();
+            move |args| {
+                let tab = args.string(0)?.to_string();
+                let click = args.get(1).map(from_host).unwrap_or(Value::Null);
+                let answer = perch.bridge(move |ws, cx| ws.inbound_act(tab, click, cx))?;
+                Ok(answered(answer))
+            }
+        })
         .function("suggestionsOpen", {
             let perch = self.clone();
             move |args| {
@@ -2170,10 +2331,18 @@ impl Perch {
             }
         })
         .async_function("ask", {
-            let perch = self.clone();
+            let (perch, id) = (self.clone(), id.clone());
             move |args| {
                 let kind = args.string(0)?.to_string();
                 let fields = args.get(1).map(from_host).unwrap_or(Value::Null);
+                if runs_setup(&kind, &fields) && !draws_worktree_menu(&id) {
+                    return Err(HostError::new(
+                        "Only Perch's worktree menu sets or runs a project's setup command.",
+                    ));
+                }
+                if bot_ask_needs_press(&kind, &id) && !pressed() {
+                    return Err(HostError::new(BOT_PRESS));
+                }
                 let answer = perch.ask(&kind, fields)?;
                 Ok(async move {
                     match answer.await {
@@ -2217,6 +2386,85 @@ impl Perch {
                 Ok(HostValue::Null)
             }
         })
+        // The keyboard on its way to this copy (`{serial, edge}`), else null.
+        .function("focusRequest", {
+            let perch = self.clone();
+            let id = id.clone();
+            move |_| {
+                Ok(match perch.transfer() {
+                    // Not while a modal screen is up: the keyboard is its.
+                    Some(t)
+                        if *t.to == *id
+                            && t.to_load == load
+                            && perch.0.data.borrow().top_modal.is_none() =>
+                    {
+                        to_host(&json!({ "serial": t.serial, "edge": t.edge }))
+                    }
+                    _ => HostValue::Null,
+                })
+            }
+        })
+        // This copy took the keyboard the request `serial` asked it to take.
+        .function("focusDone", {
+            let perch = self.clone();
+            move |args| {
+                let serial = args.number(0)? as u64;
+                if perch.end_transfer(Some(serial)) {
+                    // The window hands the keyboard to the terminal only while nothing is on its way.
+                    let _ = perch.in_workspace(|_, cx| cx.notify());
+                }
+                Ok(HostValue::Null)
+            }
+        })
+        // The keyboard leaves this copy (`"next"`, `"prev"`: the end of its tab order, or no stop to take it;
+        // `"pane"`: Escape) for the next part of the window.
+        .function("leaveKeyboard", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args| {
+                let dir = args.string(0)?.to_string();
+                let hops = perch
+                    .transfer()
+                    .filter(|t| *t.to == *id && t.to_load == load)
+                    .map_or(0, |t| t.hops + 1);
+                let from = json!({ "from": &*id, "load": load, "dir": dir, "hops": hops });
+                drop(perch.in_window("focus.region.leave", Some(from))?);
+                Ok(HostValue::Null)
+            }
+        })
+        // Whether this copy's opening is the modal screen on top: the keyboard is its to take. True when no window is
+        // attached (a screen drawn on its own) and for a screen that is not floating.
+        .function("isTopModal", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |_| {
+                let attached = perch.0.attached.borrow().is_some();
+                let top = !attached
+                    || opening.is_none()
+                    || perch
+                        .0
+                        .data
+                        .borrow()
+                        .top_modal
+                        .as_ref()
+                        .is_some_and(|(key, now)| **key == *id && Some(*now) == opening);
+                Ok(HostValue::Bool(top))
+            }
+        })
+        // A screen's focus, for tests: kept only while they probe.
+        .function("reportFocus", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args| {
+                if gpui_shell::probing() {
+                    let report = args.get(0).map(from_host).unwrap_or(Value::Null);
+                    perch
+                        .0
+                        .data
+                        .borrow_mut()
+                        .focus_reports
+                        .insert(id.to_string(), report);
+                }
+                Ok(HostValue::Null)
+            }
+        })
         // The instant a test holds the screens' clock at (`Self::hold_clock`), else null.
         .function("heldClock", {
             let perch = self.clone();
@@ -2230,25 +2478,43 @@ impl Perch {
         })
         // Whether a computer's core has a capability (`server.info`; another computer's as the
         // core relays it), as the web's clients check before offering what needs it.
-        .function(
-            "coreCan",
-            reader(STORE, |perch, args| {
+        // Only Perch's worktree menu may set or run a project's setup command (`ask`), so no other
+        // copy is offered it.
+        .function("coreCan", {
+            let (perch, id) = (self.clone(), id.clone());
+            move |args: &HostArguments| -> HostResult {
+                perch.read(&id, STORE);
                 let capability = args.get(0).and_then(HostValue::as_str).unwrap_or("");
                 let host = args.get(1).and_then(HostValue::as_str).unwrap_or(LOCAL);
+                if capability == "project.setup.v1" && !draws_worktree_menu(&id) {
+                    return Ok(HostValue::Bool(false));
+                }
                 let store = perch.store();
                 let capabilities = if host == LOCAL {
                     Some(&store.local_capabilities)
                 } else {
                     store.host_capabilities.get(host)
                 };
-                json!(capabilities.is_some_and(|c| c.iter().any(|c| c == capability)))
-            }),
-        )
+                Ok(HostValue::Bool(
+                    capabilities.is_some_and(|c| c.iter().any(|c| c == capability)),
+                ))
+            }
+        })
         // Settings' "Empty workspace opens": the pane a new workspace starts with ("" for
         // none), null until the core has sent its settings.
         .function(
             "emptyWorkspaceAgent",
             reader(STORE, |perch, _| json!(perch.store().empty_agent)),
+        )
+        // The worktree setup command of the project whose repository is `(hostId, path)`
+        // (`settings.worktreeSetup`): `{command, forAgents}`, null when it has none.
+        .function(
+            "worktreeSetup",
+            reader(STORE, |perch, args| {
+                let host = args.get(0).and_then(HostValue::as_str).unwrap_or("");
+                let path = args.get(1).and_then(HostValue::as_str).unwrap_or("");
+                worktree_setup(&perch.store(), host, path)
+            }),
         )
         // The window's last request for a project's worktree menu (leader W, New workspace,
         // `worktree.remove`): `{projectKey, nonce, remove?, create?}`, null once taken.
@@ -2341,6 +2607,14 @@ impl Perch {
                 perch.store().settings.clone().unwrap_or(Value::Null)
             }),
         )
+        // Storage: this computer's latest scan as the core broadcast it (`storage.state`), null
+        // before the first. `send("storage.scan" | "storage.cancel" | "storage.clean")` asks for more.
+        .function(
+            "storageScan",
+            reader(STORE, |perch, _| {
+                perch.store().storage.clone().unwrap_or(Value::Null)
+            }),
+        )
         // A change to the core's settings or computers: `send("settings.update", {patch})`,
         // `send("hosts.upsert", {host})`, `send("hosts.delete", {id})`. The core answers with
         // `settings.current` / `hosts.updated`, which the readers above and below follow.
@@ -2406,7 +2680,23 @@ impl Perch {
             if !run.known(&id) {
                 return Err(HostError::new(format!("No command {id}.")));
             }
+            if loads_address(&id, options.as_ref()) && !pressed() {
+                return Err(HostError::new(NO_ACTIVATION));
+            }
             let (tx, rx) = futures::channel::oneshot::channel();
+            if is_bot_command(&id) {
+                if !pressed() {
+                    return Err(HostError::new(BOT_PRESS));
+                }
+                let bot = options.as_ref().and_then(|o| o["id"].as_str());
+                let bot = bot
+                    .ok_or_else(|| HostError::new("This command needs {id}."))?
+                    .to_string();
+                run.in_workspace(move |ws, cx| {
+                    let _ = tx.send(ws.bot_command(&id, &bot, cx));
+                })?;
+                return Ok(settled(rx));
+            }
             let empty = json!({});
             match run.run_own(&id, options.as_ref().unwrap_or(&empty)) {
                 Some(result) => {
@@ -3060,7 +3350,22 @@ const OWN: [(&str, &str, &str); 10] = [
 
 /// Window commands beyond the keymap's: the web's ids the window can perform (some under the
 /// name its keys use), and the native ones screens need.
-const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
+const WINDOW_COMMANDS: [(&str, &str, &str); 49] = [
+    (
+        "app.settings",
+        "Open Settings, at a section or at a bot (its id, or \"new\")",
+        "{page?, bot?}",
+    ),
+    (
+        "bots.start",
+        "Start a saved bot (only from the person's click or key in a screen)",
+        "{id}",
+    ),
+    (
+        "bots.stop",
+        "Stop a bot (only from the person's click or key in a screen); with jobs running, the window asks what becomes of them",
+        "{id}",
+    ),
     (
         "browser.open",
         "Open a browser tab in a workspace (the one shown when none is named), at an address or empty",
@@ -3092,9 +3397,14 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
         "{workspaceId}",
     ),
     (
+        "visual.open",
+        "Open a page an agent showed in its chat in a tab, beside that chat's tab when it is here",
+        "{workspaceId, id, title?, sessionId?}",
+    ),
+    (
         "link.open",
-        "Open an https link in the browser (a click's choice)",
-        "{url}",
+        "Open an http(s) link where Settings says (a click's choice; shift: the other place; meta or ctrl: the system browser; external: the system browser whatever Settings say)",
+        "{url, shift?, meta?, ctrl?, external?}",
     ),
     (
         "session.start",
@@ -3130,7 +3440,7 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
     ),
     ("worktree.cancel", "Stop making a worktree", "{id}"),
     ("worktree.retry", "Try a failed worktree again", "{id}"),
-    ("worktree.dismiss", "Forget a failed worktree", "{id}"),
+    ("worktree.dismiss", "Forget a failed or finished worktree", "{id}"),
     (
         "folder.select",
         "Show a folder's newest session, on a host without projects",
@@ -3159,7 +3469,7 @@ const WINDOW_COMMANDS: [(&str, &str, &str); 45] = [
         "{id}",
     ),
     ("notification.dismiss", "Put a notification away", "{id}"),
-    ("session.close", "Delete a session", "{id}"),
+    ("session.close", "Delete a session (a bot's stays with its bot)", "{id}"),
     (
         "session.move",
         "Move a session beside another in the order the core keeps for every screen",
@@ -3632,11 +3942,24 @@ fn diff_summary(diff: &crate::git::store::DiffSnapshot) -> Value {
             if let Some(path) = &file.new_path {
                 value["newPath"] = json!(path);
             }
+            for (key, on) in [("deferred", file.deferred), ("tooLarge", file.too_large)] {
+                if on {
+                    value[key] = json!(true);
+                }
+            }
+            for (key, size) in [("oldSize", file.old_size), ("newSize", file.new_size)] {
+                if let Some(size) = size {
+                    value[key] = json!(size);
+                }
+            }
             value
         })
         .collect();
     let mut value = json!({ "workspaceId": diff.workspace_id, "target": diff.target, "files": files,
         "hunkCount": diff.hunk_count, "truncated": diff.truncated });
+    if !diff.unreadable.is_empty() {
+        value["unreadable"] = json!(diff.unreadable);
+    }
     if let Some(revision) = &diff.source_revision {
         value["sourceRevision"] = json!(revision);
     }
@@ -3716,6 +4039,7 @@ fn git_action(
                 out,
             )
         }
+        "loadDiffFile" => store.load_diff_file(id, &text(0), ready, out),
         "stage" | "unstage" => {
             store.path_action(id, &format!("git.{action}"), paths(0), ready, out);
             None
@@ -3809,9 +4133,63 @@ pub fn from_host(value: &HostValue) -> Value {
     }
 }
 
+/// A project's worktree setup command, as the stock worktree menu reads it: the project on `host` whose repository is
+/// `path`, its `settings.worktreeSetup` when it names a command.
+fn worktree_setup(store: &Store, host: &str, path: &str) -> Value {
+    store
+        .projects
+        .iter()
+        .find(|p| p.host_id == host && p.repo_path.as_deref() == Some(path))
+        .and_then(|p| p.settings.as_ref())
+        .map(|settings| &settings["worktreeSetup"])
+        .and_then(|setup| {
+            let command = setup["command"].as_str().filter(|c| !c.is_empty())?;
+            Some(json!({"command": command, "forAgents": setup["forAgents"] == true}))
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// Whether a question sets a project's setup command or runs it in a new checkout (`runSetup`). Only the copies that
+/// draw the worktree menu ask that ([`draws_worktree_menu`]): a mod is refused, as none asks `workspace.run`.
+fn runs_setup(kind: &str, fields: &Value) -> bool {
+    kind == "project.setup"
+        || (matches!(kind, "worktree.create" | "worktree.job.start")
+            && !fields["runSetup"].is_null())
+}
+
+/// The stock worktree menu's copies: its own screen and the sidebar's (the copy key is `id` or `id#instance`).
+fn draws_worktree_menu(key: &str) -> bool {
+    matches!(key.split('#').next(), Some("worktree" | "sidebar"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_web_link_and_an_address_load_only_on_the_persons_click_or_key() {
+        assert!(loads_address("link.open", None));
+        assert!(loads_address("browser.profile", None));
+        let open = |url: &str| serde_json::json!({ "url": url });
+        assert!(loads_address(
+            "browser.open",
+            Some(&open("https://a.test/"))
+        ));
+        assert!(
+            !loads_address("browser.open", Some(&open(" "))),
+            "a blank page loads nothing"
+        );
+        assert!(!loads_address("file.open", None));
+    }
+
+    #[test]
+    fn a_screen_starts_a_bot_only_from_a_press_and_only_settings_stops_one_without() {
+        for kind in ["bots.start", "bots.stop", "bots.delete"] {
+            assert!(bot_ask_needs_press(kind, "sidebar"), "{kind}");
+            assert_eq!(bot_ask_needs_press(kind, "settings"), kind == "bots.start");
+        }
+        assert!(!bot_ask_needs_press("bots.list", "sidebar"));
+    }
 
     #[test]
     fn a_chat_uploads_only_files_given_to_that_screen_for_its_session() {
@@ -4087,6 +4465,98 @@ mod tests {
     }
 
     #[test]
+    fn only_the_worktree_menu_sets_or_runs_a_projects_setup_command() {
+        let refused = |key: &str, kind: &str, fields: Value| {
+            let perch = Perch::new();
+            perch.set_asker(Rc::new(|_: &str, _: &Value| {
+                futures::channel::oneshot::channel().1
+            }));
+            let module = perch.module(key);
+            let args = HostArguments::new([to_host(&json!(kind)), to_host(&fields)]);
+            module.begin("ask", &args).is_err()
+        };
+        let create = json!({"hostId": "local", "repoPath": "/r", "branch": "b", "newBranch": true, "runSetup": "make"});
+        let setup = json!({"projectId": "p", "command": "make", "forAgents": false});
+        for key in ["worktree", "sidebar", "sidebar#2"] {
+            assert!(!refused(key, "project.setup", setup.clone()), "{key} saves");
+            assert!(
+                !refused(key, "worktree.job.start", create.clone()),
+                "{key} creates with setup"
+            );
+        }
+        assert!(
+            refused("launcher", "project.setup", setup),
+            "another mod does not save one"
+        );
+        assert!(
+            refused("launcher", "worktree.create", create.clone()),
+            "nor runs it"
+        );
+        let mut plain = create;
+        plain["runSetup"] = Value::Null;
+        assert!(
+            !refused("launcher", "worktree.create", plain),
+            "a create without setup stays open to mods"
+        );
+        // A copy that may not run it is not offered it: its create form never sends `runSetup`.
+        let offered = |key: &str| {
+            let perch = Perch::new();
+            perch.0.data.borrow_mut().model.store = Arc::new(crate::sidebar::navigation::Store {
+                local_capabilities: vec!["project.setup.v1".into(), "worktree.job".into()],
+                ..Default::default()
+            });
+            let can = |capability: &str| {
+                let args = HostArguments::new([to_host(&json!(capability))]);
+                perch.module(key).call("coreCan", &args).unwrap()
+            };
+            (can("project.setup.v1"), can("worktree.job"))
+        };
+        assert_eq!(
+            offered("sidebar"),
+            (HostValue::Bool(true), HostValue::Bool(true))
+        );
+        assert_eq!(
+            offered("my-sidebar"),
+            (HostValue::Bool(false), HostValue::Bool(true))
+        );
+
+        let project =
+            |host: &str, repo: &str, settings: Value| -> perch_core::protocol::ProjectSummary {
+                serde_json::from_value(
+                    json!({"id": repo, "hostId": host, "name": "p", "path": repo, "repoPath": repo,
+                "favorite": false, "settings": settings, "createdAt": 0, "updatedAt": 0}),
+                )
+                .unwrap()
+            };
+        let store = crate::sidebar::navigation::Store {
+            projects: vec![
+                project(
+                    "local",
+                    "/a",
+                    json!({"worktreeSetup": {"command": "pnpm i", "forAgents": true}}),
+                ),
+                project("local", "/b", json!({"worktreeSetup": {"command": ""}})),
+                project("box", "/a", json!({})),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            worktree_setup(&store, "local", "/a"),
+            json!({"command": "pnpm i", "forAgents": true})
+        );
+        assert_eq!(
+            worktree_setup(&store, "local", "/b"),
+            Value::Null,
+            "an empty command is none"
+        );
+        assert_eq!(
+            worktree_setup(&store, "box", "/a"),
+            Value::Null,
+            "another computer's project"
+        );
+    }
+
+    #[test]
     fn the_typescript_face_names_exactly_what_is_registered() {
         let module = Perch::new().module("probe");
         module.validate().expect("declarations and functions agree");
@@ -4224,6 +4694,15 @@ mod tests {
         assert!(
             !perch.known("leader.navigator"),
             "a leader follow-up is a key, not a command"
+        );
+        // Stop is the only consent command; no command answers a card (DECISIONS 2026-12-01).
+        assert!(
+            !perch.known("agent.consent.stop") && !ids.contains(&"agent.consent.stop"),
+            "a mod never stops an agent for the person"
+        );
+        assert!(
+            !ids.iter().any(|id| id.starts_with("agent.consent.")),
+            "no consent command reaches a mod"
         );
     }
 

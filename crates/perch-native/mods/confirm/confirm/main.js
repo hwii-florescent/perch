@@ -26,12 +26,18 @@ export default function Confirm({ message, confirmLabel = "Delete", cancelLabel 
         open.push(me);
         return () => { open.splice(open.indexOf(me), 1); };
     }, []);
+    // Once, on mount: ticking a box in the dialog's children changes `onConfirm`, which must not take the focus back.
+    useEffect(() => { confirmRef.current?.focus(); }, []);
     useEffect(() => {
-        confirmRef.current?.focus();
         function handleKeyDown(e) {
             if (e.isComposing || e.repeat || busy || open.at(-1) !== self.current)
                 return;
             if (e.key === "Enter") {
+                // Enter on another control (Cancel, a check box) is that control's own: only the accept button or nothing in
+                // particular confirms.
+                const at = document.activeElement;
+                if (e.defaultPrevented || (at && at !== document.body && at !== confirmRef.current))
+                    return;
                 e.preventDefault();
                 onConfirm();
             }

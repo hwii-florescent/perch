@@ -1,0 +1,5 @@
+{
+  "name": "Storage",
+  "description": "The web app's stock Storage popup (the coding leftovers on this computer that can be rebuilt, and a delete of the ones you choose), unchanged, drawn natively through the React runtime.",
+  "runtime": "react"
+}

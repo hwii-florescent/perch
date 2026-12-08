@@ -10,6 +10,9 @@ says so when the version is wrong. Generating the bindings also needs libclang
 
 ```sh
 cargo test -p perch-core                 # add a substring for focused tests
+cargo test -p perch-core --lib storage::tests::scan_this_home -- --ignored --nocapture  # read-only Storage scan of your real home: totals and per-phase times; deletes nothing
+PERCH_DIAGRAM_SHOTS=dir cargo test -p perch-core --lib diagrams  # the chat's diagrams and math: the corpus in tests/fixtures/diagrams drawn path-only, hostile sources safe or refused; with the variable, each picture saved as a PNG to look at
+scripts/check-core-size.sh target/release/perch-core  # the release core's size budget (the release workflow runs it on every target)
 cargo test -p perchd
 npm ci && npm run build                  # shared + web; axum serves web/dist
 npm test                                # Vitest
@@ -143,6 +146,14 @@ Useful existing coverage (not a claim of a fresh passing run):
   Strip `perch-native-*.shell/bin` from `PATH` and unset `PERCH_SHELL`, `TERM_PROGRAM` and
   `PERCH_SKIP_RELAY` first. A cold OMP or Codex bridge also fails to connect now and then; rerun
   that provider alone.
+- `chat-visuals.spec.ts` (same config; `cargo build -p perch-core -p perchd` first): `perch show` of pictures (one
+  haiku turn) and of HTML pages (no paid turn: the agent's own shell through Claude Code's `!`). A hostile page tries
+  every way out of its frame (WebRTC and connection hints included) and test listeners must receive nothing;
+  `-g 'no paid turn'` runs only that and the relay case (a paired phone through a `wrangler dev` relay, so
+  `cd relay && npm install` first; an agent opens an SVG with a script as a page and nothing of it runs), and
+  `PERCH_E2E_WEBKIT=1 ... --project=webkit` runs them in WebKit, the phone's engine. Its native
+  twin is `PERCH_WEBKIT_PROBE=1 cargo test -p perch-native --test visual_view` (a hidden window, never focused; the
+  same tries against the WebKit view, its scheme and its store).
 - `stock-ui-chat.spec.ts` (same config, Claude haiku only, one real turn after the model is checked): the native
   chat as `stock:chat` and as an untouched clone chosen with `use` (same draft, a deep edit only in the clone, a
   send carried through a swap dispatched once, the phone's own chat). The clone lives in the fixture's `mods/`.
@@ -289,10 +300,27 @@ Useful existing coverage (not a claim of a fresh passing run):
   covered live: Codex, Pi and OMP writers, a second session reading, concurrent writers.
 - `needs-you.spec.ts`: question persistence/resolution and By status navigation.
 - `context-bridge.config.ts`: isolated Chromium/WebKit real Claude probe: one Haiku turn for Perch's own dialog and
-  one more for an untouched clone of `stock:context-bridge` chosen in its place (each test has its own core).
+  one more for an untouched clone of `stock:context-bridge` chosen in its place (each test has its own core). Chromium
+  only: one Haiku turn reads a page's browser notes, and one case each for Codex, Pi and OMP (luna, checked on screen
+  before anything is sent) shows a half-typed draft surviving a refused send, with its cursor moved to the middle and
+  then to the start (the whole line is the draft), then the context submitted as the CLI's turn
+  (`--grep 'keeps a half-typed draft'`). The submitted turn needs no model answer, so a spent quota does not fail
+  it. Passed 2026-12-01 (Codex 0.166.0, Pi 1.5.0, OMP 19.4.0).
 - `native-review.config.ts`: isolated desktop-to-phone review with two paid turns per provider. Use
   `--project=chromium --grep 'claude: phone review'` for the focused Haiku case. Select changed files with
   the Diff file dropdown, which is available even when the narrow review hides the file rail.
+- `worktree-setup.spec.ts` (main config, no agent turns) saves a project's setup command from the worktree menu,
+  checks that a ticked create runs it once in the new checkout's own Run terminal (the sidebar row opens it, and the
+  terminal is a live shell in the checkout afterwards) and
+  that an unticked create runs nothing. The core's rules (a changed command, agents' checkouts, a remote workspace,
+  the one-shot admission, the shown folder) are `cargo test -p perch-core worktree_setup`,
+  `a_retried_create_runs_its_setup_once` (a real create retried, setup once), `spawn_worktree_runs`,
+  `a_bots_job_runs_in_the_project_it_names` (the spawn route with setup on: the child launches before setup's
+  terminal opens) and `a_remote_is_never_asked_to_run_a_setup_command`; the native mod
+  gate is `cargo test -p perch-native --lib only_the_worktree_menu`; the screen is `npm test`
+  (`stock-ui/worktree/main.test.tsx`) and the parity states `worktree/create-setup` and `worktree/setup-command`.
+  `cargo test -p perch-core launch_keeps_user_and_repo_hooks` pins that Perch's launches leave the person's and the
+  repository's own hooks, skills and extensions on.
 - `sessions.spec.ts` S4 and `federation.spec.ts` E4 cover automatic tab closure without an exit overlay.
   `agent-hibernation.spec.ts` covers the separate case where the session survives and can resume.
 - `federation.spec.ts` E8 (main config) creates a remote Claude session over the protocol (the store's
@@ -456,19 +484,25 @@ cargo test -p perch-native --lib      # state reduction, actions, frames, launch
 cargo test -p perch-native --test sidebar_render    # headless GPUI render of the sidebar (project and By status views, nested rows); no window opens
 cargo test -p perch-native --test workspace_render  # the window drawn offscreen: tabs, a split with different content in each pane, the palette, attention on a tab, keys.json and chosen keys
 cargo test -p perch-native --test workspace_shell   # the window shell: backdrop, rounded cards, 44 px heads, toggles, the drawer and its tabs, column handles; PERCH_NATIVE_SHOT_DIR=dir saves the four states as PNGs (compare with `PARITY_SCREENS=window npm run parity:web` in e2e, which is not in the default list)
-cargo test -p perch-native --test mods_chrome_screens_window  # the stock screens in the real window, offscreen; Settings: Cmd+, opens the web's page, a Keyboard binding changed there changes what the window does for that key, Escape clears the search, then closes
+cargo test -p perch-native --test mods_chrome_screens_window  # the stock screens in the real window, offscreen; Settings: Cmd+, opens the web's page, a Keyboard binding changed there changes what the window does for that key, Escape clears the search, then closes; Storage: Scan, a locked item has no tick box, Delete asks first and the clean sends ids only
 cargo test -p perch-native --test review_placements  # the Git review in every placement (drawer 300/420/600 px, review tab 900/1400/2000 px; `fixtures/review.json`'s `drawer-*` and `tab-*` states, a long agent name, both themes), offscreen: header and toolbar boxes never overlap or leave the screen, the send target's chip is cut at 12rem with nothing drawn past it, the tools sit under the pickers only in a diff column under 660 px
 cargo test -p perch-native --test files_toolbar_window  # the file editor's header with Context Bridge at 760 and 300 px, offscreen: "Ask agent…" has its words mid-button on one line with Save, and in the drawer's width the actions wrap under a readable path (natively a container query matches the window, not the pane)
-cargo test -p perch-native --test chat_window  # an agent tab's Chat offscreen with no core: the transcript drawn from the window's feed, Terminal and back drawn again at once with nothing asked; a pasted picture and dropped files (right after a key) staged in order, each picture's thumbnail and its enlarged view drawn from the picture; a sent message's picture drawn in its bubble from the core's `upload` route (pixel check, lightbox, the "gone" name, no second fetch or script render on reopening); the composer growing with a wrapped draft up to 30vh and back after Enter, a 16:9 picture's 56 px chip cropped (`object-fit: cover`) with its remove button on the corner, and the `+` menu marking one row at a time in both themes
+cargo test -p perch-native --test chat_window  # an agent tab's Chat offscreen with no core: the transcript drawn from the window's feed, Terminal and back drawn again at once with nothing asked; a pasted picture and dropped files (right after a key) staged in order, each picture's thumbnail and its enlarged view drawn from the picture; a sent message's picture drawn in its bubble from the core's `upload` route (pixel check, lightbox, the "gone" name, no second fetch or script render on reopening); the composer growing with a wrapped draft up to 30vh and back after Enter, a 16:9 picture's 56 px chip cropped (`object-fit: cover`) with its remove button on the corner, and the `+` menu marking one row at a time in both themes; a `perch-ui` block drawn as text with no code card, an invalid one as code, a 20-column table with readable columns that scrolls sideways in its block, bar fills as wide as their values' shares, and a streaming block drawn only once its fence closes
 PERCH_LIVE_AGENT=1 cargo test -p perch-native --test chat_live_window  # real claude-haiku-4-5 turns (opt-in; skipped without the variable) against an isolated core, its HOME linking only ~/.claude, ~/.local and the keychains: send, queue while a Bash turn runs, answer a question card, Terminal and back on the same CLI process, a pasted picture and a dropped file read by the agent in the chat, the sent picture shown in the message's bubble after the answer and after reopening the chat, and a file dropped on CLI mode's terminal read by it too
 cargo test -p perch-native --test terminal_drop_window  # files dropped on a shell right after typing, against a real core: uploaded to its staging folder and pasted in order as the copies' paths, single then double quotes, a folder refused with the web's notice (PERCH_NATIVE_SHOT_DIR=dir saves each)
-PERCH_MEASURE=chat cargo test --release -p perch-native --test screen_engine_measure  # the chat's budget: 500 turns with a 2,000-line tool output, first draw and a streamed update
+PERCH_MEASURE=chat cargo test --release -p perch-native --test screen_engine_measure  # the chat's budget: 500 turns with a 2,000-line tool output, first draw and a streamed update; the largest `perch-ui` blocks as a new turn; twenty Mermaid diagrams and formulas in one reply
 cargo test -p perch-native --test context_bridge_window  # Context Bridge in the real window against an isolated core: the terminal selection's Ask agent menu (not the pane menu), the dialog's preview by the core, one send on the target terminal's own connection (a plain shell, which the core refuses; no agent runs), a second send refused, the Files entry's Ask agent
-PERCH_PARITY_SCREENS=settings cargo test -p perch-native --test mods_chrome_capture  # draws the named screens (default: all) in both themes into e2e/artifacts-native-parity/native for `node e2e/native-parity/compare.mjs`
+cargo test -p perch-native --test keyboard_nav_window  # Tab, Return, Space, F6 and Escape in a headless window: the sidebar's ring and folds, Settings (wrap, a switch, the recorder), the close guard; `keyboard_nav_terminal_window` adds a terminal, the editor and a browser page keeping Tab
+cargo test --release -p perch-native --test screen_engine_measure  # `tab_press` (the sidebar's 140 stops) and `settings_keyboard_press` (Settings > Keyboard's 261, 180 presses): the 90th percentile of script per press under 16 ms, the worst under 32 ms; `PERCH_MEASURE=tab` runs only them
+cargo test --release -p perch-native --test git_many_files_window  # a 300-file Review: the load, then Tab presses with parity names off (as shipped) and on; the 16 ms target for a press is printed, missed, and the ceiling asserted is 100 ms
+PERCH_PARITY_SCREENS=settings cargo test -p perch-native --test mods_chrome_capture  # draws the named screens (default: all) in both themes into e2e/artifacts-native-parity/native, with each screen's `tabOrder` from real Tab presses (the gate compares it with the web's Option-Tab walk, `keyboard` results apart from the visual ones; `confirm` is captured by `mods_floating_gate`), for `node e2e/native-parity/compare.mjs`
 cargo test -p perch-native --test files_drawer      # the drawer's Files tab in a window of 12 projects and 44 sessions: one explorer commit cut past its script budget, busy sessions, the drawer closed and opened; the rows must come back; then a file's editor commit is cut and must start afresh without a change to its files (the mods are watched as the app's, no poll) (PERCH_DRAWER_SHOTS=dir saves a frame that has none)
 cargo test --release -p perch-native --test files_markdown_window  # the owner's steps with docs/ARCHITECTURE.md and the 106 KB docs/UI-UX-DIRECTION.md: open from the drawer, scroll, Preview, scroll, Source, clicks, Preview and Source again, close, drawer closed and opened; no copy of Files may be stopped or fail (PERCH_MD_FILES=a,b picks documents, PERCH_MD_SHOTS=dir saves every step)
 cargo test -p perch-native --test files_drawer_core # the same drawer against a real core: a clone of this repository, plain shells printing in it
 cargo test -p perch-native --test terminal_session  # a real core as a child process
+cargo test -p perch-native --test consent_signature  # only this build of the signed app answers consent cards: the test makes a throwaway signing identity in a keychain of its own (never on the search list, deleted after), copies itself into an app bundle signed with it and runs a real core from it; over the consent socket the bundle's executable is a viewer and its Stop is answered, while this test's own executable, the same program in a second bundle signed the same way, a connection that never watched, and the WebSocket are not; the window's side takes only that core as the listener (not another pid, an executable outside the bundle, or a socket the test planted); an ad hoc binary swapped into the bundle with CodeResources removed is refused before and after a core restart (no window is created)
+cargo test -p perch-native --release --bin perch-native test_mode  # a release build without the test-mode feature ignores every test-mode variable, as the shipped app does
+cargo test -p perch-native --test bot_session_window # a bot keeps its session through Stop, its agent's exit and a closed tab
 cargo test -p perch-native --test workspace_session # two shells in a split against a real core, and the settings round trip
 ```
 
@@ -483,8 +517,7 @@ A Markdown file's Preview is drawn by the window's Markdown engine (`src/files/m
 
 Settings (`mods/settings`) is the web's page on the React runtime, saving through the core. Its parity states are
 `e2e/native-parity/fixtures/settings.json` (web side: `PARITY_SCREENS=settings npm run parity:web` in `e2e`). Known
-differences the gate reports: Keyboard draws one group of bindings at a time (the engine cuts a script that runs over its
-per-frame budget, and 113 rows do), and the long Notifications page drifts up to 3 px below the window's edge (the engine
+differences the gate reports: Keyboard sits 3 px right of the web's (cause not found) and has a last group of the commands only the native app has, and the long Notifications page drifts up to 3 px below the window's edge (the engine
 sets line heights in half pixels). Permissions and Mods are a line each on where the app keeps them.
 
 The gate (`node e2e/native-parity/compare.mjs --web-dir e2e/artifacts-native-parity/web --native-dir
@@ -509,27 +542,77 @@ three failures for the same reason.
   idle CPU for 0/1/5/20 terminals, echo latency idle and under flood, ASCII/ANSI throughput with and without a viewer,
   replay gaps, a slow consumer, project/tree/file/search/Git timings, and attaching to a terminal that is still printing.
   `node scripts/measure-perf-native.mjs <vt|echo|start|all>` adds the native client's side (run `cargo build --release -p
-  perch-native --examples` first): the emulator's parse speed, key to drawn frame in a headless view, and start-up to the
+  perch-native --examples --features test-mode` first): the emulator's parse speed, key to drawn frame in a headless view, and start-up to the
   first frame offscreen. Neither opens a window or takes focus; both record commit, hardware and load with every result.
   Run long suites under `caffeinate -s -i`: the Mac's maintenance sleep freezes an unattended run for minutes. The results
   of the last full run are in `docs/evidence/perf-2026-11.md`.
 - `scripts/measure-native-memory.sh` measures the footprint of the native client and the Tauri app in
   four states with scratch state. It opens real windows, so it uses `PERCH_NATIVE_TEST=1` (the window is
-  ordered in without the keyboard and the app is never activated; `test_mode.rs`) and
-  `PERCH_DESKTOP_TEST=1`. Read its header before running it. `--apps native --states a,t,e,f,g,h` adds the
-  native client's Files tree, open file, review, browser pane and closed pane (fixtures and a loopback page made
-  in the scratch directory) and exits 1 when a state is over its budget; the budgets are in
+  ordered in without the keyboard and the app is never activated; `test_mode.rs`; a release build honours it only
+  with `--features test-mode`, which its `--build` passes, and the shipped app never does) and
+  `PERCH_DESKTOP_TEST=1`. Read its header before running it. `--apps native --states a,t,e,f,g,h,v,w` adds the
+  native client's Files tree, open file, review, browser pane, closed pane, a page an agent showed and that page closed
+  (fixtures, a loopback page and a Chart.js page kept as `perch show` keeps one, made in the scratch directory);
+  `SHOWN=0` measures the hidden window only and exits 1 when a state is over its budget; the budgets are in
   `scripts/native-memory-budgets.py` (`python3 -I scripts/native-memory-budgets.py --self-test` checks them).
   A test-mode step whose feature is not built fails the run rather than skipping the state.
   A window gets no frames while the display sleeps or the console is locked, so its screens never draw; then
   add `--offscreen`, which measures `examples/measure_offscreen` (the same workspace, mods, core connection and
   script, presented every 16 ms by GPUI's headless Metal renderer). Its idle footprint holds GPU targets a
-  hidden window does not, so only its growth over idle is judged; browser panes (`g`, `h`), the shown window
-  and the Tauri app still need the display awake.
+  hidden window does not, so only its growth over idle is judged; browser panes and pages (`g`, `h`, `v`, `w`), the shown window
+  and the Tauri app still need the display awake. Each native state also records the core's and perchd's
+  footprint and the CPU seconds of all three; `WORKLOAD=peers` gives the shells the peers benchmark's workload.
+- `PERCH_WEBKIT_PROBE=1 cargo test -p perch-native --test browser_webkit` drives real WebKit pages in a window that is
+  never shown, with the app never active; without the variable it says so and passes. It covers agents' pages nobody
+  looks at: one loads, is read, clicked, pictured and made a PDF of with no frame drawn, no view ever takes the window's keyboard (every change is
+  counted, not only the end compared), the app is not brought forward, a file panel is refused, and two `--fresh` pages share no cookies. It cannot show that a
+  parked page runs at full speed, which needs a window on screen. Measured once, on macOS 27.2 with the display awake
+  (2026-12-02), for a page with a 50 ms interval and an animation frame loop over 24 s: hidden, 19 ticks and no frame;
+  parked as `Browsers::background` does in a window ordered in and fully covered, 462 ticks and 1,442 frames; parked in a
+  window not shown, about 7 ticks a second and no frame. One simple page cost 45 MB, two 66 MB and four 110 MB over a
+  window without pages, WebKit's helpers included.
+- `cargo test -p perch-native --test browser_consent_window` clicks the consent card's three answers in an offscreen
+  window, and opens and closes an agent's page there without drawing it.
+- `cargo test -p perch-native --test project_answer_window` (about a minute and a half, no model; it builds `perch`
+  itself): a real core and an offscreen window run from a throwaway signed bundle (as `consent_signature`), so the
+  consent link is the app's own. A stand-in `pi` typed into a Project's zsh shell runs `perch browser open`, the
+  card's Project answer is clicked, and Settings > General > Browser keeps the Project's Ask again row through the run
+  ending, a second run (no card), a page closed and a sub-session stopped with `perch stop`; a run after that stop
+  still opens a local page without a card.
+- Idle CPU and wakeups: `SETTLE=60 CPU_SECONDS=60 scripts/measure-native-memory.sh --apps native --states a`
+  (about five minutes; display awake and console unlocked for the shown window) measures the idle client, core and
+  perchd with the window hidden and shown, and exits 1 when the client or the core is over its idle budget in
+  `scripts/native-memory-budgets.py`: CPU seconds a minute, counting the children each process reaped (the core's
+  `ps`), and interrupt wakeups a second. The measured shells wait without starting processes, as a person's idle
+  shell does. A reading that failed, or a shown window that was not on screen with the display awake before and
+  after sampling (a full-screen app on the visible Space puts it on another), is unmeasured and fails the check
+  too. Idle cost is judged only in a run that sampled 60 s or more: memory runs sample a few seconds and are judged
+  on memory. The offscreen harness wakes every 16 ms by design, so `--offscreen` reports idle cost but is not judged.
+- `scripts/bench-peers.sh` measures the Electron peers installed in `/Applications` (Orca, T3 Code, Paradev,
+  Emdash) in the same states, workload and timing, each on a scratch profile, and `--perch` runs
+  `measure-native-memory.sh` with `WORKLOAD=peers` beside them. It launches the real apps with `open -g`, and
+  T3 Code, Paradev and Emdash activate themselves, so it first waits until keyboard and mouse have been idle for
+  20 s. Read its header before running it; publishable numbers need the console unlocked and the display awake.
 - Timing budgets run strict in release: `PERCH_BUDGET_STRICT=1 cargo test --release -p perch-native --test
   editor_engine` (and every other timing test that names the variable in its header) fails at the budgets
   themselves rather than at twice them, the default for noisy machines; each test prints its numbers under its
   report flag (`PERCH_EDITOR_REPORT=1` for the editor).
+- Script calls in the debug native tests run under twice the app's render, event and module-load deadlines
+  (50 ms, 500 ms and 5 s; release builds keep the app's) unless a test sets its own (`probe::set_budget`) or holds the app's (`probe::set_budget_scale(Some(1))`, as
+  `files_drawer` does to cut a commit); `PERCH_BUDGET_STRICT=1` holds them to the app's everywhere. A debug
+  build on a loaded machine stopped screens past 50 ms, and a stopped screen starts afresh: `mods_floating_gate`
+  ("the keybind-help mod draws: interrupted") and `files_markdown_window` ("files#drawer: interrupted") failed
+  that way; a cut then names its test budget. The windowed harness's `settle` (tests/common) also waits until
+  100 ms bring nothing from the follower and draw no script (at least 400 ms, at most 3.4 s; the test clock
+  moves 400 ms at most), so a step does
+  not act on a screen a late reply is still redrawing; it does not see requests still outstanding, or replies
+  a test plays itself.
+- `press_redescribed_window` holds a press while the screen describes new elements above it and expects the click.
+  `drawer_scroll_window` lost its first click on a file that way ("timed out waiting for the clicked file open"):
+  the Git status landed between press and release, and the row's unnamed boxes took new GPUI ids with it.
+  Load can still fail `drawer_scroll_window` the way described above: with "mod files#drawer was stopped half-way"
+  in its output the explorer seems to have restarted at its top (1 of 10 runs on 2026-12-02, "a f row in view below
+  the anchor"; read from that one log, not reproduced).
 - Nothing opens a window, takes focus or calls `open`. The render tests draw through GPUI's test
   platform into a texture (set `SHOT=<folder>` to save each frame as a PNG); keys go through the window's
   own `dispatch_keystroke`, so the dispatcher that runs before the terminal is what is tested. The
@@ -545,6 +628,10 @@ three failures for the same reason.
   the tab ends the session and the other pane refits to the whole area. It also changes the terminal settings
   through the core's settings route and checks the follower learns them and the core saved them. The window is
   2000 px wide so each half is a normal terminal.
+- `bot_session_window` runs the same way with a saved bot whose agent is a stand-in script named `claude` first on
+  `PATH`, so no turn is paid: Stop with the bot's tab open, the agent's own exit and closing the tab each keep the
+  bot's session, and Start resumes the same conversation in it. While the bot is stopped, its waiting job, held reply and
+  unsent reply are one Needs you row, answered in Terminal and in Chat, and only a person's press starts it.
 - A plain shell never ends an agent turn, so `unseen` (Done) and the core clearing it on viewing cannot be
   produced against the real core without a paid turn. `terminal_session` checks that viewing a session is
   accepted and the follower keeps following; the Done hold, alerts and needs-you order are unit tests of the

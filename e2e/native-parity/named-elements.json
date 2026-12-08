@@ -67,7 +67,7 @@
         {
           "name": "new-session-button",
           "selector": "button[data-testid^=\"new-session-\"]",
-          "description": "The New session row.",
+          "description": "The New session button, the start of the top row.",
           "key": {
             "self": true,
             "attr": "data-testid",
@@ -95,21 +95,46 @@
           "textSized": true
         },
         {
+          "name": "search-sessions-button",
+          "selector": "button[data-testid=\"sidebar-search-sessions\"]",
+          "description": "The magnifier button at the end of the New session row (Search sessions)."
+        },
+        {
+          "name": "search-sessions-icon",
+          "selector": "button[data-testid=\"sidebar-search-sessions\"] > svg",
+          "description": "Its magnifier."
+        },
+        {
           "name": "overview",
           "selector": "[data-testid=\"workspace-overview\"]",
           "description": "The project list section under New session."
         },
         {
           "name": "overview-header",
-          "selector": "[data-testid=\"workspace-overview\"] > div:first-child",
+          "selector": "[data-testid=\"workspace-overview-header\"]",
           "description": "Its header row: title on the left, actions on the right."
         },
         {
           "name": "overview-title",
-          "selector": "[data-testid=\"workspace-overview\"] > div:first-child > div:first-child > span:first-child",
+          "selector": "[data-testid=\"workspace-overview-title\"]",
           "description": "Projects or Sessions.",
           "text": true,
           "textSized": true
+        },
+        {
+          "name": "projects-toggle",
+          "selector": "[data-testid=\"workspace-projects-collapse\"]",
+          "description": "By project: the header's fold button."
+        },
+        {
+          "name": "projects-chevron",
+          "selector": "[data-testid=\"workspace-projects-collapse\"] > svg",
+          "description": "Its fold chevron."
+        },
+        {
+          "name": "projects-rollup",
+          "selector": "[data-testid=\"workspace-projects-rollup\"]",
+          "description": "Folded: how many projects, and the most urgent state in them."
         },
         {
           "name": "needs-you-button",
@@ -433,6 +458,28 @@
           }
         },
         {
+          "name": "session-row-detail",
+          "selector": "[data-testid=\"session-row-detail\"]",
+          "description": "A row of the Bots group: why the bot needs you, or what is wrong with a source.",
+          "text": true,
+          "key": {
+            "closest": "button[data-testid^=\"workspace-session-\"]",
+            "attr": "data-testid",
+            "strip": "workspace-session-"
+          }
+        },
+        {
+          "name": "session-row-project",
+          "selector": "[data-testid=\"session-row-project\"]",
+          "description": "A bot's job says the project it runs in.",
+          "text": true,
+          "key": {
+            "closest": "button[data-testid^=\"workspace-session-\"]",
+            "attr": "data-testid",
+            "strip": "workspace-session-"
+          }
+        },
+        {
           "name": "status-row-title",
           "selector": "button[data-session] span.truncate:not([data-testid])",
           "description": "The session's title in By status.",
@@ -507,6 +554,39 @@
             "attr": "data-testid",
             "strip": "session-rollup-"
           }
+        },
+        {
+          "name": "bots",
+          "selector": "[data-testid=\"workspace-bots\"]",
+          "description": "The Bots section, above the projects."
+        },
+        {
+          "name": "bots-header",
+          "selector": "[data-testid=\"workspace-bots\"] > div:first-child",
+          "description": "Its header row."
+        },
+        {
+          "name": "bots-toggle",
+          "selector": "[data-testid=\"workspace-bots-collapse\"]",
+          "description": "The header's fold button."
+        },
+        {
+          "name": "bots-label",
+          "selector": "[data-testid=\"workspace-bots-collapse\"]",
+          "description": "The word Bots (the text node only).",
+          "textRange": true,
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "bots-chevron",
+          "selector": "[data-testid=\"workspace-bots-collapse\"] > svg",
+          "description": "Its fold chevron."
+        },
+        {
+          "name": "bots-rollup",
+          "selector": "[data-testid=\"workspace-bots-rollup\"]",
+          "description": "Folded: how many bots, and the most urgent state in them."
         },
         {
           "name": "chats",
@@ -1676,8 +1756,19 @@
         },
         {
           "name": "select-option-label",
-          "selector": "[role=\"listbox\"] > [role=\"option\"] > span.truncate",
-          "description": "The option's label.",
+          "selector": "[role=\"listbox\"] > [role=\"option\"] > span.truncate, [role=\"listbox\"] > [role=\"option\"] > span > span.truncate:first-child",
+          "description": "The option's label: the row's own text, or the first line of a row that has a description.",
+          "key": {
+            "closest": "[role=\"option\"]",
+            "attr": "data-value"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "select-option-description",
+          "selector": "[role=\"listbox\"] > [role=\"option\"] > span > span.truncate:nth-child(2)",
+          "description": "The second line of an option that has a description, smaller and in the quieter text colour.",
           "key": {
             "closest": "[role=\"option\"]",
             "attr": "data-value"
@@ -2480,6 +2571,246 @@
         }
       ]
     },
+    "storage": {
+      "root": "[data-parity-card]",
+      "scope": "body",
+      "overflow": [],
+      "minElements": 4,
+      "elements": [
+        {
+          "name": "storage-scrim",
+          "selector": "body > div.fixed.inset-0",
+          "description": "A dimming layer over the whole window: the popup's, and, while a delete is asked, the confirmation's over it.",
+          "key": {
+            "self": true,
+            "attr": "data-testid"
+          }
+        },
+        {
+          "name": "storage-panel",
+          "selector": "[data-testid=\"storage-dialog\"]",
+          "description": "The dialog panel: 30 rem wide at most, the panel fill, a shadow, 16 px of padding, 9.6 px between rows."
+        },
+        {
+          "name": "storage-title",
+          "selector": "[data-testid=\"storage-dialog\"] > h2",
+          "description": "'Storage'.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-intro",
+          "selector": "[data-testid=\"storage-dialog\"] > p",
+          "description": "What is offered and that nothing is deleted unasked (0.75rem, muted).",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-summary",
+          "selector": "[data-testid=\"storage-summary\"] > span",
+          "description": "'Not scanned yet.', 'Scanning <place>...' or '<total> found · scanned <age>'.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-scan",
+          "selector": "[data-testid=\"storage-scan\"]",
+          "description": "Scan (primary, before the first scan) or Rescan; 40% opacity while disabled.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-cancel",
+          "selector": "[data-testid=\"storage-cancel\"]",
+          "description": "Stop, while a scan runs.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-list",
+          "selector": "[data-testid=\"storage-list\"]",
+          "description": "The categories, scrolling past half the window's height."
+        },
+        {
+          "name": "storage-group",
+          "selector": "[data-testid^=\"storage-group-toggle-\"]",
+          "description": "A category's row button: chevron, title, item count and total size.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-group-toggle-"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-group-tick",
+          "selector": "[data-testid^=\"storage-group-tick-\"]",
+          "description": "The box that ticks every unlocked item of a category.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-group-tick-"
+          }
+        },
+        {
+          "name": "storage-row",
+          "selector": "[data-testid^=\"storage-row-\"]",
+          "description": "One item: its tick (or the room for one), then its lines.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-row-"
+          }
+        },
+        {
+          "name": "storage-tick",
+          "selector": "[data-testid^=\"storage-tick-\"]",
+          "description": "An unlocked item's box.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-tick-"
+          }
+        },
+        {
+          "name": "storage-row-label",
+          "selector": "[data-testid^=\"storage-row-\"] > span > span:first-child > span:first-child",
+          "description": "The item's name (0.78rem), cut with an ellipsis.",
+          "key": {
+            "closest": "[data-testid^=\"storage-row-\"]",
+            "attr": "data-testid",
+            "strip": "storage-row-"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-row-size",
+          "selector": "[data-testid^=\"storage-row-\"] > span > span:first-child > span:last-child",
+          "description": "Its size (monospace 0.72rem).",
+          "key": {
+            "closest": "[data-testid^=\"storage-row-\"]",
+            "attr": "data-testid",
+            "strip": "storage-row-"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-row-path",
+          "selector": "[data-testid^=\"storage-row-\"] > span > span:nth-child(2) > span:first-child",
+          "description": "Its path with the home folder as ~ (monospace 0.68rem, dimmer), cut with an ellipsis.",
+          "key": {
+            "closest": "[data-testid^=\"storage-row-\"]",
+            "attr": "data-testid",
+            "strip": "storage-row-"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-lock",
+          "selector": "[data-testid^=\"storage-lock-\"]",
+          "description": "Why a locked item cannot be deleted now.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-lock-"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-warning",
+          "selector": "[data-testid^=\"storage-warning-\"]",
+          "description": "Why deleting the item may disturb work (running Perch sessions in its project), yellow, under its lines; its tick stays.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-warning-"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-row-error",
+          "selector": "[data-testid^=\"storage-row-\"] [role=\"alert\"]",
+          "description": "Why the last clean did not delete the item, in red.",
+          "key": {
+            "closest": "[data-testid^=\"storage-row-\"]",
+            "attr": "data-testid",
+            "strip": "storage-row-"
+          },
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-freed",
+          "selector": "[data-testid=\"storage-freed\"]",
+          "description": "'<size> freed', in green.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-not-scanned",
+          "selector": "[data-testid=\"storage-not-scanned\"]",
+          "description": "The places the scan did not read, a line each, and the Full Disk Access button.",
+          "text": true
+        },
+        {
+          "name": "storage-permissions",
+          "selector": "[data-testid=\"storage-permissions\"]",
+          "description": "Full Disk Access..., which opens Settings on Permissions.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-close",
+          "selector": "[data-testid=\"storage-dialog\"] > div.flex.justify-end > button:first-child",
+          "description": "Close, at the bottom right.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-delete",
+          "selector": "[data-testid=\"storage-delete\"]",
+          "description": "Delete, the primary button, naming the ticked count and size; 40% opacity while disabled.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-confirm",
+          "selector": "[data-testid=\"confirm-dialog\"]",
+          "description": "The delete question's panel (the stock confirmation, the `confirm` screen), over the popup."
+        },
+        {
+          "name": "storage-confirm-message",
+          "selector": ".confirm-dialog__message",
+          "description": "The question: what is deleted, and that it cannot be restored.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "storage-confirm-paths",
+          "selector": "[data-testid=\"storage-confirm-paths\"]",
+          "description": "The ticked items' paths, a line each (monospace 0.68rem).",
+          "text": true
+        },
+        {
+          "name": "storage-confirm-warning",
+          "selector": "[data-testid^=\"storage-confirm-warning-\"]",
+          "description": "A ticked item's warning, repeated in yellow under its path in the question.",
+          "key": {
+            "self": true,
+            "attr": "data-testid",
+            "strip": "storage-confirm-warning-"
+          },
+          "text": true,
+          "textSized": true
+        }
+      ]
+    },
     "worktree": {
       "root": "[data-parity-card]",
       "scope": "body",
@@ -2658,6 +2989,55 @@
           "name": "worktree-create-submit",
           "selector": "[data-testid=\"worktree-create-submit\"]",
           "description": "Create (primary); 40% opacity while disabled.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "worktree-setup-edit",
+          "selector": "[data-testid=\"worktree-setup-edit\"]",
+          "description": "'Setup command...': a menu row under '+ New worktree...' where the core can run a setup command.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "worktree-run-setup",
+          "selector": "[data-testid=\"worktree-run-setup\"]",
+          "description": "The create form's 'Run setup in the new worktree' box (ticked by default)."
+        },
+        {
+          "name": "worktree-setup-command",
+          "selector": "[data-testid=\"worktree-setup-command\"]",
+          "description": "The setup command under the box, in monospace, cut with an ellipsis.",
+          "text": true
+        },
+        {
+          "name": "worktree-setup-folder",
+          "selector": "[data-testid=\"worktree-setup-folder\"]",
+          "description": "'on this computer, in <the checkout path>' under the command.",
+          "text": true
+        },
+        {
+          "name": "worktree-setup-input",
+          "selector": "[data-testid=\"worktree-setup-input\"]",
+          "description": "The Setup command view's one-line command field.",
+          "text": true
+        },
+        {
+          "name": "worktree-setup-agents",
+          "selector": "[data-testid=\"worktree-setup-agents\"]",
+          "description": "The 'Also for worktrees agents create' switch (off by default)."
+        },
+        {
+          "name": "worktree-setup-cancel",
+          "selector": "[data-testid=\"worktree-setup-cancel\"]",
+          "description": "The Setup command view's Cancel.",
+          "text": true,
+          "textSized": true
+        },
+        {
+          "name": "worktree-setup-save",
+          "selector": "[data-testid=\"worktree-setup-save\"]",
+          "description": "The Setup command view's Save (primary).",
           "text": true,
           "textSized": true
         },
@@ -3177,7 +3557,7 @@
         {
           "name": "git-status-pill",
           "selector": "[data-testid=\"git-status-pill\"]",
-          "description": "The Dirty or Clean pill.",
+          "description": "Updating… or Status unavailable, while the status is read or cannot be.",
           "textSized": true
         },
         {
@@ -3310,6 +3690,50 @@
           "name": "chat-markdown",
           "selector": "[data-testid=\"chat-markdown\"]",
           "description": "An agent message's markdown: on the native client, the Markdown engine's slot by its box (its text is compared by pixels only)."
+        },
+        {
+          "name": "chat-ui",
+          "selector": "[data-testid=\"native-cli-perch-ui\"]",
+          "description": "An agent's `perch-ui` blocks in its message (`PerchUi`): drawn as elements on both clients, between the Markdown's engine slots natively."
+        },
+        {
+          "name": "chat-ui-callout",
+          "selector": "[data-ui=\"callout\"]",
+          "description": "A callout block: its tone edge, title and text.",
+          "text": true
+        },
+        {
+          "name": "chat-ui-stat",
+          "selector": "[data-ui=\"stats\"] > div:not([data-ui-rest])",
+          "description": "One tile of a stats block: label, value and hint, side by side with the others.",
+          "text": true
+        },
+        {
+          "name": "chat-ui-table",
+          "selector": "[data-ui=\"table\"]",
+          "description": "A table block: flex rows whose columns share the width by their longest text."
+        },
+        {
+          "name": "chat-ui-cell",
+          "selector": "[data-ui=\"table\"] [role=\"cell\"]",
+          "description": "One cell of a table block's body.",
+          "text": true
+        },
+        {
+          "name": "chat-ui-step",
+          "selector": "[data-ui=\"steps\"] > li[data-state]",
+          "description": "One step of a steps block: its mark and text.",
+          "text": true
+        },
+        {
+          "name": "chat-ui-bar",
+          "selector": "[data-ui=\"bars\"] > div:not([data-ui-rest])",
+          "description": "One row of a bars block: label, bar and value."
+        },
+        {
+          "name": "chat-ui-bar-fill",
+          "selector": "[data-ui=\"bars\"] > div:not([data-ui-rest]) > span:nth-child(2) > span",
+          "description": "A bar's colored fill, as wide as its value's share of the largest: a fill drawn at another width, or none, moves this box and not the row's."
         },
         {
           "name": "chat-run",

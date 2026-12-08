@@ -2,7 +2,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { longPress, RowMenu, StateBadge } from "./parts";
+const ran = vi.hoisted(() => [] as [string, unknown][]);
+vi.mock("@perch/sdk", async (original) => ({ ...(await original<object>()), runCommand: (id: string, args: unknown) => { ran.push([id, args]); return true; } }));
+const { keepListed, longPress, NO_SELECTION, RowMenu, selectRows, StateBadge, WorktreeJobRows } = await import("./parts");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it("a sub-session's state is a dot in the pill's colour with the word as its label, and needs you is a mark of its own", () => {
@@ -83,4 +85,49 @@ it("a row menu opened by a hold stays open when the finger lifts, and a new pres
   act(() => root.unmount());
   host.remove();
   row.remove();
+});
+
+it("selecting rows: ⌘ toggles, ⇧ takes the run from the anchor either way, a plain click clears, unlisted rows drop out", () => {
+  const order = ["a", "b", "c", "d", "e"];
+  let state = selectRows(NO_SELECTION, "b", { meta: true }, order);
+  expect(state).toEqual({ ids: ["b"], anchor: "b" });
+  state = selectRows(state, "d", { ctrl: true }, order);
+  expect(state).toEqual({ ids: ["b", "d"], anchor: "d" });
+  // ⌘ again takes a row out.
+  expect(selectRows(state, "b", { meta: true }, order)).toEqual({ ids: ["d"], anchor: "b" });
+  // ⇧ from the anchor, downwards and upwards.
+  expect(selectRows(state, "e", { shift: true }, order)).toEqual({ ids: ["d", "e"], anchor: "d" });
+  expect(selectRows(state, "a", { shift: true }, order)).toEqual({ ids: ["a", "b", "c", "d"], anchor: "d" });
+  // ⇧ with no anchor starts one.
+  expect(selectRows(NO_SELECTION, "c", { shift: true }, order)).toEqual({ ids: ["c"], anchor: "c" });
+  // A plain click clears.
+  expect(selectRows(state, "c", {}, order)).toBe(NO_SELECTION);
+  // A row that leaves the list leaves the selection, the anchor too; nothing left is the same object.
+  expect(keepListed(state, ["a", "b", "c", "e"])).toEqual({ ids: ["b"], anchor: null });
+  expect(keepListed(state, order)).toBe(state);
+  // ⇧ after the anchor left the list toggles instead of running from a row that is gone.
+  expect(selectRows(state, "a", { shift: true }, ["a", "b", "c"])).toEqual({ ids: ["b", "a"], anchor: "a" });
+});
+
+it("a made worktree whose setup ran names its terminal until dismissed; one whose setup did not run says why", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const job = (branch: string, setup: object) => ({ id: `j-${branch}`, branch, path: `/wt/${branch}`, status: "done" as const, phase: "Created", setup });
+  act(() => root.render(<WorktreeJobRows jobs={[
+    job("ran", { state: "started", sessionId: "run-1" }),
+    job("skip", { state: "skipped", reason: "The setup command changed after the form opened. Nothing ran." }),
+  ] as never} />));
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  expect(q("worktree-job-phase-ran")!.textContent).toBe("Created; setup started");
+  expect(q("worktree-job-error-ran")).toBeNull();
+  expect(q("worktree-job-retry-ran")).toBeNull();
+  q("worktree-job-open-ran")!.click();
+  q("worktree-job-dismiss-ran")!.click();
+  expect(ran).toEqual([["session.open", { id: "run-1" }], ["worktree.dismiss", { id: "j-ran" }]]);
+  expect(q("worktree-job-phase-skip")!.textContent).toBe("Created; setup did not run");
+  expect(q("worktree-job-error-skip")!.textContent).toBe("The setup command changed after the form opened. Nothing ran.");
+  expect(q("worktree-job-open-skip")).toBeNull();
+  act(() => root.unmount());
+  host.remove();
 });

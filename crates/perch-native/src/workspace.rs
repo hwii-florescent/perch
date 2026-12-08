@@ -54,9 +54,10 @@ use crate::ui::{hint, LaunchFailed, OpenSession, Sidebar, DIM_COLOR, SIDEBAR_BG,
 use crate::zoom::Zoom;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    canvas, div, point, prelude::*, px, relative, rgb, size, AnyElement, App, Bounds, Context,
-    DispatchPhase, Entity, Focusable, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, Subscription, Task, Window,
+    canvas, div, point, prelude::*, px, relative, rgb, size, Animation, AnimationExt, AnyElement,
+    App, Bounds, Context, DispatchPhase, Entity, Focusable, KeyDownEvent, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, Subscription,
+    Task, Window,
 };
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -64,13 +65,19 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod browser_consent;
+mod browser_everyday;
+mod browser_notes;
 mod browsing;
 mod chat;
 mod context_bridge;
 mod links;
+mod regions;
 mod review;
 mod run_ask;
 mod suggestions;
+mod visual_tabs;
+pub use browser_notes::DesignInput;
 pub use browsing::is_browser_tab;
 pub use context_bridge::bridge_available;
 pub use review::{review_tab, review_tab_id};
@@ -106,6 +113,10 @@ fn old_last_tabs(state_file: &std::path::Path) -> HashMap<String, String> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
+
+/// Why a bot's session is not closed.
+const BOT_STAYS: &str =
+    "A bot keeps its session: it cannot be closed. Stop in Settings > Bots ends its agent.";
 
 /// Whether a tab is a plain terminal: its session was launched as one (or, for a blank session,
 /// was started as one from the tab's choices). A session whose launch provider is not known is
@@ -211,6 +222,24 @@ pub struct Notice {
     pub timeout: Option<u64>,
 }
 
+/// A peek of the hidden sidebar (⌘B): the pointer rests [`PEEK_REST`] within [`PEEK_EDGE`] of the
+/// window's start edge, and the sidebar slides over the content until the pointer leaves it, Escape
+/// or a choice in it. The rest is timed by the window, never by a script: moving along the edge
+/// draws nothing.
+enum SidebarPeek {
+    Off,
+    /// The pointer is at the edge; the task opens it once the pointer has rested there.
+    Waiting(#[allow(dead_code)] Task<()>),
+    Open,
+    /// Sliding out; the task ends it.
+    Leaving(#[allow(dead_code)] Task<()>),
+}
+
+const PEEK_EDGE: f32 = 6.;
+const PEEK_REST: Duration = Duration::from_millis(80);
+const PEEK_IN: Duration = Duration::from_millis(180);
+const PEEK_OUT: Duration = Duration::from_millis(130);
+
 pub struct Workspace {
     sidebar: Entity<Sidebar>,
     locate: Option<Locate>,
@@ -232,6 +261,9 @@ pub struct Workspace {
     /// Sessions the core said ended whose tab went: not opened again while the core's list still
     /// holds them (it drops them a moment later, or keeps one whose shell exited).
     ended: HashSet<String>,
+    /// The sessions of the bots the sidebar says run, and whether their tab has attached or tried to since
+    /// ([`Self::attach_started_bots`]).
+    running_bots: HashMap<String, bool>,
     /// Per workspace, the core's shared tabs as last merged into its strip (`tabs::merge`).
     shared_base: HashMap<String, perch_core::shared_tabs::SharedTabs>,
     /// Per workspace, the last shared tabs written, so a repeat waits for the core's answer.
@@ -249,6 +281,8 @@ pub struct Workspace {
     /// The session whose terminal is over the window for a moment (`terminal.peek`), with no tab
     /// of its own unless it is kept.
     peek: Option<String>,
+    /// The hidden sidebar shown over the content while the pointer rests at the window's start edge.
+    sidebar_peek: SidebarPeek,
     /// The peeked tab's terminal was attached before the peek (a warm tab out of sight), so
     /// putting the peek away keeps it.
     peek_was_warm: bool,
@@ -266,6 +300,8 @@ pub struct Workspace {
     armed_close: Option<(String, bool)>,
     /// The Run questions waiting for the person, the one shown first (`run_ask`).
     run_asks: run_ask::RunAsks,
+    /// Agents' consent cards, grants and pages (`browser_consent.rs`).
+    consent: browser_consent::Consent,
     /// The room a lone pane has in the main area, as of the last draw: what a hidden pane is
     /// sized for.
     room: Rc<Cell<Option<Size<Pixels>>>>,
@@ -314,6 +350,9 @@ pub struct Workspace {
     keyboard_held: Option<(String, u64)>,
     /// What had the window's focus when the hold was last looked at (`None`: nothing, or no hold).
     held_focus: Option<gpui::WeakFocusHandle>,
+    /// The in-flow screen that held the keyboard when the modal screens now open came up (`regions.rs`): it takes the
+    /// keyboard back, at the control it left, once the last of them closes.
+    holder_before_modal: Option<(String, u64)>,
     /// A press on a tab of the strip, which may become a drag (`tab.beginDrag`).
     drag: Option<TabDrag>,
     /// A press a mod follows (`pointer.follow`) while it lasts, and the pointer last forwarded
@@ -342,6 +381,8 @@ pub struct Workspace {
     review_seq: u64,
     /// Context Bridge: the terminal's Ask agent menu, the capture being asked about and its send.
     bridge: context_bridge::Bridge,
+    /// Design mode's notes (`browser_notes.rs`).
+    notes: browser_notes::Notes,
     suggestions: suggestions::Suggestions,
     _subscriptions: Vec<Subscription>,
 }
@@ -405,6 +446,8 @@ impl Workspace {
             if was.is_some() && this.tabs.active() != was.as_deref() {
                 this.after_change(cx);
             }
+            this.keep_agent_pages(cx);
+            this.attach_started_bots(cx);
             let connected = sidebar.read(cx).model().connected;
             this.files_connected(connected, cx);
             this.refresh_bridge(cx);
@@ -430,6 +473,7 @@ impl Workspace {
             link_wait: None,
             put_away: HashSet::new(),
             ended: HashSet::new(),
+            running_bots: HashMap::new(),
             shared_base: HashMap::new(),
             shared_sent: HashMap::new(),
             shared_heard: 0,
@@ -438,6 +482,7 @@ impl Workspace {
             tick: 0,
             viewport_height: 0.0,
             peek: None,
+            sidebar_peek: SidebarPeek::Off,
             peek_was_warm: false,
             leader: None,
             resizing: None,
@@ -445,6 +490,7 @@ impl Workspace {
             notice: None,
             armed_close: None,
             run_asks: Default::default(),
+            consent: Default::default(),
             room: Rc::new(Cell::new(None)),
             clipboard: Rc::new(SystemClipboard),
             opener: Rc::new(open_in_system),
@@ -465,6 +511,7 @@ impl Workspace {
             worktree_requests: 0,
             keyboard_held: None,
             held_focus: None,
+            holder_before_modal: None,
             drag: None,
             follow: None,
             pointer: Value::Null,
@@ -479,6 +526,7 @@ impl Workspace {
             review_focus: HashMap::new(),
             review_seq: 0,
             bridge: Default::default(),
+            notes: Default::default(),
             suggestions: Default::default(),
             _subscriptions: vec![opened, failed, observed],
         }
@@ -518,6 +566,12 @@ impl Workspace {
                 .into_iter()
                 .flatten()
                 .filter_map(|id| id.as_str().map(str::to_string))
+                .collect();
+            self.browsing.kept_visual_titles = kept["visualTitles"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, title)| Some((id.clone(), title.as_str()?.to_string())))
                 .collect();
             return self;
         }
@@ -1291,6 +1345,14 @@ impl Workspace {
         } else {
             return;
         };
+        // Another screen took the keyboard than the one it was on its way to: that hand-over is over.
+        if held {
+            if let Some((_, perch)) = screens::mods(cx) {
+                if perch.transfer().is_some_and(|t| t.to != id) {
+                    perch.end_transfer(None);
+                }
+            }
+        }
         if self.keyboard_held != now {
             self.keyboard_held = now;
             cx.notify();
@@ -1329,6 +1391,11 @@ impl Workspace {
     /// Whether a field of an in-flow mod holds the keyboard.
     pub fn keyboard_held(&self) -> bool {
         self.keyboard_held.is_some()
+    }
+
+    /// The key of the in-flow copy that holds the keyboard, if one does.
+    pub fn keyboard_holder(&self) -> Option<&str> {
+        self.keyboard_held.as_ref().map(|(key, _)| key.as_str())
     }
 
     /// A hold whose copy is no longer drawn (`wanted`), or has loaded again, holds nothing: the
@@ -1439,8 +1506,32 @@ impl Workspace {
         if let Some(handle) = open.focus_back {
             handle.focus(window, cx);
         }
+        // The modal beneath looks again: one whose source focuses nothing (Settings) takes the keyboard
+        // now that nothing is over it (`screen.js`).
+        if let Some(view) = self
+            .screens
+            .top_modal()
+            .and_then(|top| self.screens.floating_view(top))
+            .and_then(|v| v.read(cx).script_view(cx))
+        {
+            window.defer(cx, move |_, cx| {
+                view.update(cx, |view, cx| view.refresh(cx))
+            });
+        }
+        // Escape, the backdrop and Cancel all leave things as they were.
+        let dismissed = result.is_null() || result == json!({"confirmed": false});
         if let Some(then) = open.on_result {
             then(self, result, window, cx);
+        }
+        // The last modal was dismissed: the screen that held the keyboard before it takes it back. A modal that closed
+        // with a result sends the keyboard where the result goes (a session that starts later, a tab shown), so it is
+        // not given back.
+        if self.screens.top_modal().is_none() {
+            if dismissed {
+                self.give_back_to_holder(window, cx);
+            } else {
+                self.holder_before_modal = None;
+            }
         }
         cx.notify();
     }
@@ -2357,7 +2448,7 @@ impl Workspace {
         for (id, key, props) in self.browser_wanted(cx) {
             want(id, key, props);
         }
-        if self.sidebar.read(cx).visible() {
+        if self.sidebar.read(cx).visible() || self.peeking() {
             want("sidebar", "sidebar".into(), json!({}));
         }
         // The strip heads the main card, with a session open or not.
@@ -2472,6 +2563,7 @@ impl Workspace {
 
     /// A session was picked in the sidebar, launched, or a tab was chosen: show it.
     fn on_open(&mut self, event: &OpenSession, cx: &mut Context<Self>) {
+        self.close_peek(cx);
         let id = event.session_id.clone();
         self.put_away.remove(&id);
         self.ended.remove(&id);
@@ -2601,8 +2693,10 @@ impl Workspace {
         match event {
             // A click on a link is a person's: a file opens inside Perch where it can, anything
             // else goes to the system (a URL's handler, Finder for a file).
-            TerminalEvent::OpenLink(Target::File(path)) => self.open_link_file(path, cx),
-            TerminalEvent::OpenLink(target) => (self.opener)(target),
+            TerminalEvent::OpenLink(Target::File(path), ..) => self.open_link_file(path, cx),
+            TerminalEvent::OpenLink(Target::Url(url), shift, command) => {
+                self.open_web_link(url, *shift, *command, cx)
+            }
             TerminalEvent::AskAgentOffered(at) => self.offer_ask_agent(id, *at, cx),
             // The bridge's menu took this right-click (the web's stops it there).
             TerminalEvent::MenuAsked(_) if self.bridge.took_click() => {}
@@ -2616,6 +2710,7 @@ impl Workspace {
                     pane.retry = None;
                 }
             }
+            TerminalEvent::Status(Status::Failed(_)) => self.attach_started_bots(cx),
             TerminalEvent::Status(Status::Disconnected(_)) => {
                 if self.panes.get(id).is_some_and(|p| p.closing.is_some()) {
                     self.close_unconfirmed(
@@ -2633,6 +2728,8 @@ impl Workspace {
             // waits for the answer as a close does. A tab watching a session another view controls
             // asks nothing: that view settles it, and the deletion closes this tab too. With no
             // keyboard held anywhere the main connection asks. A tab already being closed waits.
+            // A bot keeps its session: only the tab goes.
+            TerminalEvent::Finished if self.leads_a_bot(id, cx) => self.put_away(id, None, cx),
             TerminalEvent::Finished => {
                 let Some(pane) = self.panes.get(id).filter(|p| p.closing.is_none()) else {
                     return;
@@ -2688,6 +2785,34 @@ impl Workspace {
         }
         self.notice = None;
         self.after_change(cx);
+    }
+
+    /// A tab opened while its bot was stopped was refused, since only Start starts a bot: once the bot runs, its tab
+    /// attaches, once for each start. The refusal can come after the sidebar heard of the start. It starts nothing: the
+    /// core refuses a bot's agent, or any, that has ended by then.
+    fn attach_started_bots(&mut self, cx: &mut Context<Self>) {
+        let bots = self.sidebar.read(cx).model().store.saved_bots.iter();
+        let running: HashSet<String> = bots
+            .flatten()
+            .filter(|bot| bot.state.as_deref() == Some("running"))
+            .filter_map(|bot| bot.session_id.clone())
+            .collect();
+        self.running_bots.retain(|id, _| running.contains(id));
+        for id in running {
+            let view = self.panes.get(&id).and_then(|pane| pane.view.clone());
+            let settled = self.running_bots.entry(id).or_default();
+            let Some(view) = view.filter(|_| !*settled) else {
+                continue;
+            };
+            *settled = match view.read(cx).status() {
+                Status::Live => true,
+                Status::Failed(_) => match self.locate.as_ref().map(|at| at()) {
+                    Some(Ok(core)) => view.update(cx, |view, cx| view.restart(core, cx)),
+                    _ => false,
+                },
+                _ => false,
+            };
+        }
     }
 
     /// Every strip holds its workspace's sessions as the core lists them (`workspaceTabs`):
@@ -2915,6 +3040,8 @@ impl Workspace {
 
     /// Give the keyboard to the pane the person clicked.
     fn focus_pane(&mut self, id: &str, cx: &mut Context<Self>) {
+        // A press on a pane ends a hand-over of the keyboard to a screen that has not answered yet.
+        self.cancel_transfer(cx);
         if self.tabs.active() != Some(id) && self.tabs.show(id) {
             self.after_change(cx);
         }
@@ -2929,6 +3056,10 @@ impl Workspace {
         }
         if keystroke.key == "escape" && self.cancel_follow(cx) {
             return true;
+        }
+        // A request a screen never answered ends, whether or not the window is drawing.
+        if self.watch_transfer(cx) {
+            cx.notify();
         }
         let keymap = self.keymap(cx);
         // A modal screen has the keyboard. Escape dismisses it, here and not in each mod, and so
@@ -2953,6 +3084,9 @@ impl Workspace {
                 return true;
             }
             return false;
+        }
+        if keystroke.key == "escape" && self.close_peek(cx) {
+            return true;
         }
         // Escape puts a peek away, unless its terminal has the keyboard: then it is the program's.
         if keystroke.key == "escape" && self.peek.is_some() {
@@ -3001,7 +3135,7 @@ impl Workspace {
                 if !resizing {
                     self.resizing = None;
                 }
-                if let Err(error) = self.run_command(&name, args.as_ref(), window, cx) {
+                if let Err(error) = self.run_key(&name, args.as_ref(), window, cx) {
                     self.notice = Some(error);
                     cx.notify();
                 }
@@ -3193,7 +3327,7 @@ impl Workspace {
     /// A tab's name: the session's title now (a plain terminal is not listed), else the title its
     /// program set, else what it was opened as.
     fn title_of(&self, id: &str, cx: &App) -> String {
-        if let Some(title) = self.browser_title(id) {
+        if let Some(title) = self.browser_title(id).or_else(|| self.visual_title(id)) {
             return title;
         }
         if let Some((_, path)) = file_tab(id) {
@@ -3220,6 +3354,21 @@ impl Workspace {
             .unwrap_or_else(|| "New session".into())
     }
 
+    /// The command of a key the person pressed: also Stop on agents' bars (`agent.consent.stop`), which nothing else
+    /// gives. `run_command` is reached from mods' screens and notifications, so it refuses every `agent.consent.*`.
+    pub fn run_key(
+        &mut self,
+        name: &str,
+        args: Option<&Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        match self.consent_command(name, cx) {
+            Some(done) => done,
+            None => self.run_command(name, args, window, cx),
+        }
+    }
+
     /// Run a command by its id: a shortcut's (`tabs.next`) or a typed one's (`tab.next`).
     /// `args` is what a typed command takes (`{direction}`, `{index}`, `{name}`, `{id}`).
     pub fn run_command(
@@ -3241,7 +3390,25 @@ impl Workspace {
                 r#"This command needs {direction: "left" | "right" | "up" | "down"}."#.to_string()
             })
         };
+        if name.starts_with("agent.consent.") {
+            return Err("Only your own key or the card's buttons answer an agent.".into());
+        }
+        if crate::mods::perch::is_bot_command(name) {
+            return Err(crate::mods::perch::BOT_PRESS.into());
+        }
         self.sidebar.read(cx).take_refused();
+        // A choice made in a peeked sidebar puts it away.
+        if matches!(
+            name,
+            "session.open"
+                | "workspace.open"
+                | "quickchat.new"
+                | "sessions.new"
+                | "app.palette"
+                | "app.settings"
+        ) {
+            self.close_peek(cx);
+        }
         if let Some(result) = self.browser_command(name, args, window, cx) {
             return result;
         }
@@ -3331,6 +3498,9 @@ impl Workspace {
             // core does not know is refused, so a command never acts on another.
             "session.close" => {
                 let id = self.known_session(text("id"), cx)?;
+                if self.leads_a_bot(&id, cx) {
+                    return Err(BOT_STAYS.into());
+                }
                 // The tab goes when the core says the session is deleted.
                 self.sidebar.read(cx).send(Command::DeleteSession {
                     session_id: id,
@@ -3368,8 +3538,6 @@ impl Workspace {
                         "{target} is on another computer, so {id} was not moved."
                     ));
                 }
-                // The siblings are the sidebar's rows, which are the strip's order: the strip
-                // follows the core's order ([`Self::follow_order`]), so no refill is needed.
                 // Only this computer's sessions go into its order: an unknown id is left out.
                 let mut group: Vec<String> =
                     siblings.into_iter().filter(|s| live.contains(s)).collect();
@@ -3383,7 +3551,7 @@ impl Workspace {
                     .get(&host)
                     .map(|o| o.1.clone())
                     .unwrap_or_default();
-                let moved = navigation::move_beside(&group, &id, &target, after);
+                let moved = navigation::move_row(&store, &group, &id, &target, after);
                 let sessions = navigation::write_scope(&core, &moved, Some(&live));
                 self.sidebar.update(cx, |sidebar, cx| {
                     sidebar.set_order(host, None, Some(sessions), cx)
@@ -3729,6 +3897,15 @@ impl Workspace {
                 let preview = args.and_then(|a| a["preview"].as_bool()).unwrap_or(false);
                 self.open_file(workspace, path, preview, cx);
             }
+            "visual.open" => {
+                let (Some(workspace), Some(id)) = (text("workspaceId"), text("id")) else {
+                    return Err("This command needs {workspaceId, id}.".into());
+                };
+                let (workspace, id) = (workspace.to_string(), id.to_string());
+                let title = text("title").unwrap_or_default().to_string();
+                let beside = text("sessionId").map(str::to_string);
+                self.open_visual(&workspace, &id, &title, beside.as_deref(), cx);
+            }
             "review.open" => {
                 let workspace = text("workspaceId").ok_or("This command needs {workspaceId}.")?;
                 let workspace = workspace.to_string();
@@ -3758,7 +3935,18 @@ impl Workspace {
             }
             "link.open" => {
                 let url = text("url").ok_or("This command needs {url}.")?;
-                crate::handoff::open_link(url).map_err(|e| e.to_string())?;
+                if !crate::handoff::is_web_link(url) {
+                    return Err("Only an http or https link can be opened.".into());
+                }
+                let flag = |name: &str| {
+                    (args.and_then(|a| a.get(name)).and_then(Value::as_bool)).unwrap_or(false)
+                };
+                // `external`: a link that leaves Perch whatever Settings say (a Settings screen's own links).
+                if flag("external") {
+                    (self.opener)(&Target::Url(url.to_string()));
+                } else {
+                    self.open_web_link(url, flag("shift"), flag("meta") || flag("ctrl"), cx);
+                }
             }
             "overlay.close" => {
                 if let Some(top) = self.screens.top_modal() {
@@ -3891,11 +4079,28 @@ impl Workspace {
             }
             // The web's Settings page (`page` lands on a section); the same key closes it.
             "global.settings" | "app.settings" => {
-                if self.screens.is_open("settings") {
+                // Asked for a bot, it opens there also from Settings itself.
+                let bot = text("bot").map(str::to_string);
+                let open = self.screens.is_open("settings");
+                if open {
                     self.screen_closed("settings", Value::Null, window, cx);
-                } else {
-                    let page = text("page").map(str::to_string);
-                    self.open_screen("settings", json!({ "page": page }), None, None, cx);
+                }
+                if !open || bot.is_some() {
+                    let page = if bot.is_some() {
+                        Some("bots")
+                    } else {
+                        text("page")
+                    };
+                    let props = json!({ "page": page, "bot": bot });
+                    self.open_screen("settings", props, None, None, cx);
+                }
+            }
+            "global.storage" => {
+                if !self.screens.is_open("storage") {
+                    if self.screens.is_open("settings") {
+                        self.screen_closed("settings", Value::Null, window, cx);
+                    }
+                    self.open_screen("storage", json!({}), None, None, cx);
                 }
             }
             "workspace.pin" => {
@@ -4017,6 +4222,21 @@ impl Workspace {
                 s @ (Side::Right | Side::Down) => self.split(s, cx)?,
                 _ => return Err(r#"{direction} is "right" or "down"."#.into()),
             },
+            "focus.region.next" => self.move_region(true, window, cx),
+            "focus.region.prev" => self.move_region(false, window, cx),
+            // A screen's keyboard left it (its tab order ended, it has no stop, or Escape): where it goes next.
+            "focus.region.leave" => {
+                let from = text("from").ok_or("This command needs {from}.")?;
+                let load = args.and_then(|a| a["load"].as_u64()).unwrap_or(0);
+                self.leave_region(
+                    from,
+                    load,
+                    text("dir").unwrap_or("next"),
+                    number("hops").unwrap_or(0),
+                    window,
+                    cx,
+                );
+            }
             "panes.next" => {
                 self.tabs.cycle(1);
                 self.after_change(cx);
@@ -4234,12 +4454,16 @@ impl Workspace {
     /// another connection controls; the tab goes only when the core confirms it is deleted. If
     /// the core refuses, does not answer in time, or the connection drops, the tab stays and says
     /// the session is still running: an unconfirmed end is never taken for an end. The core
-    /// deleting the session later still closes the tab, whatever the wait said. A tab with no
+    /// deleting the session later still closes the tab, whatever the wait said. A bot's tab just goes: the
+    /// bot keeps its session, and its Stop ends the agent. A tab with no
     /// attached terminal has no connection to ask over, so the main connection asks for it instead
     /// (as the web's `session.delete`), through the same guard; the tab goes when the core deletes.
     fn close(&mut self, id: &str, cx: &mut Context<Self>) {
         if is_browser_tab(id) {
             return self.close_browser_tab(id, cx);
+        }
+        if crate::browser::visual::is_visual_tab(id) {
+            return self.close_visual_tab(id, cx);
         }
         // A file's tab just goes: its draft stays in the core's buffer, as the web's does. A review
         // tab keeps nothing of its own: its comments are the core's.
@@ -4254,6 +4478,9 @@ impl Workspace {
         if pane.closing.is_some() {
             return;
         }
+        if self.leads_a_bot(id, cx) {
+            return self.put_away(id, Some("This does not stop the bot."), cx);
+        }
         let open = pane.open.clone();
         let view = pane.view.clone();
         let watching = view.as_ref().is_some_and(|view| view.read(cx).watching());
@@ -4261,7 +4488,7 @@ impl Workspace {
         if watching {
             self.put_away(
                 id,
-                "Another view controls this session, so it keeps running.",
+                Some("Another view controls this session, so it keeps running."),
                 cx,
             );
             return;
@@ -4272,7 +4499,7 @@ impl Workspace {
             // to delete it over its own connection, so this does too, through the close guard
             // for an agent. A session the core no longer lists has nothing to delete.
             if self.close_untabbed(id, cx).is_err() {
-                self.put_away(id, "The core no longer lists it.", cx);
+                self.put_away(id, Some("The core no longer lists it."), cx);
             }
             return;
         }
@@ -4612,6 +4839,9 @@ impl Workspace {
     /// anything else is ended at once. Ending is the core's: the sidebar row goes when it says
     /// the session is deleted.
     fn close_untabbed(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.leads_a_bot(id, cx) {
+            return Err(BOT_STAYS.into());
+        }
         // Wherever the core lists it, also outside any project.
         let open = {
             let sidebar = self.sidebar.read(cx);
@@ -4673,8 +4903,17 @@ impl Workspace {
         Ok(())
     }
 
-    /// Take tab `id` out of this window without ending its session, saying `why` it keeps running.
-    fn put_away(&mut self, id: &str, why: &str, cx: &mut Context<Self>) {
+    /// Whether session `id` is a bot's own, which no close ends.
+    fn leads_a_bot(&self, id: &str, cx: &App) -> bool {
+        let store = &self.sidebar.read(cx).model().store;
+        store
+            .sessions
+            .iter()
+            .any(|s| s.id == id && navigation::is_bot_lead(s))
+    }
+
+    /// Take tab `id` out of this window without ending its session, saying `why` it is kept, if anything.
+    fn put_away(&mut self, id: &str, why: Option<&str>, cx: &mut Context<Self>) {
         let Some(pane) = self.panes.remove(id) else {
             return;
         };
@@ -4685,7 +4924,9 @@ impl Workspace {
         } else {
             "It is still in the sidebar."
         };
-        self.notice = Some(format!("Closed the tab. {why} {again}"));
+        if let Some(why) = why {
+            self.notice = Some(format!("Closed the tab. {why} {again}"));
+        }
         self.after_change(cx);
     }
 
@@ -5145,6 +5386,74 @@ impl Workspace {
         Ok(())
     }
 
+    /// The person's Start or Stop of saved bot `id` (`perch.run`, which takes it only from their own press). Stop of one
+    /// with jobs asks first what becomes of them, as a lead's does; the core refuses an answer given against another
+    /// count. What it refuses is the window's notice; the bot's new state comes back as `bots.changed`.
+    pub fn bot_command(
+        &mut self,
+        name: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let bot = {
+            let store = &self.sidebar.read(cx).model().store;
+            let mut bots = store.saved_bots.iter().flatten();
+            bots.find(|b| b.id == id).cloned()
+        };
+        let bot = bot.ok_or_else(|| format!("There is no bot {id}."))?;
+        if name == "bots.start" {
+            return self.send_bot(json!({ "botId": id }), name, cx);
+        }
+        let jobs = bot.sub_sessions;
+        let stop = move |close: bool| json!({ "botId": bot.id, "stopSubSessions": close, "subSessions": jobs });
+        if jobs == 0 {
+            return self.send_bot(stop(false), name, cx);
+        }
+        if !self.screens.has("confirm", cx) {
+            return Err(
+                "No mod draws the confirmation, so the bot was not stopped. The stock one is \
+                 restored when the app starts."
+                    .into(),
+            );
+        }
+        let mut props = guard_props(id, &bot.name, jobs as usize);
+        props["action"] = json!("stop");
+        self.open_screen(
+            "confirm",
+            props,
+            None,
+            Some(Box::new(move |this, result, _, cx| {
+                if result.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    return;
+                }
+                let close = result.get("stopSubSessions").and_then(Value::as_bool) == Some(true);
+                let sent = this.send_bot(stop(close), "bots.stop", cx);
+                this.finish(sent, cx);
+            })),
+            cx,
+        );
+        Ok(())
+    }
+
+    fn send_bot(&mut self, args: Value, kind: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let answer = self.ask(crate::client::ask_frame(kind, &args)?, cx);
+        cx.spawn(async move |this, cx| {
+            let refused = match answer.await {
+                Ok(Ok(state)) => state["error"].as_str().map(str::to_string),
+                Ok(Err(error)) => Some(error),
+                Err(_) => Some("Perch did not answer. Look at the bot before trying again.".into()),
+            };
+            if let Some(refused) = refused {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice = Some(refused);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        Ok(())
+    }
+
     /// A terminal's named action (`terminal.find`, `terminal.scroll {pages: -1}`, ...) on the tab
     /// on screen. The key dispatcher and the Navigator both end here.
     fn terminal_command(
@@ -5296,6 +5605,9 @@ impl Workspace {
         if let Some(page) = self.browser_body(id, focused, cx) {
             return page;
         }
+        if let Some(page) = self.visual_body(id, focused, cx) {
+            return page;
+        }
         let target = id.to_string();
         let frame = div()
             .id(format!("pane-{id}"))
@@ -5395,8 +5707,20 @@ impl Workspace {
             .collect();
         let mut put_away: Vec<&String> = self.put_away.iter().collect();
         put_away.sort();
+        // The titles of the visual tabs still in a strip, which a strip does not hold.
+        let kept = |id: &str| {
+            self.tabs.contains(id) || self.parked.values().any(|(tabs, _)| tabs.contains(id))
+        };
+        let titles: serde_json::Map<String, Value> = self
+            .browsing
+            .kept_visual_titles
+            .iter()
+            .chain(&self.browsing.visual_titles)
+            .filter(|(id, _)| kept(id))
+            .map(|(id, title)| (id.clone(), Value::String(title.clone())))
+            .collect();
         self.chrome
-            .set_tabs(json!({ "strips": strips, "putAway": put_away }));
+            .set_tabs(json!({ "strips": strips, "putAway": put_away, "visualTitles": titles }));
     }
 }
 
@@ -5501,8 +5825,11 @@ impl Workspace {
 }
 
 pub fn file_tab(id: &str) -> Option<(&str, &str)> {
-    id.split_once('\n')
-        .filter(|_| !is_browser_tab(id) && review_tab(id).is_none())
+    id.split_once('\n').filter(|_| {
+        !is_browser_tab(id)
+            && review_tab(id).is_none()
+            && !crate::browser::visual::is_visual_tab(id)
+    })
 }
 
 /// Project `id`'s saved Run commands.
@@ -5530,6 +5857,58 @@ impl Workspace {
             || theme::resolve(theme::DEFAULT),
             |(_, perch)| perch.theme(),
         ))
+    }
+
+    /// Whether the hidden sidebar is drawn over the content now (sliding in, shown or sliding out).
+    fn peeking(&self) -> bool {
+        matches!(
+            self.sidebar_peek,
+            SidebarPeek::Open | SidebarPeek::Leaving(_)
+        )
+    }
+
+    /// The pointer entered (`on`) or left the start edge while the sidebar is hidden: a rest there
+    /// opens the peek. Nothing is drawn until it opens.
+    fn edge_hovered(&mut self, on: bool, cx: &mut Context<Self>) {
+        match (&self.sidebar_peek, on) {
+            (SidebarPeek::Off, true) => {
+                let rest = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(PEEK_REST).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if matches!(this.sidebar_peek, SidebarPeek::Waiting(_)) {
+                            this.sidebar_peek = SidebarPeek::Open;
+                            cx.notify();
+                        }
+                    });
+                });
+                self.sidebar_peek = SidebarPeek::Waiting(rest);
+            }
+            (SidebarPeek::Waiting(_), false) => self.sidebar_peek = SidebarPeek::Off,
+            _ => {}
+        }
+    }
+
+    /// Puts the peek away (it slides out); true when one was shown.
+    fn close_peek(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.sidebar_peek {
+            SidebarPeek::Open => {
+                let out = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(PEEK_OUT).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.sidebar_peek = SidebarPeek::Off;
+                        cx.notify();
+                    });
+                });
+                self.sidebar_peek = SidebarPeek::Leaving(out);
+                cx.notify();
+                true
+            }
+            SidebarPeek::Waiting(_) => {
+                self.sidebar_peek = SidebarPeek::Off;
+                false
+            }
+            _ => false,
+        }
     }
 
     /// The sidebar's width while it is shown, for the drawer's room.
@@ -5607,10 +5986,18 @@ impl gpui::Render for Workspace {
                 sidebar.read(cx).send(Command::WindowActive(active));
             };
             send(window.is_window_active(), &self.sidebar, cx);
+            self.browsing.window_active = window.is_window_active();
             self.activation = Some(cx.observe_window_activation(
                 window,
                 move |this, window, cx| {
                     send(window.is_window_active(), &this.sidebar, cx);
+                    this.browsing.window_active = window.is_window_active();
+                    // A consent card waits its second again once the person can see it.
+                    this.consent.unsettle();
+                    // The browser pages' report says when the person last came back to them (`browser.pages`).
+                    if window.is_window_active() {
+                        cx.notify();
+                    }
                     // As the web's blur: a tab drag, or a press a mod follows, ends with nothing
                     // changed.
                     if !window.is_window_active() {
@@ -5639,10 +6026,14 @@ impl gpui::Render for Workspace {
         self.let_go_of_stale_hold(&wanted, cx);
         self.screens.place(wanted.clone(), window, cx);
         self.look_again_when_focus_moves(window, cx);
+        self.watch_transfer(cx);
         self.browser_engine_frame(&wanted, window, cx);
         // A terminal that attaches takes the keyboard when it first draws; the tab that has it in
         // the layout keeps it. A modal screen has the keyboard while it is up.
-        if self.screens.top_modal().is_none() && self.keyboard_held.is_none() {
+        if self.screens.top_modal().is_none()
+            && self.keyboard_held.is_none()
+            && !self.keyboard_on_its_way(cx)
+        {
             let peeked = self
                 .peek
                 .as_ref()
@@ -5742,7 +6133,12 @@ impl gpui::Render for Workspace {
                 })
             }
         };
-        let sidebar_card = visible.then(|| {
+        // Shown again (⌘B), the sidebar is in its column; a peek has nothing left to do.
+        if visible {
+            self.sidebar_peek = SidebarPeek::Off;
+        }
+        let peeking = self.peeking();
+        let sidebar_card = (visible || peeking).then(|| {
             let body = if let Some(view) = self.screens.inflow("sidebar") {
                 div()
                     .flex_1()
@@ -5781,6 +6177,62 @@ impl gpui::Render for Workspace {
                 .child(body)
                 .child(shell::round_corners(tokens.backdrop))
         });
+        // Hidden, the sidebar peeks over the content instead of taking its column: the content never moves.
+        let (sidebar_card, peek_card) = if visible {
+            (sidebar_card, None)
+        } else {
+            (None, sidebar_card)
+        };
+        let leaving = matches!(self.sidebar_peek, SidebarPeek::Leaving(_));
+        let reduce_motion = cx.reduce_motion();
+        let slide = self.chrome.sidebar() + GUTTER;
+        let peek_card = peek_card.map(|card| {
+            let (id, duration) = if leaving {
+                ("sidebar-peek-out", PEEK_OUT)
+            } else {
+                ("sidebar-peek-in", PEEK_IN)
+            };
+            div()
+                .id("sidebar-peek")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .flex()
+                .p(px(GUTTER))
+                .occlude()
+                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                    if !*on {
+                        this.close_peek(cx);
+                    }
+                }))
+                .child(card.shadow_lg())
+                .with_animation(
+                    id,
+                    Animation::new(duration).with_easing(|t| 1. - (1. - t).powi(3)),
+                    move |peek, t| {
+                        let shown = if leaving { 1. - t } else { t };
+                        // Reduce Motion: it fades in place rather than sliding.
+                        if reduce_motion {
+                            peek.opacity(shown)
+                        } else {
+                            peek.left(px(-slide * (1. - shown)))
+                        }
+                    },
+                )
+        });
+        // The strip at the start edge that a resting pointer opens the peek from. Its hover is the
+        // window's: no script runs while the pointer moves along it.
+        let peek_edge = (!visible && !peeking).then(|| {
+            div()
+                .id("sidebar-peek-edge")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(px(PEEK_EDGE))
+                .on_hover(cx.listener(|this, on: &bool, _, cx| this.edge_hovered(*on, cx)))
+        });
         let sidebar_handle = visible.then(|| {
             let held = self
                 .column_drag
@@ -5804,9 +6256,14 @@ impl gpui::Render for Workspace {
             let width = self
                 .chrome
                 .tools_width(self.viewport_width, self.shown_sidebar(cx));
+            let changed = crate::git::host(cx)
+                .zip(self.drawer_review_workspace(cx))
+                .map(|(git, id)| git.changed_count(&id))
+                .filter(|n| *n > 0);
             let tabs = shell::Tools::ALL.into_iter().map(|each| {
                 let this = this.clone();
-                shell::tools_tab(each, each == tab, tokens, move |_, cx| {
+                let count = changed.filter(|_| each == shell::Tools::Git);
+                shell::tools_tab(each, each == tab, count, tokens, move |_, cx| {
                     this.update(cx, |this, cx| {
                         this.chrome.set_tools(Some(each));
                         cx.notify();
@@ -6006,6 +6463,10 @@ impl gpui::Render for Workspace {
                 area = area.child(start);
             }
         }
+        // In the flow under the panes, so no page's native view covers it.
+        if let Some(card) = self.consent_card_view(&tokens, cx) {
+            area = area.child(card);
+        }
         // Below the cards, on the backdrop, the whole window wide.
         let status = self.screens.inflow("status").map(|view| {
             let (_, height) = self.screens.size("status", cx);
@@ -6039,6 +6500,7 @@ impl gpui::Render for Workspace {
         // the pointer is forwarded to that mod, and only then.
         // Painted after every page's slot: the pages follow what was drawn.
         let pages_follow = self.browser_reconcile();
+        let visuals_follow = self.visual_reconcile();
         let follow = (self.drag.is_some() || self.follow.is_some()).then(|| {
             let this = cx.entity().downgrade();
             canvas(
@@ -6171,12 +6633,15 @@ impl gpui::Render for Workspace {
             .child(shell::drags_window(
                 div().absolute().top_0().left_0().w_full().h(px(GUTTER)),
             ))
+            .children(peek_edge)
+            .children(peek_card)
             // Over the whole window: it opens where the pointer was, in window coordinates.
             .children(floating)
             .children(run_ask)
             .children(follow)
             .children(columns)
             .children(pages_follow)
+            .children(visuals_follow)
     }
 }
 

@@ -47,6 +47,9 @@ const UA_RULES = [
   // gave no sign it was ticked). A radio button is round.
   ['input[type="checkbox"]:checked, input[type="radio"]:checked', { "background-color": "var(--accent)", color: "var(--panel-bg)" }],
   ['input[type="radio"]', { "border-radius": "6px" }],
+  // WebKit rings a focused check box or radio button with its system focus ring, which the web's own ring rule
+  // (`base.css`) leaves alone. This is an approximation of it: the same 2px accent ring, just outside the box.
+  ['input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible', { outline: "2px solid var(--accent)", "outline-offset": "1px" }],
   ["svg", { overflow: "hidden" }],
   ["[hidden]", { display: "none" }],
 ];

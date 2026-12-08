@@ -124,6 +124,9 @@ impl Sidebar {
             | Update::Open(_)
             | Update::Suggestions(_)
             | Update::Inbound(_)
+            | Update::Browser(_)
+            | Update::ConsentLost
+            | Update::ConsentLinked
             | Update::Bots => {}
         }
         cx.notify();

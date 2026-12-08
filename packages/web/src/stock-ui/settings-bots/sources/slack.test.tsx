@@ -45,7 +45,7 @@ it("the bot editor shows the Slack setup only while the bot uses Slack", () => {
   expect(host.querySelector("[data-testid=bot-slack-setup]")).not.toBeNull();
   act(() => host.querySelector<HTMLInputElement>("[data-testid=bot-connector-slack]")!.click());
   expect(host.querySelector("[data-testid=bot-slack-setup]")).toBeNull();
-  act(() => button("Done").click());
+  act(() => button("Cancel").click());
   act(() => root.unmount());
   host.remove();
 });

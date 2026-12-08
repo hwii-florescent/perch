@@ -644,8 +644,8 @@ fn selection_and_clipboard() {
     assert_eq!(clip.text().as_deref(), Some("hi"), "clipboardWrite off");
 }
 
-/// Links: found in the text and in OSC 8, underlined under the link key, and a click on one with
-/// the key held is an event for the window to act on, never an action of the view's own.
+/// Links: found in the text and in OSC 8, underlined where a click would open them, and a click on one (plain, or
+/// Cmd-click) is an event for the window to act on, never an action of the view's own.
 fn links_in_the_pane() {
     use perch_native::terminal::links::Target;
     let dir = std::env::temp_dir().join(format!("perch-render-links-{}", std::process::id()));
@@ -695,10 +695,9 @@ fn links_in_the_pane() {
         });
     };
 
-    // Without the link key nothing is a link; with it the link is underlined.
+    // A link under the pointer is underlined when a click would open it: always, while the program does not take the
+    // mouse; only with Cmd held while it does.
     mv(&mut h, (10, 0, 0.5), Modifiers::default());
-    assert!(h.view(|v, _| v.hovered_link().is_none()));
-    mv(&mut h, (10, 0, 0.5), cmd);
     let hit = h
         .view(|v, _| v.hovered_link().cloned())
         .expect("a link under the pointer");
@@ -710,27 +709,82 @@ fn links_in_the_pane() {
         .filter(|p| near(*p, rgb(0xffffff)))
         .count();
     assert!(underline >= 1, "the underline under the link");
+    h.output("\x1b[?1000h\x1b[?1006h");
     h.view(|v, cx| v.modifiers_changed(Modifiers::default(), cx));
     assert!(
         h.view(|v, _| v.hovered_link().is_none()),
-        "letting go of the key ends it"
+        "a program that takes the mouse keeps a plain click"
     );
+    mv(&mut h, (10, 0, 0.5), cmd);
+    assert!(
+        h.view(|v, _| v.hovered_link().is_some()),
+        "Cmd still opens it"
+    );
+    h.output("\x1b[?1000l");
+    h.view(|v, cx| v.modifiers_changed(Modifiers::default(), cx));
 
-    // Command-click on a link says so; it does not select, and a program that takes the mouse
-    // is not told of the click.
-    h.output("\x1b[?1000h\x1b[?1006h");
+    // A plain click that does not drag opens the link on release and selects nothing; the press alone opens nothing.
+    let opened = |events: &std::rc::Rc<std::cell::RefCell<Vec<TerminalEvent>>>| {
+        events
+            .borrow()
+            .iter()
+            .filter(|e| matches!(e, TerminalEvent::OpenLink(..)))
+            .count()
+    };
     let (x, y) = at(&mut h, (10, 0, 0.5));
+    let (x2, y2) = at(&mut h, (14, 0, 0.5));
+    let docs = Target::Url("https://example.com/docs".into());
+    h.press(MouseButton::Left, x, y, Modifiers::default());
+    assert_eq!(opened(&events), 0, "the press opens nothing");
+    h.release(MouseButton::Left, x, y, Modifiers::default());
+    assert_eq!(
+        events.borrow().last(),
+        Some(&TerminalEvent::OpenLink(docs.clone(), false, false))
+    );
+    assert_eq!(h.view(|v, _| v.selection_text()), None);
+    // A drag from the link selects its text and opens nothing.
+    events.borrow_mut().clear();
+    h.press(MouseButton::Left, x, y, Modifiers::default());
+    h.view(|v, cx| {
+        v.mouse_moved(
+            &MouseMoveEvent {
+                position: point(px(x2), px(y2)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            },
+            cx,
+        )
+    });
+    h.release(MouseButton::Left, x2, y2, Modifiers::default());
+    assert_eq!(opened(&events), 0, "a drag is not a click");
+    assert!(h.view(|v, _| v.selection_text()).is_some(), "it selected");
+    h.view(|v, cx| v.clear_selection(cx));
+
+    // A program that takes the mouse gets the plain click; Cmd-click opens the link in the system's browser, does not
+    // select, and is not reported.
+    h.output("\x1b[?1000h\x1b[?1006h");
+    h.sent();
+    h.press(MouseButton::Left, x, y, Modifiers::default());
+    h.release(MouseButton::Left, x, y, Modifiers::default());
+    assert_eq!(opened(&events), 0, "the program's click");
+    assert!(!h.sent().is_empty(), "reported to the program");
     h.press(MouseButton::Left, x, y, cmd);
     h.release(MouseButton::Left, x, y, cmd);
     assert_eq!(
         events.borrow().last(),
-        Some(&TerminalEvent::OpenLink(Target::Url(
-            "https://example.com/docs".into()
-        )))
+        Some(&TerminalEvent::OpenLink(docs.clone(), false, true))
+    );
+    // Shift with Cmd: the same link, to be opened where Settings do not say.
+    let shift_cmd = Modifiers { shift: true, ..cmd };
+    h.press(MouseButton::Left, x, y, shift_cmd);
+    h.release(MouseButton::Left, x, y, shift_cmd);
+    assert_eq!(
+        events.borrow().last(),
+        Some(&TerminalEvent::OpenLink(docs, true, true))
     );
     assert!(
         h.sent().is_empty(),
-        "the click was not reported to the program"
+        "the Cmd-click was not reported to the program"
     );
     h.output("\x1b[?1000l");
     assert_eq!(h.view(|v, _| v.selection_text()), None);
@@ -740,17 +794,21 @@ fn links_in_the_pane() {
     h.press(MouseButton::Left, x, y, cmd);
     assert_eq!(
         events.borrow().last(),
-        Some(&TerminalEvent::OpenLink(Target::Url(
-            "https://marked.example/target".into()
-        )))
+        Some(&TerminalEvent::OpenLink(
+            Target::Url("https://marked.example/target".into()),
+            false,
+            true
+        ))
     );
     let (x, y) = at(&mut h, (7, 2, 0.5));
     h.press(MouseButton::Left, x, y, cmd);
     assert_eq!(
         events.borrow().last(),
-        Some(&TerminalEvent::OpenLink(Target::File(
-            dir.join("notes.txt")
-        ))),
+        Some(&TerminalEvent::OpenLink(
+            Target::File(dir.join("notes.txt")),
+            false,
+            true
+        )),
         "the file next to the terminal"
     );
     let count = events.borrow().len();

@@ -108,6 +108,7 @@ const VALUE_TYPES: &[&str] = &[
     "NativeUiContext",
     "NativeUiRequest",
     "NativeUiRequestOption",
+    "NativeUiVisual",
     "WorkspaceTerminal",
     "CommandEntry",
     "SessionSummary",
@@ -131,6 +132,14 @@ const VALUE_TYPES: &[&str] = &[
     "BotDraft",
     "BotSecretSlot",
     "BotInfo",
+    "BrowserPageReport",
+    "ConsentProject",
+    "BrowserNote",
+    "BrowserNoteElement",
+    "BrowserNoteStroke",
+    "BrowserNoteHint",
+    "WorktreeJob",
+    "WorktreeSetupOutcome",
 ];
 
 /// A single field's wire name plus the two independent facts this test
@@ -185,7 +194,10 @@ fn ts_source() -> String {
 /// safe here because no field-type in this file's structs/interfaces ever
 /// contains a literal `{`/`}` (generics use `<>`, not `{}`).
 fn extract_block(source: &str, marker: &str) -> Option<String> {
-    let idx = source.find(marker)?;
+    // The whole name: `interface BrowserNote` is not `interface BrowserNotesListMessage`.
+    let idx = source.match_indices(marker).map(|(at, _)| at).find(|at| {
+        !matches!(source.as_bytes().get(at + marker.len()), Some(b) if b.is_ascii_alphanumeric() || *b == b'_')
+    })?;
     let after = &source[idx + marker.len()..];
     let brace_start = after.find('{')?;
     let bytes = after.as_bytes();

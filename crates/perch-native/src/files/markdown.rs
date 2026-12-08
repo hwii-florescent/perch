@@ -358,11 +358,26 @@ fn copy_button(code: String, zoom: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn open_link(url: &SharedString) {
-    if url.starts_with("http://") || url.starts_with("https://") {
-        if let Err(error) = crate::handoff::open_link(url) {
-            eprintln!("perch-native: could not open {url}: {error:#}");
-        }
+/// What a link click's keys say to the window: `(shift, command)`, Shift for the other place, Cmd or Ctrl for the
+/// system's browser.
+fn link_keys(keys: gpui::Modifiers) -> (bool, bool) {
+    (keys.shift, keys.platform || keys.control)
+}
+
+/// A click on a web link: Perch's window routes it (Settings > General > Browser; Shift held, the other place; Cmd or
+/// Ctrl, the system's browser). In a
+/// window that is not Perch's workspace, the system's browser.
+fn open_link(url: &SharedString, shift: bool, command: bool, window: &mut Window, cx: &mut App) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    if let Some(Some(workspace)) = window.root::<crate::workspace::Workspace>() {
+        return workspace.update(cx, |workspace, cx| {
+            workspace.open_web_link(url, shift, command, cx)
+        });
+    }
+    if let Err(error) = crate::handoff::open_link(url) {
+        eprintln!("perch-native: could not open {url}: {error:#}");
     }
 }
 
@@ -411,7 +426,10 @@ fn drawn(
                 )))))
             }))
         })
-        .on_link_click(|url, _, _, _| open_link(url))
+        .on_link_click(|url, click, window, cx| {
+            let (shift, command) = link_keys(click.modifiers());
+            open_link(url, shift, command, window, cx)
+        })
         // A preview's code is a plain `pre` (no label); a chat message's has a copy button in its bar.
         .code_block_actions(move |block, _, cx| {
             if chat {
@@ -429,6 +447,23 @@ fn drawn(
     .line_height(gpui::relative(line_height))
     .child(view)
     .into_any_element()
+}
+
+/// `text` drawn as an assistant message's Markdown (the `chat-markdown` look) under `key`: what an engine that falls
+/// back to text draws (a diagram the core could not draw, as its code). [`forget`] lets it go.
+pub(crate) fn chat_text(key: &str, text: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    DOCUMENTS.with(|d| {
+        let mut documents = d.borrow_mut();
+        if documents.get(key).map(|t| t.as_ref()) != Some(text) {
+            documents.insert(key.to_string(), text.to_string().into());
+        }
+    });
+    drawn(key, 0.95, 1.6, false, window, cx)
+}
+
+/// Lets go of what [`chat_text`] drew under `key`.
+pub(crate) fn forget(key: &str) {
+    DOCUMENTS.with(|d| d.borrow_mut().remove(key));
 }
 
 /// The `markdown` engine kind: `data-perch-engine="markdown"` draws [`element`] for its key.
@@ -494,6 +529,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_links_click_sends_shift_and_cmd_or_ctrl_on() {
+        let held = |shift, platform, control, alt| gpui::Modifiers {
+            shift,
+            platform,
+            control,
+            alt,
+            ..Default::default()
+        };
+        assert_eq!(link_keys(held(false, false, false, false)), (false, false));
+        assert_eq!(link_keys(held(true, false, false, false)), (true, false));
+        assert_eq!(link_keys(held(false, true, false, false)), (false, true));
+        assert_eq!(link_keys(held(false, false, true, false)), (false, true));
+        assert_eq!(link_keys(held(false, false, false, true)), (false, false));
+    }
+
+    #[test]
     fn images_become_the_webs_placeholders_outside_code() {
         let text = "A ![logo](https://x.dev/a.png \"t\") and `![kept](b.png)`.\n\
                     ```\n![fenced](c.png)\n```\n\
@@ -521,7 +572,6 @@ mod tests {
             "data:text/html,<script>a()</script>",
             "file:///Applications/Calculator.app",
             "perch://open?place=files",
-            "http://evil.test/",
             "https://a b",
             "https://a\n-oProxyCommand=x",
             "-a Terminal",

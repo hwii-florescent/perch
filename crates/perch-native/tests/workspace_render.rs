@@ -556,7 +556,9 @@ fn a_clicked_link_reaches_the_windows_opener() {
     let say = |h: &mut Harness, target: Target| {
         h.window
             .update(&mut h.cx, |_, _, cx| {
-                view.update(cx, |_, cx| cx.emit(TerminalEvent::OpenLink(target)))
+                view.update(cx, |_, cx| {
+                    cx.emit(TerminalEvent::OpenLink(target, false, false))
+                })
             })
             .unwrap();
         h.cx.run_until_parked();

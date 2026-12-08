@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Running: prompt sent
+    Running --> Waiting: needs approval
+    Waiting --> Running: approved
+    Running --> Idle: turn ended
+    Running --> Failed: error
+    Failed --> Idle: retry
+    Idle --> [*]: session closed

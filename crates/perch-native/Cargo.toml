@@ -9,6 +9,11 @@ description = "Native GPUI desktop client for a running perch-core."
 name = "perch_native"
 path = "src/lib.rs"
 
+[features]
+# Honour the test-mode variables (`PERCH_NATIVE_TEST` and the rest, `src/test_mode.rs`) in a release build, for the
+# measurement and probe scripts. Debug builds always do; the shipped app is built without it and ignores them.
+test-mode = []
+
 [[bin]]
 name = "perch-native"
 path = "src/main.rs"
@@ -38,8 +43,10 @@ gpui-shell = { path = "../../vendor/gpui-kit/crates/shell" }
 gpui-base = { path = "../../vendor/gpui-kit/crates/base" }
 # The grammars the editor highlights with: the vendored editor's own version and features.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
-# The version GPUI rasterises SVGs with: an icon's size is read before it is drawn.
-usvg = { version = "0.46", default-features = false }
+# The version and features GPUI rasterises SVGs with: an icon's size is read before it is drawn, and an SVG from a
+# repository or an agent is drawn with no file it names read (`files::media::sealed_svg`).
+usvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 # WHATWG URL parsing for browser pages' addresses, the version GPUI already builds.
 url = "2"
 # Mod hot reload: the system's file events (FSEvents), the version herdr-app's gpui-kit names.
@@ -48,11 +55,11 @@ notify = "8.2"
 # Browser pages: a WebKit child view (the version the Tauri app locks), with the AppKit calls wry does not make.
 # Quick Look: the Foundation and AppKit versions GPUI's macOS platform already builds.
 [target.'cfg(target_os = "macos")'.dependencies]
-wry = { version = "0.55", default-features = false, features = ["os-webview"] }
+wry = { version = "0.55", default-features = false, features = ["os-webview", "protocol"] }
 objc2 = "0.6"
 block2 = "0.6"
 raw-window-handle = "0.6"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSObject", "NSBundle", "NSError"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSObject", "NSBundle", "NSError", "NSUUID"] }
 # Notifications under the app's own identity, the version and features the Tauri app uses.
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotification", "UNNotificationRequest", "UNNotificationContent", "UNNotificationResponse", "UNNotificationTrigger"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSResponder"] }
@@ -98,6 +105,21 @@ path = "tests/navigator_run_window.rs"
 harness = false
 
 [[test]]
+name = "browser_consent_window"
+path = "tests/browser_consent_window.rs"
+harness = false
+
+[[test]]
+name = "project_answer_window"
+path = "tests/project_answer_window.rs"
+harness = false
+
+[[test]]
+name = "consent_signature"
+path = "tests/consent_signature.rs"
+harness = false
+
+[[test]]
 name = "files_window"
 path = "tests/files_window.rs"
 harness = false
@@ -135,6 +157,11 @@ harness = false
 [[test]]
 name = "browser_webkit"
 path = "tests/browser_webkit.rs"
+harness = false
+
+[[test]]
+name = "visual_view"
+path = "tests/visual_view.rs"
 harness = false
 
 [[test]]
@@ -185,6 +212,11 @@ harness = false
 [[test]]
 name = "mods_responsive"
 path = "tests/mods_responsive.rs"
+harness = false
+
+[[test]]
+name = "sidebar_peek_window"
+path = "tests/sidebar_peek_window.rs"
 harness = false
 
 [[test]]
@@ -243,6 +275,11 @@ path = "tests/review_placements.rs"
 harness = false
 
 [[test]]
+name = "settings_profile_window"
+path = "tests/settings_profile_window.rs"
+harness = false
+
+[[test]]
 name = "files_toolbar_window"
 path = "tests/files_toolbar_window.rs"
 harness = false
@@ -270,6 +307,11 @@ harness = false
 [[test]]
 name = "workspace_render"
 path = "tests/workspace_render.rs"
+harness = false
+
+[[test]]
+name = "bot_session_window"
+path = "tests/bot_session_window.rs"
 harness = false
 
 [[test]]
@@ -318,6 +360,11 @@ path = "tests/context_bridge_window.rs"
 harness = false
 
 [[test]]
+name = "browser_notes_window"
+path = "tests/browser_notes_window.rs"
+harness = false
+
+[[test]]
 name = "tab_rename_window"
 path = "tests/tab_rename_window.rs"
 harness = false
@@ -358,6 +405,11 @@ path = "tests/mods_screen_capture.rs"
 harness = false
 
 [[test]]
+name = "select_popup_frames"
+path = "tests/select_popup_frames.rs"
+harness = false
+
+[[test]]
 name = "mods_floating_gate"
 path = "tests/mods_floating_gate.rs"
 harness = false
@@ -380,6 +432,16 @@ harness = false
 [[test]]
 name = "mods_terminal_suggestions_window"
 path = "tests/mods_terminal_suggestions_window.rs"
+harness = false
+
+[[test]]
+name = "keyboard_nav_window"
+path = "tests/keyboard_nav_window.rs"
+harness = false
+
+[[test]]
+name = "keyboard_nav_terminal_window"
+path = "tests/keyboard_nav_terminal_window.rs"
 harness = false
 
 [[test]]
@@ -430,4 +492,9 @@ harness = false
 [[test]]
 name = "outer_perch_env"
 path = "tests/outer_perch_env.rs"
+harness = false
+
+[[test]]
+name = "press_redescribed_window"
+path = "tests/press_redescribed_window.rs"
 harness = false

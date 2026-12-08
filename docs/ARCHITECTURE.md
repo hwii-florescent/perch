@@ -189,6 +189,9 @@ starts with a terminal reset and carries the scrollback the screen holds (up to
 first), both screens, cursor, modes, keyboard stacks and a half-received escape
 sequence, so it replaces the replayed tail on the client. A screen that
 never saw output (a session reloaded after a daemon restart) sends no repaint.
+Deleting a session in the core removes its terminals from perchd (screen, history
+and metadata) once their stop is confirmed (`daemon::forget`); an exited session
+the core still lists keeps its own, so its tab and Resume still work.
 
 Released-only cleanup is daemon-authoritative (`released-cleanup.v1`). New
 runtimes are retained; legacy/restored ownership is unknown. Only an explicit
@@ -248,6 +251,56 @@ Terminal-specific contracts:
   WebP or BMP up to 10 MiB, never SVG; 404 for anything else): it is a sent message's thumbnail in the
   Chat (`NativeUiMessage.attachments`, which the core fills only when Claude's own `[Image: source:]`
   row names a file there for every image of the prompt).
+- **Chat visuals** (`perch show`, capability `chat.visuals.v1`; `visuals.rs`, `db/visuals.rs`,
+  `server/visuals.rs`). `POST agent/show` takes an agent token for its own session, a local
+  Workspace only, and a path inside that Workspace or the run's notes folder after symlinks and `..`
+  resolve. The core reads the file once (walking down from that folder with no symlink followed at any
+  step, so a folder swapped for a link after the check reads nothing; a regular file, at most
+  10 MiB), sniffs its type from the bytes (a whole PNG, JPEG, GIF or WebP of at most 16 megapixels, or a
+  well-formed SVG document of at most 2 MiB in the SVG namespace whose every `href` is `#`,
+  `data:` or http(s), with no internal DOCTYPE subset), and keeps a 0600 copy beside the database
+  (`<db dir>/visuals/<session>/<id>`, its SHA-256 in table `chat_visuals`); a later change to the
+  source changes nothing shown. A title is plain text, at most 120 characters, control and
+  bidirectional characters written out. A session keeps at most 100 visuals and 200 MiB; past
+  that `perch show` is refused. Each visual is anchored to the block of its agent's own conversation that was live when it
+  was shown (the running Run, waiting up to 1.5 s for the observer to see it, else the last block), refused
+  if the session was deleted meanwhile, and listed in `NativeUiTranscript.visuals`; an
+  anchor no longer in a truncated snapshot is left out. One shown while the chat had no snapshot is anchored, and
+  kept, at its first snapshot that holds the run whose `perch show` names its file or title (only the conversation
+  that ran it does); until then it is drawn at the end. `GET visual?id=` (a person's token, never an
+  agent's) serves the copy only while its hash matches, with the workspace-file headers (sandbox
+  CSP, `nosniff`, same-origin CORP, `no-store`). A page (kind `html`: at most 512 KiB of UTF-8 that names no
+  script but Perch's libraries, `<script src="perch:chart.js|mermaid.js|katex.js">` (Mermaid's tiny build: no mindmap or
+  architecture diagrams, no math in labels), and no stylesheet but `data:`) is
+  served with its own single policy, `visuals::HTML_CSP` (scripts in an opaque-origin sandbox, no network), each
+  library inlined once, and a bootstrap before any byte of the page: the same policy as a `<meta>`, the theme's
+  colours as CSS variables, and a script that reports the page's height and asks for a pressed web link. It is also
+  at `GET visual/<id>`, the address a frame policy can name exactly. Clients show a page as a card; Open shows it
+  beside the chat in a tab that is the window's own (`\0visual\n<id>`, never shared): the web and the phone in a
+  sandboxed frame inside a document with no script (`VisualFrame.tsx`), native in a WebKit view of its own with a
+  non-persistent store and the `perch-visual:` scheme (`browser/visual.rs`), made when the tab is first drawn and
+  dropped when it closes. Evidence: docs/evidence/security-gates-2026-11.md. Deleting the session deletes its rows and copies;
+  nothing else expires them. `visuals` goes to every viewer as an optional field: clients do not
+  advertise capabilities to the core, and an older one ignores it. The hub leaves a remote core's
+  `visuals` out of the snapshots it passes on: their copies are served only by that core. The native client draws an SVG
+  (a visual, or a file in the Files viewer) through `files::media::sealed_svg`: usvg reading no
+  file or URL the SVG names, only inline raster `data:` pictures.
+- **Chat diagrams** (capability `chat.diagrams.v1`; `diagrams.rs`, `server/diagrams.rs`). `GET
+  diagram?lang=mermaid|math&theme=light|dark&source=` (a person's token, never an agent's; relayed for the phone)
+  draws a Mermaid fenced block (merman, 11 common types, no ELK) or a TeX display formula (LaTeX-Rust, STIX Two Math)
+  as a path-only SVG, labels measured and drawn with the pinned Inter. The sanitizer is the rewrite: usvg parses the
+  converter's SVG with a resolver that refuses every image and file and writes it back with text as paths, and the
+  core refuses any output that still holds script, links, `foreignObject`, images, text, styles or event handlers.
+  Sources over 16 KiB, a layout past 2 s, a picture over 16,384 pt a side or over 2 MiB, and an unknown diagram type
+  are refused with 422 and a reason; one conversion runs at a time, the last 64 answers (at most 8 MiB), refusals
+  included (one that ran out of time for 10 minutes only), are cached by source hash. A label with a character the
+  bundled Inter lacks (CJK, emoji) is refused, so the block stays code. The same workspace-file headers as a visual. Every client sends only the fence's text: the web
+  (`ChatDiagram`) and the native chat (`ChatDiagram` in `@perch/sdk`, the `chat-diagram` engine, decoded
+  through `sealed_svg` at most 2 MP a picture) draw a Mermaid fence and `$$` or `math` display math
+  (`displayMath.ts`) as the core's picture once its fence closes (one left open stays code), and a block the core
+  refuses (any final 4xx) as the code it is; neither asks for a block over 16 KiB, which stays code. A load that failed is asked
+  again after 10 s (native by itself, the web once), and the web draws for the side of the look the diagram sits in. A request waits
+  its turn for the converter without holding a thread; a cached answer is served at once. Inline math is text. A core without the capability gets the old Markdown.
   Settings → Terminal can switch dropped paths from safe single quotes to safe
   double quotes; both escape shell expansion. Dropping never submits a turn.
   This gesture uses native xterm paste, not Context Bridge delivery. Support
@@ -258,6 +311,26 @@ Terminal-specific contracts:
 - Preserve xterm's native input (including kitty keyboard); do not guess or
   re-encode keystrokes. Shortcuts belong in `keybinds.ts::SHORTCUTS`, not
   scattered handlers; plain Ctrl letters must still reach the PTY.
+- **Run, and a project's worktree setup command.** Run (`workspace.run.v2`, `server/terminal.rs`
+  `handle_workspace_run`) starts a NEW owned terminal `run-<requestId>` whose program is one argument of a wrapper
+  shell that re-checks the folder's device and inode (`agent_runtime::run_launch`); the request id is a durable
+  one-shot admission (`workspace_runs`), and an unknown outcome is reported, never retried. `start_owned_run` is
+  that path, shared by Run and setup. A project's setup command is the person's: saved only by `project.setup` into
+  `settings.worktreeSetup {command, forAgents}` (`project.setup.v1`, local projects only), never read from the
+  repository. After `workspace::register_created` (`worktree.create`, `worktree.job.start` and
+  `perch spawn --worktree` all pass there), `start_worktree_setup_with` runs it once per checkout: its admission is
+  named by the workspace and the checkout folder's device and inode, so a retried create or spawn finds it and runs
+  nothing, and the setting is read, checked and claimed in one hold of the foundation lock. For a person's create it
+  runs only when the form sent `runSetup` equal to the saved command and `setupFolder` naming the checkout's folder
+  (the form showed it ticked, with the computer and the folder; a checkout the server put elsewhere, as a taken name
+  gets `-2`, runs none and the answer says where it went); for an agent's checkout only when `forAgents` is on
+  (off by default); never on a remote workspace. Its outcome (`started`, `skipped` or `unknown`, with the terminal or the reason) is
+  `worktree.done.setup`, a `done` background job's `setup` and the spawn answer's `setup`. A sub-session starts at
+  once: its setup is admitted first (its first message names the command), the child is launched, and only then does
+  the setup terminal open. As in every Run tab, the wrapper hands the terminal to a login shell in the folder once
+  the command ends, so the tab stays running until the person closes it.
+  On the native client only the worktree menu's own copies may ask `project.setup` or a create with `runSetup`
+  (`mods/perch.rs` `runs_setup`), as no mod asks `workspace.run`.
 
 ## Resources, drafts and lifecycle
 
@@ -280,7 +353,7 @@ form) and writes again. A client keeps the state it last merged across a reconne
 what changed while away is merged, and writes again whatever an unanswered write may
 have lost. Session ids only mark places: the strip's sessions are always shown in the
 sidebar's order (the chat order, each sub-session in its lead's stack; web `followSessions`,
-native `Tabs::follow`), and each other tab follows the session it was after, never inside a
+native `Tabs::follow`; a bot's job, which the sidebar lists under its bot, keeps its place here), and each other tab follows the session it was after, never inside a
 stack. A client never removes a session id, the core drops
 ended ones and ones of another workspace (one it cannot look up stays). Mod tabs and
 terminal-scoped tabs stay on their device. A workspace with no row is seeded once from
@@ -326,9 +399,9 @@ cannot start with a dot) makes every `/agent/memory/*` call answer 403 and `perc
 while a person still lists and edits the files; `memory.state` carries `off` and an older core's absence means on.
 
 A bot's home (`server/bots.rs`, `db/bots.rs`; [DECISIONS](DECISIONS.md) 2026-11-26) is the exception: its
-`MEMORY.md` goes into each of its sessions as fenced data. Only Start in Settings > Bots starts a bot's agent: the
-runtime starts a bot lead's agent only while that Start's launch holds its permit (`AppState::bot_launches`), and
-any other attach (a terminal open, a wake) only joins one already running. Start builds the launch text
+`MEMORY.md` goes into each of its sessions as fenced data. Only a person's Start, in Settings > Bots or in the
+bot's menu in the native client's sidebar, starts a bot's agent: the runtime starts a bot lead's agent only while
+that Start's launch holds its permit (`AppState::bot_launches`), and any other attach (a terminal open, a wake) only joins one already running. Start builds the launch text
 (`bots::launch_text`: rules, soul, then the memory fenced as data) on every launch and resume and gives it in the
 launch itself, so no message reaches the agent before it: Claude, Pi and OMP read it from the session's
 Instructions file, Codex as its app-server's developer instructions (one argument; Start refuses a longer text). Claude 2.1.267 and later rereads it on resume
@@ -339,8 +412,22 @@ A bot's job runs only in a Git Project, in a checkout Perch makes (`server/bots.
 `perch projects`, jobs, cards, Save and `bots.state` `jobProjects`). Perch never writes Claude's config: Claude's
 folder-trust question in a new home or checkout is the person's to answer (DECISIONS 2026-11-26, amended 2026-11-29).
 Perch takes out the bot's own Source tokens it knows of (soul, memory and imported files); any other secret in them
-is not detected. Closing a lead stops its bot, and a lead whose helper is alive is neither closed nor started
-again.
+is not detected. A bot keeps its session: `session.delete` of a lead is refused, so closing its tab or its agent's
+own exit closes only the tab, and Start takes up the same session. Once the bot is deleted it is an ordinary session. A lead whose helper is alive is neither
+deleted nor started again.
+
+Storage (`storage.rs`, `server/storage.rs`, `stock:storage`; capability `storage.v1`) owns finding and deleting
+rebuildable leftovers. The core scans by fixed rules (no client-given paths) on one volume, never inside a found
+folder or `~/Library` beyond the named tool locations, and measures with hard links counted once; the person's
+client sends only ids from the latest scan. Each item is checked again right before deletion: the same
+(device, inode), canonical path unchanged, not a symlink, strictly inside its rule's root, and its lock (cargo's
+`.cargo-lock`, a program running from it, a running app or tool, a booted simulator, an open file, a worktree
+folder that gained a `.git`) checked again; a failed check refuses that item with its reason. Running Perch sessions
+in an item's project only add a `warning` (`StorageItem.warning`): the item stays tickable and the clean never
+refuses on it. Tool-owned items go through the tool (`xcrun simctl`, `brew cleanup`), daemon
+history through perchd's `Remove`. Only a person cleans: the WebSocket refuses agent tokens and the handlers
+refuse phone connections. `storage.state` is host-private (the hub drops it). Protected folders are read only
+when Full Disk Access is already granted.
 
 Switching/quitting is different from explicit close:
 - A global session close stops and deletes it; a watcher only dismisses its
@@ -370,7 +457,11 @@ sets; do not add a competing state machine.
 
 Local attention persists `attention_events` and feeds the sidebar's By status view. Viewing reads,
 never resolves, a question. Silence is not completion; uncertainty stays
-labelled. Failures and finished/exited events are distinct. Remote event relay,
+labelled. Failures and finished/exited events are distinct. A bot with jobs to approve, replies held, not sent or not
+confirmed, or a message that may not have arrived is one more event (`bot:<id>`, kind `bot`) under its session. It has no
+row: every snapshot works it out (`db::bots_waiting`), and a question or failure of the bot's agent goes first.
+What waits for the person is listed before newer updates (`list_attention`), and snapshots are sent in the order they
+were read. Remote event relay,
 per-user read state and notification deep links remain deferred.
 
 Desktop macOS system alerts use `UNUserNotificationCenter`, not the notification
@@ -452,7 +543,7 @@ a non-loopback Host are remote even from a loopback socket. Real Tailscale Serve
 has not been verified. See `server/phone_access.rs`.
 
 **Nobody is tokenless, loopback included** (`local_ui.rs`, `server::authorize_request`; slice 3a).
-Every data route (`/ws`, `workspace-file`, `clipboard-image`, `upload`) needs a paired device's
+Every data route (`/ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`, `git-blob`) needs a paired device's
 token or the core's own **local UI token**, accepted only from this machine (loopback peer,
 loopback Host, no proxy header, no foreign `Origin`); `/agent/*` needs an agent token and nothing
 else. `/pair` stays open by design, and the static app shell stays public so a phone can load the
@@ -484,7 +575,7 @@ is a third way in. The core dials out to a user-deployed Worker and serves each
 phone as an end-to-end sealed session (key in the link fragment, AES-256-GCM,
 nonces and counters bound into every frame). Tunnelled requests reach the same
 router and `/ws` marked `x-perch-relay`, so they are remote and need a paired
-token; only `pair`, `ws`, `workspace-file`, `clipboard-image`, `upload`,
+token; only `pair`, `ws`, `workspace-file`, `clipboard-image`, `upload`, `visual`, `diagram`, `git-blob`,
 `mods/package` and `mods/data` are carried (exact match, `ROUTES` in
 `relay/host.rs` and `relay/transport.ts`). The relay's address is the `relayUrl` setting, changed only from
 the computer itself. `relay.json` beside `devices.json` holds its identity.
@@ -794,7 +885,17 @@ the rows for a clone. The actions (next section) stay the core's, with no button
   complete. "In one list" stays purely chronological. No panel, tab or drawer. A lead with sub-sessions is a filled
   row whose chevron folds them (the folded ids are a per-device list, `perch.sidebar.foldedSessions`, and a folded
   lead shows the most urgent state among the hidden ones); each sub-session is a filled row as wide as any
-  other, its content set in behind an elbow connector drawn from the lead's icon. Every session row's "…" button (hover, focus, or the open row) opens the row menu, where Close is.
+  other, its content set in behind an elbow connector drawn from the lead's icon. Every session row's "…" button
+  (hover, focus, or the open row) opens the row menu, where Close is; a saved bot's has Start or Stop and its settings
+  instead.
+- *Bots in the sidebar.* By project has a Bots group above Projects: each bot's session
+  by the bot's name, then its jobs with their Project's name, which are then in no Project's list (`navigation.ts`,
+  native `sidebar/navigation.rs`). The native client also keeps the saved bots (`bots.list`, asked on connect and on
+  `bots.changed`), so there every bot has a row, Stopped or Unknown when it does not run, and a menu with Start or Stop.
+  The group is always drawn there, as its heading and + with no bots and no empty-state text (owner, 2026-12-03); it is drawn
+  where the client has the saved list (`navigation.savedBots`). The web and the phone list the bots that have a session,
+  and draw the group only when there are some. A bot's session is in By status and the Needs you count whatever runs in it; the filter for plain terminals does not apply to it. Bots, Projects and Quickchat fold from their
+  headers into the per-device list that also keeps folded projects (`perch.sidebar.collapsedProjects`; native `.sidebar.json`).
 - *Notes folder.* One per run under the private native directory (`/tmp/perch-native-<uid>/notes/<lead
   session id>/`, 0700), created on first use and removed when the lead is deleted. `perch whoami` and the
   end of `perch guide` give the path; the guide says what it is for. Nothing in it is ever injected into a
@@ -901,6 +1002,10 @@ A lead puts tasks in front of the person instead of starting them; nothing start
 - *`perch spawn` becomes a card* while the setting "Let leads start sub-sessions without asking"
   (`leadsStartWithoutAsking`, default **off**) is off: the same request is stored as a card of one and the verb
   says nothing was started. With it on, `perch spawn` is exactly as before (the person-opened-turn rule).
+- *A stopped bot* (`bots::while_stopped`). No view can hold the input of an agent that does not run, so while a bot is
+  confirmed stopped its session takes **Dismiss** here, and `inbound.act` on the bot's posts, without the lease. The bot's
+  lock is held meanwhile, so a Start waits for the answer or the answer is refused; an unknown state is not stopped.
+  Everything that types into the agent or starts one still needs the lease. `inbound.state.stopped` tells the clients.
 - *Person's actions* (`suggestion.act`, under the lead chat's input lease, as typing in it): **Start** takes
   `pending` to `starting` once (a second click finds it taken), then runs `sub_sessions::start` with the click
   standing for the person-opened turn: the same depth, limit (4 live), key (`suggestion-<id>`),
@@ -919,6 +1024,7 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   `nativeChat/TerminalSuggestions.tsx`: nothing when no task waits, else a small count over the terminal that
   opens the same `SuggestionCards` (Start, Start all, Dismiss, Options) and acts under the terminal's input
   lease through the same `suggestion.act`. The count is `waitingCount` in `suggestions.ts`; no domain logic is new.
+  A bot's session counts the bot's waiting posts and held messages too, and opens the Pending decisions dialog.
 - *In the native window* a lead shown as its terminal carries one chip, "Pending decisions (N)" (`stock:terminal-suggestions`,
   `stock-ui/terminal-suggestions`, one copy per agent terminal on screen, `terminal-suggestions#<tab id>`), right-aligned
   in one reserved row under the terminal at the bottom of its pane while a task waits, and only in the pane of the lead
@@ -928,6 +1034,8 @@ A lead puts tasks in front of the person instead of starting them; nothing start
   `suggestions.get` on the window's connection (again on `suggestions.changed`), keeps the open dialog's props current, and
   puts a click, as `suggestion.act`, on the terminal's own connection, the one holding the input lease (the attach task
   fills in its generation); a terminal without the lease refuses, and the dialog's buttons are disabled with the reason.
+  A bot's terminal counts and lists the bot's posts and held messages too (`inbound.get`, again on `inbound.changed`);
+  while the bot is stopped its answers go on the window's own connection.
 - *`perch suggestions`, `perch start <id|all>`, `perch dismiss <id>`* (routes `/agent/suggestions`, `/agent/answer`).
   The list is read-only. The two answers run with the agent's token, so they are **person-only by proof, not by
   trust**: the core does one only if a client typed that exact line (with or without Claude's and Pi's leading `!`)
@@ -992,6 +1100,225 @@ child whose bridge Perch cannot reach (not connected, or after a core restart) s
 changes nothing and is not counted against any limit. The text is the child's own account of its work: the CLI
 says so and that it is not checked.
 
+**Reading browser pages** (`browser_agent.rs` rules, `browser_agent_page.js` page script, `server/browser_agent.rs`
+registry and route `/agent/browser`, `perch browser tabs|snapshot|text|shot`; capability `browser.agent.v1`;
+[DECISIONS](DECISIONS.md) 2026-11-30). A native window reports its live pages (`browser.pages`, whole on every
+change and again each time its checked consent link opens, over that link only); the core names each page by a short
+id derived from its key and lists and targets only the calling agent's Workspace. A command goes to one connection
+(`browser.command`: the view on screen, else the latest focused), is answered through a oneshot channel
+(`browser.result`), and after 10 s is `unconfirmed` and never resent. The window runs the page script in the
+isolated content world `perch-agent`, which the page can neither see nor call. A window that says
+`browser.own-scripts.v1` (the native one) runs only the page script it ships: the core sends it the verb and the
+script's JSON call (`args.call`), never code, and it refuses `bad_request` a call that does not fit the verb; a page the
+person opened that has no live view answers `page_not_shown` and no view is made for it (an agent's own page has one from
+the start, see below). The script never reads cookies, storage or secret fields' values, and
+the core drops them again. A `snapshot` or `text` shows about 20,000 characters and is cut and marked past that, never
+refused for its size (`console` and `network` print all that was kept, up to 256 KiB): `complete: false`, what was left out by kind and the next command. A cut `snapshot` shows the focused control, an
+open dialog, the controls and headings, then the rest while there is room; `--find` keeps matches with their row, and
+`--full` writes the whole to `~/.perch/browser-reads/` (this user only, 24 h). Links are
+redacted, and everything is wrapped in the shared untrusted envelope (`untrusted.rs`, which computer use reuses).
+Reading a page needs the person's grant for its origin (below); a picture or PDF that would show a frame the page
+cannot read (another origin) is refused with `needs_consent`, since no grant of the page's origin covers it. A picture that would show a typed card,
+one-time-code or shown password field answers `secret_field`. Each command is broadcast to
+viewers as `browser.activity`.
+
+**One answer shape for browser and computer use** (`agent_answer.rs`, pure, beside `untrusted.rs`, with no word of pages
+or apps in it; [DECISIONS](DECISIONS.md) 2026-12-02). A failure has `code`, one sentence, `sent` (`no`, `yes`, `unknown`:
+whether anything that can change the page or app was delivered), `retry` (`safe` only for `no`, else `look_first`),
+`next` (one command, always a read, made only of ids Perch checked) and, when the page has something to say, `shows`
+inside the envelope. An action told what to expect answers `expect`: `met`, `already_true` or `not_met`. The module also
+picks what a cut read of any tree shows. `mayHaveStarted` stays in the JSON for older callers.
+
+**Waits** (`perch browser wait --text|--gone|--ref|--url|--load`, and `--expect…` on every action). The core looks
+through the window's `text` read, every 250 ms and after 5 s every second, for 10 s by default and 120 s at most, with a
+read's grant for the site, the run and its Stops checked at every look; a page on a site without a grant is looked at
+again and nothing of it is told. Text is searched in what `text` shows; the page answers with the words around each
+match and the core looks again in the redacted words, so a wait cannot guess a secret one letter at a time. An action's
+condition is checked just before it too (`already_true`), and the action is not sent when that cannot be told; one that
+navigates counts only once the page moved, and what held before counts only in another document. The action is sent once whatever comes of the wait, and a Stop or a lost window during it answers `sent: yes`.
+
+**A page's console, requests and PDF** (`browser_agent/capture.rs` rules with `capture.js` and `console_hook.js`,
+native `browser/capture.rs`, `perch browser console|network|pdf`; capability `browser.capture.v1`, riding
+`browser.command` and sent only to a window whose `browser.pages` names that capability). Every native page runs the core's recorder from document start in `perch-agent`, and a local page a console hook
+in its own world that hands bounded, rate-limited text to the recorder as DOM events; no native handler is
+reachable from the page. The rings (500 entries and 64 KiB each, main frame only) live in the page and go with
+its document. A wrapper around wry's navigation delegate adds the main document's HTTP status and its failed loads;
+WebKit gives no method or status for a page's own requests. Answers are checked, redacted (console text included),
+capped at 256 KiB and refused rather than cut, and labelled like reads. The hook reads nothing of a logged object (a
+read may run the page's getters or a Proxy's traps) and counts what its rate drops. A PDF loses its link annotations
+(PDFKit), whose addresses no read may show unredacted; like a picture it is refused when it would show another site's
+frame or a typed secret field (both count them again once WebKit made it, and answer `page_changed` on a change), and is made only of a page on screen or one an agent opened. Safari's Web Inspector attaches
+only when the person turns on Settings > General > Browser (`browserWebInspector`, macOS 13.3 and later).
+
+**Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
+viewers, answers and the sweep, `server/browser_agent.rs` actions; `perch browser open|goto|back|forward|reload|
+click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport|wait`; capability `agent.consent.v1`, shared
+with computer use; [DECISIONS](DECISIONS.md) 2026-11-30). Every verb but `tabs` and `wait --shown` needs a grant held by the
+agent's run (one incarnation): every loopback page of the Workspace, or one origin; `upload` needs that grant and asks
+every time too, naming the file and the origin, and the file goes only to that origin. Without a grant the core holds
+a card for the run and target and sends it to every connection that watches consent (the signed app's window, below); the
+first answer wins and closes it everywhere, an unanswered card ends after 2 minutes (`not_answered`), and with no
+window to ask the verb answers `no_window_to_ask` at once. A waiting card counts as the session being blocked in the
+sidebar's By status view. Grants end when the run's token is revoked (a 2 s sweep of the identity table) and at once
+on the agent bar's Stop (`agent.consent.revoke`, for every run that may use that page, whichever the bar names). The
+core checks the run's token, its Stops and its grants again right before each send (ahead of the sweep), so an action
+that waited for the person's quiet or for a card, an upload's included, is never sent after a Stop, and an approval
+given before a Stop never counts after it; `open` checks them again after its card. A window that pressed Stop
+runs no command of those sessions still on its way (`stopped`) until `browser.stopped` for them arrives: the core
+tells it to every window that acts, on the link the commands come on, under the lock each send's last check
+holds, so every command sent before the Stop comes first and none is sent after it (grants come on the same link as
+the core's events, in no order with the commands).
+An answer after a card's time is up grants nothing.
+The card and the bar are host-owned: the native client draws them itself and neither ever takes focus. Only the card's
+own buttons answer a card; Stop is also the person's own key, `agent.consent.stop` (`run_key`, no default key), which
+a mod's `run`, its screens' results and its notifications' actions cannot reach (`run_command` refuses every
+`agent.consent.*`) ([DECISIONS](DECISIONS.md) 2026-12-01). Nor does a mod load an address in the person's own pages
+on its own, since an agent can write a user mod: its `run` of `browser.open` with an address, `browser.addressKey`
+or `browser.choose` is refused outside the person's own click or key that mod is handling, as browsers' user
+activation (the stock toolbar acts on those). ponytail: typing in the address field (`browser.addressChange`) comes
+as the text input's change, which carries no gesture yet; it only sets the draft that Enter loads. An agent's `open` counts every page it opened
+until the person closes it, whether or not a window has made it yet. Actions go only to a window that says it `acts` (`browser.pages`); an
+older window only reads, and an action for its page answers `window_too_old`. Before acting the core asks the page
+`where` it is and refuses `expected_url_mismatch` (`--expect-url`) or `origin_changed` with `sent: no`;
+`goto`, `back` and `forward` need a grant for the destination too (for `back` and `forward`, the entry in the
+window's own history, which `where` tells the core only; `no_history` when there is none, and the page must still be
+where it was asked about), and an agent's address is one every parser reads alike (no user name,
+backslash or escaped host, and an international host in its `xn--` form; its origin is written as WebKit's parser
+writes it, without a default port; the page script also checks it goes to the origin consent was asked for). A ref names an
+element the run was shown in that document, by any read (`stale_ref`, `navigated`), and the action sends along the role
+and name it was last shown with: the page compares them in the step that acts, and an element that reads something else
+does nothing and answers `stale_ref` with what it reads now and the one element that reads as it did. Only a window that
+says `browser.checks.v1` is sent an action on a ref or a wait that reads the page (`window_too_old`). A failure the window reports
+after it was handed the script says `sent: unknown`. The window refuses an action within 2 s of the person's own input to that page
+(`person_is_using_page`) and the core retries for up to 5 s. Actions, navigations included, run in `perch-agent`, which
+checks the address and origin in the same step; actions use the DOM's own events and say `synthetic: true` (a page that
+checks `isTrusted` may ignore them). Nothing calls `focus()`, since WebKit then hands the page the window's keyboard
+(measured): `focus` and Tab move an agent focus kept in `perch-agent` with the events a real move fires, and `type` and
+`press` without a ref go to it; on a page that is not local, a secret field the agent's focus is on hears no key but
+Tab (`secret_field`). If a page's own script focuses something, at once or later, WebKit gives it the keyboard;
+a page an agent acted on keeps it only when the person gave it the keyboard since it last went without (a press in it,
+picking it, Enter in its bar; a scroll is use and gives nothing). Otherwise the key monitor hands a key meant for it to
+the window before AppKit delivers it, and the window takes the keyboard back on its next page event or frame.
+`type` and `select` check the field again before each write. `type` stops, saying `navigated` and `sent: unknown`, if a key it typed sent the page elsewhere. After an action the
+core waits at most 1 s, its snapshot included, for the page to settle and reports what changed (address, title, a download the window counted,
+new console errors, changed snapshot lines). `open` adds a browser tab through the shared tabs, split beside the
+agent's session when that is on screen, in the agents' WebKit data store, which holds none of the person's logins; only
+windows that act are told its address (one that reports later is told then), so with none `open` answers `no_window`. A run keeps at most 4 such pages and a
+further `open` reuses the least recently used; `close` ends one the run opened (the window that holds it agrees first, and refuses while the person uses it), and no other. `upload` reads the file through FileService inside the agent's
+Workspace (at most 5 MiB), and its card names the file's path there. Agent pages are never written to the window's
+saved state, so a client that restores it does not open them with the person's logins. On a page that is not local,
+every picture or PDF waits on a card for that site before anything is pictured ([DECISIONS](DECISIONS.md) 2026-12-01):
+no page script can tell reliably whether a page has a closed shadow root, which can hide another site's frame or a
+secret field from the counts above. An Allow covers that site's pictures and PDFs for the rest of the run (grant
+`pictures`, which reaches no page by itself); a picture of a page that moved to another site meanwhile, or for a run
+that ended or was stopped meanwhile, is given nothing. Local pages are pictured as before. What changed after an action is filtered by the run's grants at that moment.
+
+**An agent's page nobody looks at** (native `Browsers::background`, `browser/unseen.rs`, `keep_agent_pages`; capability
+`browser.background.v1` in `browser.pages`; [DECISIONS](DECISIONS.md) 2026-12-02). A page an agent opened is a normal tab
+in the strip with the agent's mark, and the window makes its view as the tab arrives, whether or not anything is drawn:
+`open` answers once the page is `live` in `browser.pages` and says whether it is on screen. It never takes the keyboard,
+the front tab or the app's activation (wry activates the app for each view it makes; that is held back for these, and a
+parked page's scripts cannot take the window's keyboard: WebKit's own switch). The Allow is checked again just before the
+tab is added and before the window makes the view, so a Stop while `open` waits opens nothing; one that comes before the
+page is live takes the tab out again and answers `stopped`, `sent: unknown`, as for any command that was already sent
+when the Stop came. A run opens one page at a time, so opens at once keep to the cap. `close` asks every window that has
+the page whether the person uses it there; a window that does not answer in time (it hangs, or went) does not keep it. When
+its tab leaves every strip the page ends, so nothing runs that the person cannot find. A page the person opened still
+gets its view when it is first shown. Off screen, the view is parked past the window's edge and not hidden, with WebKit's
+occlusion check off for it, because WebKit slows a hidden page's timers to about one a second and stops its animation
+frames. Parked, it runs at full speed while the window is on the screen, even fully covered; with the window hidden or
+minimised no animation frame runs and timers are slower, which `perch guide browser` says. Pictures
+and PDFs of it pass the same checks as any page's. A file panel, the microphone or the camera opens for it only within 2 s
+of the person's own input there. `open --fresh` gives the page a non-persistent store of its own (its key says so:
+`blank:agent-fresh-<hex>`), and its address travels as `fresh` without a `url`, so an older core opens nothing; other agents' pages share the Agent profile. ponytail: the cap is per run, and the pages of a
+run that ended stay live until somebody closes them; end them with the run if their memory is ever felt. Each costs about
+20 MB for a simple page, and 25 MB once for WebKit's helpers.
+
+**Local pages for a whole Project** (capability `agent.consent.project.v1` in `agent.consent.watch`). A card for local pages
+names the run's Project, and a window that offers it has a third answer, "Allow local pages in this Project until Perch
+quits" (`allow_project`); an older window is told of no Project and its `allow_project` is ignored. The card says that
+local means every port on this Mac. The answer is kept in memory twice, by the core (`Consents`: a run of that Project,
+sub-sessions too, is given the local pages grant as it first needs it, `enter`) and by the window that answered, which
+gives the sessions it lists in that Project the same grant (`admit`) and so checks every command as for any other Allow. A
+card that only another window shows is answered there, and a page that only another window has asks once more there: no
+window acts on an answer it did not see the person give, whatever the core says (as for every Allow). It never covers
+an upload, another site, a site's pictures or another Project. It ends when the window that gave it goes or loses its
+link, on Stop for any run of the Project or for all (also with none left), and by "Ask again" in Settings > General > Browser (`agent.consent.revoke` with
+`projectId`), with every grant it gave. Computer use asks through the same table and cards; this answer is for local pages
+only, and an app's "for this Project" answer would be another `Allowed` there, not a second store.
+
+**Who may answer a card** (`peer_signature.rs`, `server/agent_consent.rs`; [DECISIONS](DECISIONS.md) 2026-12-01). Only
+this exact build of the signed Perch app, over the consent socket: `consent.sock` in the core's daemon directory
+beside `core.json` (the directory 0700, the socket 0600). The WebSocket carries no consent message at all, so the web
+UI, the Tauri app, remote cores, the phone and relay connections answer nothing (the phone's path is its own phase).
+When the core accepts a connection on the socket it reads the audit token of the process that connected
+(`LOCAL_PEERTOKEN`) and asks the system whether that process image meets the designated requirement of the app bundle
+the core runs from, signed by the core's own signer (its leaf certificate; an ad hoc core has none, so only the cdhash
+binds) and pinned to the cdhash of that bundle's main executable, all read once when the core starts; otherwise it
+closes the connection. Nothing missing loosens the requirement: a read that fails passes nobody until the core
+restarts. The token names the process as it connected, so handing the socket to another
+process or exec-ing another program later carries no pass over, and a binary signed again with the same identity and
+identifier has another cdhash. The bundled `perch` CLI and `perch-core` have identifiers of their own, the clone app's
+main executable is its launcher (so its window answers nothing), and a development build has no bundle. A viewer is a
+socket connection that sent `agent.consent.watch`; only a viewer answers or stops, in the order it sent them. A window
+opens its socket connection once its WebSocket hears that the core takes consent; a card needed in that moment is
+refused `no_window_to_ask`. When the link closes while the WebSocket stays, the window drops its cards and grants
+(commands it holds since a Stop stay held) and opens it again after a second, waiting twice as long each time the
+core closed it at once (at most a minute). A build installed while the core runs answers once the core restarts from it,
+which both install scripts do. It never removes a socket another core still listens on,
+removes its own when it stops, and logs a refused connection at most once a minute. A release build ignores every test-mode variable (`PERCH_NATIVE_TEST`), so the signed app
+cannot be started hidden and scripted; measurement builds opt in with the `test-mode` feature. The card's buttons
+ignore clicks for a second after it appears, moves or was covered where the pointer is (a menu over it), counted
+from when its window last became the active one, and the click that brings Perch to the front (AppKit's first mouse)
+answers nothing, as browsers' permission prompts do.
+
+The window checks its side too (`client::listener_is_core`, `workspace/browser_consent.rs`), since `core.json`,
+`~/.perch` and the app bundle belong to the user and an agent can point the window at a core of its own. Before it
+watches, it reads the listener's audit token: it must be the process `core.json` names, running the bundle's own
+`perch-core` signed by the window's signer with the cdhash the window found at launch. Everything of agents' browser
+channel rides that link, never its WebSocket: it takes cards, grants, agents' commands, Stop's marker, the pages
+agents open and what they did only from it, and sends its pages and answers only over it, so a process relaying the
+WebSocket port can neither send commands nor hide them (`agent_consent::link` on the core's side, which keeps the
+link's window as the registry's). It keeps the grants the person
+gave in it by Allow (per run and site, as the card's target says; an upload's is one upload) until the core no
+longer lists one it listed, the card closes otherwise, Stop, or the link goes, and refuses `no_window_grant` any
+action, any read or picture of a site that is not local, and any upload without one; a page an agent opens loads only
+on one for its site. Its own disconnect clears them, with its cards and grants, before the next connection says
+anything (that may be another core), and so does a new connection's `server.info`; while the link is down an Allow
+records nothing and nothing acts, not even a read of a local page. When a window refuses `no_window_grant`, the core
+forgets the run's grants for that page (`no_window_grant_destination`: for where a navigation goes, the goto's
+address or the history entry), so the agent's next try asks the person again on a card. A card about a page shows
+only in the window holding it, so the Allow is given where the page is; the same question about a page elsewhere
+joins it and shows it in every window, and so does that window's link closing (it may come back under another name).
+Back or Forward to a blank history entry needs no site's Allow. Each window that acts answers an agent's
+`open` (`browser.agent.open` carries a request id): it makes only a page of the agent form
+(`{workspace}\n\0browser\nblank:agent-<hex>`, so never one of the person's own in their logged-in store), at an
+address the person allowed that run in it, and otherwise says why; when no window will, nothing opens and the run's
+grant for the site is forgotten. It takes no picture or PDF of a page, local or not, that shows another site's frame
+or a secret field (`needs_consent`, `secret_field`), as the core refuses them. A read is pinned to the site the window shows (`at`), so a page that moved on before the window saw it is
+not read. It sets an action's site, its
+destination and whether a secret field may take keys (local pages only) from the page it shows, and checks where
+Back and Forward go in WebKit's history. Stop clears these grants before the core hears it. While the link to a
+checked core is down, the agent bar says Stop can't reach the core and nothing acts on the window's pages. So a core
+that isn't the real one can raise cards, and can't act on a page without the person's click. What this stops: an
+agent that has the token and can run ordinary commands. What it cannot stop: one that rebuilds or re-signs Perch itself and
+installs it (agents may reinstall the app), or one that clicks the card through macOS Accessibility. After
+notarization a per-launch secret in the login Keychain goes on top as defence in depth; it rests on the same
+requirement.
+
+**Browser notes** (`browser_notes.rs` model and packet text, `db/browser_notes.rs`, `server/browser_notes.rs`; native
+`browser/design.rs` picker and `workspace/browser_notes.rs`; stock screen `browser-notes`; capabilities
+`browser.notes.v1` and `context.bridge.browser.v1`; [Context Bridge](CONTEXT-BRIDGE.md#browser-notes)). Design mode
+is the native window's: while it picks, its key monitor (`browser/keys.rs`) takes every mouse event over the page and the
+picking keys before AppKit dispatches them, so the page gets none. It asks the page script in `perch-agent` for the
+element at a point, the next control and a picked element's details. It draws the highlight as its own view over the
+page and takes the element's picture with WebKit's snapshot. These requests are named `design\n…` and answered in the
+window, never to the core. The window saves each pick at once (`browser.notes.save`). The core checks and cleans the
+element, keeps the picture, adds source hints and redraws the strokes onto a flattened copy when the person edits the
+note. Notes are sent only as Context Bridge's `browser` source (one page's notes, read by the core, so a screen cannot
+change them after preview), or read by agents with `perch browser notes` once shared. A send marks them sent; an
+edit after it does not stay sent.
+
 **Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
 message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the
 core projects the transcript it reads that row back: a user row whose text is exactly a banner this module
@@ -1006,15 +1333,58 @@ use the card's title; the banner is still what the agent was shown.
 
 Adding or opening a project runs nothing it carries. Git reads go through
 `source_control::GitService`, which passes `-c core.fsmonitor=false` and, for diffs,
-`--no-ext-diff --no-textconv`; a repository's configured clean filter still runs when Git
+`--no-ext-diff --no-textconv`. A diff past the output bound is never refused whole: its files are listed (`--name-status`,
+`--numstat`, `deferred`) and each is read alone as the review shows it, one still past the bound listed as
+`tooLarge`; a changed picture's two sides are served by `GET git-blob` (local workspaces, image types only, the
+workspace-file sandbox headers). A repository's configured clean filter still runs when Git
 compares worktree content (git-lfs depends on it), which is an open decision. A link a program
 printed (terminal, agent chat, Markdown) opens a local file inside Perch (its file tab, never the browser
 tab) or shows it in Finder, never with its default app, so no kind of file is refused or launched
 (DECISIONS 2026-11-28). A browser tab shows only the web: the web UI never asks a tab for a local file (one kept from before
 opens empty), a page in the desktop's child browser can go itself only to http(s) and `about:` documents
 (`browser::may_navigate`), and the native child browser refuses `file:` for pages, frames, popups and
-kept pages (`browser::navigable`); popups stay in the tab under the same rule. Evidence:
+kept pages (`browser::navigable`). A page opens a popup (`window.open`, `target=_blank`) only from a click (WebKit's
+`javaScriptCanOpenWindowsAutomatically` is off for every page, `browser/webkit.rs`, set with the download watch before
+a page's first load) and only while Perch is the app in front (making a view brings the app forward); the popup comes
+forward with the keyboard only while its window is the key one and the page that opened it still has the keyboard,
+goes only where its page may, may open one more and no deeper, and keeps `window.opener`. In the native client it is
+a new tab of its opener's workspace (one opened from elsewhere, an agent's script say, waits there without switching
+workspace); one sent to an address is a tab, and kept, only once it shows a document or fails to load one, so one
+sent to a file never is (until then it closes with its opener). A page an agent opened makes no popup: one would be a
+tab of the person's, kept and restored with their logins, so it goes there itself. The desktop app gets a window, not a webview, from Tauri for it, so there it is a window of
+its own kept on its screen, titled by the document it shows (none before its first), with no IPC, that closes with
+the tab that opened it (`perch-desktop/src/everyday.rs`); it never comes forward on Linux, where the opener's own
+view's focus is not known. A download goes only directly into Downloads under a new name, keeps or gets the
+quarantine attribute and is never opened (the desktop app does this on macOS, each tab's and popup's watch in before
+its first load; elsewhere it leaves downloads to its engine, as before). Evidence:
 [security gates](evidence/security-gates-2026-11.md).
+
+A web link a program printed (terminal, agent chat, Markdown) opens where Settings > General > Browser says
+(`browserLinks`: Perch by default, or the system browser); Cmd or Ctrl with the click opens it in the system browser,
+Shift in the other place than Settings say (`workspace/browsing.rs` `open_web_link`, the web's `links.ts`
+`openWebLink`). A native screen's anchor click sends its Cmd, Ctrl and Shift in `link.open` (`meta`, `ctrl`,
+`shift`); `link.open` takes http and https links and refuses every other scheme. A terminal follows the same rule
+(`terminal/view.rs`, xterm's link handler in `xtermSetup.ts`): a click that does not drag opens the link on release,
+and a drag still selects. A program that reports the mouse (vim, tmux, htop) keeps the plain click, which goes to it as
+usual; Cmd-click then still opens the link in the system browser and is not reported to the program. In Perch it shows the workspace's tab
+for that address if there is one, else takes the place of the browser page on screen (that page stays a tab), else
+opens beside the active tab. A page's viewport draws it at a size of its own (a preset or `<w>x<h>`, each side 200 to
+4096 CSS pixels), centred in its pane and scaled down by page zoom when it does not fit, so `innerWidth` is the width
+chosen, and light or dark through the view's `NSAppearance` (`browser/everyday.rs` `fit`; the desktop lays it out
+in `WorkspaceBrowser` and sets the appearance with `browser_appearance`). The toolbar's viewport row sets it, as does
+`perch browser viewport`, an action like the others (a grant, then the window checks the size again and sets it
+itself; the page's script only says where it is). It is not kept between launches.
+
+A page's profile is the WebKit data store it uses (`browser/everyday.rs`): Default (the person's), Agent (every agent's
+page; a person may put a page of theirs there too, to sign in for agents; before macOS 14 each agent's page has its own
+non-persistent store) or one the person made in Settings > General > Browser (`browserProfiles`, capability
+`browser.profiles.v1`; the core gives each an id that names its store in every client; named stores need macOS 14).
+The toolbar's profile row moves a person's page (its view is made again in the other store, at the address it shows)
+and clears a profile's cookies and site data after a confirm in the same row; a mod's `run` does neither outside the
+person's own click or key, and no agent verb changes a profile. A page keeps its profile between launches; one on a
+profile no longer listed is on Default, and a profile removed while an app runs loses its store there. The desktop app
+offers its made profiles (no Agent: it has no agents' pages) and never clears Default, whose store also holds Perch's
+own window's data.
 
 Active web content must stay outside privileged app DOM/Tauri authority.
 The existing desktop browser uses native child webviews, not an iframe;

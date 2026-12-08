@@ -7,12 +7,13 @@
 //! Every fact and change is the core's (`bots`, `actions`): Save, Start, Stop and Delete answer with the whole list.
 //! A token field is write-only: it is sent once, cleared, and afterwards the page knows only "Set" or "Not set".
 //! The bot being edited is the person's unsent work, kept under `settings:bots:draft` until Save or Cancel. Stop and
-//! Delete of a bot with sub-sessions ask what becomes of them, in the close guard's words.
+//! Delete of a bot with sub-sessions ask what becomes of them, in the close guard's words. Opened at a bot (`open`), the
+//! page never replaces a kept draft: while one holds unsaved changes it says so, and opens the bot asked for after.
 //!
 //! This file is the source of a package: `scripts/export-stock-ui.mjs` turns it into the plain JS the app runs and
 //! `perch mod clone stock:settings-bots` copies. It may import only `react`, `react-dom`, `@perch/sdk` and files
 //! beside it (docs/MOD-SDK.md).
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import TelegramSource from "./sources/telegram";
 import ScheduleFields from "./sources/schedules";
 import GithubSource from "./sources/github";
@@ -103,10 +104,11 @@ function PickText({ label, testId, disabled, onText, onError }: { label: string;
 
 /** The editor of one bot: its settings, its soul and memory, its connectors with who may ask, its schedules and (once
  * saved) its tokens. */
-function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotDraft; setDraft: (next: SettingsBotDraft) => void; saved?: SettingsBot; props: BotsSettingsProps; onDone: () => void }) {
+function Editor({ draft, setDraft, unsaved, onSaved, saved, props, onDone }: { draft: SettingsBotDraft; setDraft: (next: SettingsBotDraft) => void; unsaved: boolean; onSaved: (sent: SettingsBotDraft, id: string | undefined, failed: boolean) => void; saved?: SettingsBot; props: BotsSettingsProps; onDone: () => void }) {
   const { connected, projects, agents, actions } = props;
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Kept like the draft: the page left and opened again while a Save is out does not send a second one.
+  const [busy, setBusy] = useResourceState("settings:bots:saving", false);
   const [open, setOpen] = useState(false);
   const [homeNote, setHomeNote] = useState<string | null>(null);
   const importText = (file: "soul" | "memory") => (text: string) => {
@@ -138,10 +140,8 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
     setError(null);
     void actions.save(draft).then((answer) => {
       setBusy(false);
-      // A bot kept whose home or tokens then failed still has its id: the next Save edits it, never a second bot.
-      if (!draft.id && answer.id) setDraft({ ...draft, id: answer.id });
       if (answer.error) setError(answer.error);
-      else if (draft.id) onDone();
+      onSaved(draft, answer.id, !!answer.error);
     });
   };
   // The model is the agent's own list (Settings > Notifications' list), with the agent's default first; any other name
@@ -227,7 +227,7 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
     </SettingsGroup>
     {error && <p className={cn(muted, "text-red")} role="alert" data-testid="bot-editor-error">{error}</p>}
     <div className="flex justify-end gap-2">
-      <button type="button" className={small()} onClick={onDone}>{draft.id ? "Done" : "Cancel"}</button>
+      <button type="button" className={small()} disabled={busy} onClick={onDone}>{draft.id && !unsaved ? "Done" : "Cancel"}</button>
       <button type="button" className={buttonClass({ variant: "primary", size: "sm" })} data-testid="bot-save" disabled={busy || !connected} onClick={save}>Save</button>
     </div>
     {open && saved?.memoryId && <MemoryDialog projectId={saved.memoryId} name={saved.name} only="SOUL.md" onClose={() => setOpen(false)} />}
@@ -235,12 +235,42 @@ function Editor({ draft, setDraft, saved, props, onDone }: { draft: SettingsBotD
 }
 
 export default function BotsSettings(props: BotsSettingsProps) {
-  const { connected, available, bots, projects, agents, error, actions } = props;
+  const { connected, available, bots, projects, agents, error, actions, open } = props;
   const [draft, setDraft] = useResourceState<SettingsBotDraft | null>("settings:bots:draft", null);
   const [asking, setAsking] = useState<{ bot: SettingsBot; action: "stop" | "delete" } | null>(null);
   // The editor is one per opening, not per id: a new bot that gets its id at Save keeps what the form shows (its error too).
   const [opened, setOpened] = useState(0);
-  const edit = (next: SettingsBotDraft) => { setOpened((n) => n + 1); setDraft(next); };
+  // What the editor opened with, or last saved: the draft holds unsaved changes while it says anything else. Not the core's
+  // record, which keeps the same bot in its own form (ids resolved, settings filled in).
+  const [from, setFrom] = useResourceState<SettingsBotDraft | null>("settings:bots:draft-from", null);
+  const edit = (next: SettingsBotDraft) => { setOpened((n) => n + 1); setFrom(next); setDraft(next); };
+  const unsaved = !!draft && JSON.stringify(draft) !== JSON.stringify(from);
+  // The answer to a Save is for the draft that was sent: another bot's editor and what was typed since stay. A new bot
+  // gets its id and its editor stays for its tokens, also when its home or tokens failed: the next Save edits it, never a
+  // second bot.
+  const onSaved = (sent: SettingsBotDraft, id: string | undefined, failed: boolean) => {
+    const kept = { ...sent, id: sent.id ?? id };
+    if (!failed) setFrom((now) => (now && now.id === sent.id ? kept : now));
+    setDraft((now) => {
+      if (!now || now.id !== sent.id) return now;
+      if (!sent.id) return { ...now, id };
+      return !failed && JSON.stringify(now) === JSON.stringify(sent) ? null : now;
+    });
+  };
+  // What the page was opened at, until it is in the editor. A kept draft with changes stays until it is closed.
+  const [wanted, setWanted] = useState(open);
+  const asked = wanted === "new" ? undefined : bots?.find((bot) => bot.id === wanted);
+  const target = wanted === "new" ? blank(agents) : asked && draftOf(asked);
+  // A new bot starts with the first agent, so its form waits for them.
+  const ready = wanted !== undefined && !!bots && (wanted !== "new" || agents.length > 0);
+  const held = useRef(false);
+  useEffect(() => {
+    if (!ready || (held.current && draft)) return;
+    held.current = unsaved && !!target && draft?.id !== target.id;
+    if (held.current) return;
+    if (!unsaved) target ? edit(target) : setDraft(null);
+    setWanted(undefined);
+  }, [ready, !draft]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest is read when one of these changes
   const { muted } = settingsClass;
   if (!available) return <p className={muted} role="status" data-testid="settings-bots">This computer’s Perch core does not run bots, or keeps them the older way. Update it to use them.</p>;
   // The question follows the list while it is open: a sub-session that starts or ends meanwhile changes it, and the
@@ -258,12 +288,13 @@ export default function BotsSettings(props: BotsSettingsProps) {
     if (asking.action === "delete" && draft?.id === askedBot.id) setDraft(null);
     setAsking(null);
   };
-  const editing = draft && <Editor key={opened} draft={draft} setDraft={setDraft} saved={bots?.find((bot) => bot.id === draft.id)} props={props} onDone={() => setDraft(null)} />;
+  const editing = draft && <Editor key={opened} draft={draft} setDraft={setDraft} unsaved={unsaved} onSaved={onSaved} saved={bots?.find((bot) => bot.id === draft.id)} props={props} onDone={() => setDraft(null)} />;
   const projectName = (id?: string) => !id ? "Every Project" : projects.find((project) => project.id === id)?.name ?? "A Project not on this computer";
   const agentName = (id: string) => agents.find((agent) => agent.id === id)?.label ?? id;
   const connectors = (bot: SettingsBot) => ["Chat in Perch", ...bot.sources.map((source) => SOURCES.find((known) => known.kind === source.kind)?.label ?? source.kind)].join(", ");
   return <div data-testid="settings-bots">
     {error && <p className={cn(muted, "text-red")} role="alert" data-testid="bots-error">{error}</p>}
+    {ready && draft && target && draft.id !== target.id && <p className={muted} role="status" data-testid="bot-kept-draft">{unsaved ? `Unsaved changes to ${draft.name || "a new bot"}. Save or cancel them` : "Press Done"} to open {target.name || "a new bot"}.</p>}
     {editing || <>
       <SettingsGroup title={bots ? `Bots · ${bots.length}` : "Bots"} ariaLabel="Bots">
         {bots === null && <p className={muted} role="status">{connected ? "Asking Perch for its bots…" : "Not connected to Perch."}</p>}

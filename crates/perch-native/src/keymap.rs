@@ -113,6 +113,15 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Scope::OutsideTerminal,
     ),
     s("global.settings", "Open Settings", &["mod+,"]),
+    s("global.storage", "Open Storage", &[]),
+    // Stop on the host's agent bars (`workspace/browser_consent.rs`): the person's own key only, which they bind (no
+    // default yet); a mod may never run it (`Perch::known`). A consent card has no key: its own buttons answer it
+    // (DECISIONS 2026-12-01).
+    s(
+        "agent.consent.stop",
+        "Stop every agent's use of browser pages",
+        &[],
+    ),
     s("global.help", "Open this keybind help", &["mod+/"]),
     s(
         "global.drawer",
@@ -176,6 +185,18 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "panes.splitDown",
         "Split down",
         &["cmd+shift+d", "alt+shift+d"],
+    ),
+    // The window's, in every context (a terminal program does not get F6): the keyboard goes to the next or previous
+    // part of the window (`workspace/regions.rs`). Native only: the web page's Tab order does this.
+    s(
+        "focus.region.next",
+        "Move the keyboard to the next part of the window",
+        &["f6"],
+    ),
+    s(
+        "focus.region.prev",
+        "Move the keyboard to the previous part of the window",
+        &["shift+f6"],
     ),
     s("panes.prev", "Previous pane", &["mod+["]),
     s("panes.next", "Next pane", &["mod+]"]),
@@ -513,6 +534,128 @@ pub fn all_shortcuts() -> impl Iterator<Item = Shortcut> {
         .map(Shortcut::from)
         .chain(SHORTCUTS.iter().copied())
 }
+
+/// The commands the web's Settings > Keyboard lists, in its order (its Tab order is gated against this client's). A
+/// command only this client has (a terminal's copy, the region keys) is in [`NATIVE_GROUP`] after them.
+const SETTINGS_ORDER: &[&str] = &[
+    "global.navigator",
+    "global.navigatorAlt",
+    "global.settings",
+    "global.help",
+    "global.sidebar",
+    "global.drawer",
+    "global.needsYou",
+    "view.zoomIn",
+    "view.zoomInShift",
+    "view.zoomOut",
+    "view.zoomReset",
+    "global.helpPlain",
+    "tabs.new",
+    "tabs.close",
+    "sessions.new",
+    "tabs.keepOpen",
+    "tabs.jump1",
+    "tabs.jump2",
+    "tabs.jump3",
+    "tabs.jump4",
+    "tabs.jump5",
+    "tabs.jump6",
+    "tabs.jump7",
+    "tabs.jump8",
+    "tabs.last",
+    "tabs.next",
+    "tabs.prev",
+    "nav.back",
+    "nav.forward",
+    "nests.prev",
+    "nests.next",
+    "nests.jump1",
+    "nests.jump2",
+    "nests.jump3",
+    "nests.jump4",
+    "nests.jump5",
+    "nests.jump6",
+    "nests.jump7",
+    "nests.jump8",
+    "nests.jump9",
+    "nests.new",
+    "nests.addBirdhouse",
+    "nests.scratchpad",
+    "panes.splitRight",
+    "panes.splitDown",
+    "panes.prev",
+    "panes.next",
+    "panes.zoom",
+    "panes.focus.left",
+    "panes.focus.right",
+    "panes.focus.up",
+    "panes.focus.down",
+    "terminal.find",
+    "terminal.clear",
+    "terminal.scrollTop",
+    "terminal.scrollBottom",
+    "terminal.prevCommand",
+    "terminal.nextCommand",
+    "editor.save",
+    "editor.find",
+    "editor.replace",
+    "editor.replaceAlt",
+    "editor.findNext",
+    "editor.findPrevious",
+    "editor.findNextAlt",
+    "editor.findPreviousAlt",
+    "editor.gotoLine",
+    "navigator.next",
+    "navigator.nextAlt",
+    "navigator.previous",
+    "navigator.previousAlt",
+    "directory.use",
+    "directory.useAlt",
+    "leader.arm",
+    "leader.navigator",
+    "leader.help",
+    "leader.sidebar",
+    "leader.settings",
+    "leader.nextTab",
+    "leader.previousTab",
+    "leader.close",
+    "leader.splitRight",
+    "leader.splitDown",
+    "leader.zoom",
+    "leader.nextPane",
+    "leader.focus.left",
+    "leader.focus.down",
+    "leader.focus.up",
+    "leader.focus.right",
+    "leader.jump1",
+    "leader.jump2",
+    "leader.jump3",
+    "leader.jump4",
+    "leader.jump5",
+    "leader.jump6",
+    "leader.jump7",
+    "leader.jump8",
+    "leader.jump9",
+    "leader.nextProject",
+    "leader.worktree",
+    "leader.newSession",
+    "leader.swapNext",
+    "leader.grow",
+    "leader.shrink",
+    "leader.swap.left",
+    "leader.swap.down",
+    "leader.swap.up",
+    "leader.swap.right",
+    "leader.resize",
+    "resize.left",
+    "resize.down",
+    "resize.up",
+    "resize.right",
+];
+
+/// The last group of Settings > Keyboard: id and title. The web has no such group; the parity gate expects its stops on
+/// this client only (`keyboardNativeOnly` in `fixtures/settings.json`).
+const NATIVE_GROUP: (&str, &str) = ("native", "Only in this app");
 
 /// The jump ranges the keybind help lists as one row: id prefix, what is jumped to, the span.
 const JUMP_RANGES: [(&str, &str, &str); 3] = [
@@ -1089,8 +1232,9 @@ impl Keymap {
         rows
     }
 
-    /// Settings > Keyboard's groups (`KeybindingsSection`): every command of the table with its
-    /// key as the person has it (`""` for none) and whether they changed it from the default.
+    /// Settings > Keyboard's groups (`KeybindingsSection`): the commands of `SETTINGS_ORDER` with their
+    /// key as the person has it (`""` for none) and whether they changed it from the default, then a group of
+    /// the commands only this client has (`NATIVE_GROUP`), which the web's page does not have.
     /// The jump ranges are rows of their own here, one per key, as in the web's table.
     pub fn settings_groups(&self) -> Value {
         const GROUPS: [(&str, &str); 10] = [
@@ -1105,24 +1249,34 @@ impl Keymap {
             ("leader", "Leader and follow-up keys"),
             ("resize", "Resize mode"),
         ];
-        let groups: Vec<Value> = GROUPS
+        let row = |s: Shortcut| {
+            let keys = effective_spec(&s, &self.chosen, self.mac)
+                .map(|c| self.format(&c))
+                .unwrap_or_default();
+            serde_json::json!({
+                "id": s.id, "description": s.title, "keys": keys,
+                "edited": self.chosen.contains_key(s.id),
+            })
+        };
+        let mut groups: Vec<Value> = GROUPS
             .iter()
             .map(|(id, title)| {
-                let rows: Vec<Value> = all_shortcuts()
-                    .filter(|s| help_group(s.id) == *id)
-                    .map(|s| {
-                        let keys = effective_spec(&s, &self.chosen, self.mac)
-                            .map(|c| self.format(&c))
-                            .unwrap_or_default();
-                        serde_json::json!({
-                            "id": s.id, "description": s.title, "keys": keys,
-                            "edited": self.chosen.contains_key(s.id),
-                        })
-                    })
+                let rows: Vec<Value> = SETTINGS_ORDER
+                    .iter()
+                    .filter(|command| help_group(command) == *id)
+                    .filter_map(|command| all_shortcuts().find(|s| s.id == *command))
+                    .map(row)
                     .collect();
                 serde_json::json!({ "id": id, "title": title, "rows": rows })
             })
             .collect();
+        let only_here: Vec<Value> = all_shortcuts()
+            .filter(|s| !SETTINGS_ORDER.contains(&s.id))
+            .map(row)
+            .collect();
+        groups.push(serde_json::json!({
+            "id": NATIVE_GROUP.0, "title": NATIVE_GROUP.1, "rows": only_here,
+        }));
         Value::Array(groups)
     }
 
@@ -1859,6 +2013,69 @@ mod tests {
     }
 
     #[test]
+    fn the_keyboard_page_lists_every_command_once_the_web_ones_first() {
+        let mut seen = std::collections::BTreeSet::new();
+        for id in SETTINGS_ORDER {
+            assert!(
+                all_shortcuts().any(|s| s.id == *id),
+                "{id} is a command of this client"
+            );
+            assert!(seen.insert(*id), "{id} is listed once");
+        }
+        let m = keymap(&[], None);
+        let groups = m.settings_groups();
+        let groups = groups.as_array().unwrap();
+        let ids = |g: &Value| -> Vec<String> {
+            g["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let (last, web) = groups.split_last().unwrap();
+        assert_eq!(
+            last["id"], NATIVE_GROUP.0,
+            "the group of this client's own commands is last"
+        );
+        let web_rows: Vec<String> = web.iter().flat_map(ids).collect();
+        assert_eq!(
+            web_rows.len(),
+            SETTINGS_ORDER.len(),
+            "every web command is in a group"
+        );
+        let own = ids(last);
+        // Every command of the table has a row, once, so none is only reachable by editing a file.
+        assert_eq!(web_rows.len() + own.len(), all_shortcuts().count());
+        for id in [
+            "focus.region.next",
+            "focus.region.prev",
+            "terminal.copy",
+            "agent.consent.stop",
+        ] {
+            assert!(own.iter().any(|o| o == id), "{id} has a row of its own");
+        }
+    }
+
+    #[test]
+    fn f6_can_be_rebound_from_the_keyboard_page_and_f6_can_be_recorded() {
+        let m = keymap(&[], None);
+        // The row of "next part of the window" takes a new key.
+        let saved = m
+            .record("focus.region.next", &json!({"key": "F7"}))
+            .expect("a key");
+        assert_eq!(saved["kind"], "saved");
+        assert_eq!(saved["keybindings"]["focus.region.next"], "f7");
+        // F6 itself is a key a command can take (a function key needs no modifier); the command that had it loses it.
+        let saved = m
+            .record("global.help", &json!({"key": "F6"}))
+            .expect("a key");
+        assert_eq!(saved["kind"], "saved");
+        assert_eq!(saved["keybindings"]["global.help"], "f6");
+        assert_eq!(saved["keybindings"]["focus.region.next"], "");
+    }
+
+    #[test]
     fn the_two_take_back_choices_are_commands_a_person_can_bind() {
         for id in ["terminal.takeBack", "terminal.takeBackAll"] {
             let shortcut = all_shortcuts().find(|s| s.id == id).expect(id);
@@ -1902,6 +2119,36 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn f6_moves_the_keyboard_between_the_parts_of_the_window_in_every_context() {
+        let m = keymap(&[], None);
+        let typing = Context {
+            typing: true,
+            ..Default::default()
+        };
+        for context in [IN_TERMINAL, typing, Context::default()] {
+            assert_eq!(run(m.resolve(&press("f6"), context)), "focus.region.next");
+            assert_eq!(
+                run(m.resolve(&press("shift-f6"), context)),
+                "focus.region.prev"
+            );
+        }
+        // Settings > Keyboard, and keys.json, can move or clear them.
+        let moved = keymap(&[("focus.region.next", "cmd+shift+j")], None);
+        assert_eq!(moved.resolve(&press("f6"), IN_TERMINAL), None);
+        assert_eq!(
+            run(moved.resolve(&press("cmd-shift-j"), IN_TERMINAL)),
+            "focus.region.next"
+        );
+        let cleared = keymap(&[("focus.region.prev", "")], None);
+        assert_eq!(cleared.resolve(&press("shift-f6"), IN_TERMINAL), None);
+        let file = keymap(&[], Some(json!({"global": {"f7": "focus.region.next"}})));
+        assert_eq!(
+            run(file.resolve(&press("f7"), IN_TERMINAL)),
+            "focus.region.next"
+        );
     }
 
     #[test]

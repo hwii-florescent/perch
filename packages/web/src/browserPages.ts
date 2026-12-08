@@ -8,6 +8,8 @@ export interface PageMeta {
   title: string;
   /** The favicon's address ("" when the page has none). */
   icon: string;
+  /** Its profile (the desktop app): a made profile's id; absent is Default. */
+  profile?: string;
 }
 
 /** A favicon address the UI may load: http(s) or an inline image, never anything else. */
@@ -19,6 +21,8 @@ interface BrowserPagesState {
   /** Record the address, and the title/icon when known. A new address drops the old page's title and icon. */
   remember: (key: string, url: string, title?: string, icon?: string) => void;
   forget: (key: string) => void;
+  /** Put page `key` on `profile` ("" Default). */
+  setProfile: (key: string, profile: string) => void;
 }
 
 const STORAGE_KEY = "perch.browserPages";
@@ -27,7 +31,7 @@ function load(): Record<string, PageMeta> {
   try {
     const parsed: unknown = JSON.parse(readViewerStored(STORAGE_KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed).filter(([, page]) => typeof page?.url === "string" && typeof page?.title === "string" && typeof page?.icon === "string"));
+    return Object.fromEntries(Object.entries(parsed).filter(([, page]) => typeof page?.url === "string" && typeof page?.title === "string" && typeof page?.icon === "string" && (page.profile === undefined || typeof page.profile === "string")));
   } catch {
     return {};
   }
@@ -38,8 +42,14 @@ export const useBrowserPages = create<BrowserPagesState>((set) => ({
   remember: (key, url, title, icon) => set((state) => {
     const old = state.pages[key];
     const same = old?.url === url;
-    const next = { url, title: title ?? (same ? old.title : ""), icon: safeIcon(icon ?? (same ? old.icon : "")) };
+    const next = { ...(old?.profile ? { profile: old.profile } : {}), url, title: title ?? (same ? old.title : ""), icon: safeIcon(icon ?? (same ? old.icon : "")) };
     return old && old.url === next.url && old.title === next.title && old.icon === next.icon ? state : { pages: { ...state.pages, [key]: next } };
+  }),
+  setProfile: (key, profile) => set((state) => {
+    const old = state.pages[key] ?? { url: "", title: "", icon: "" };
+    if ((old.profile ?? "") === profile) return state;
+    const { profile: _was, ...rest } = old;
+    return { pages: { ...state.pages, [key]: profile ? { ...rest, profile } : rest } };
   }),
   forget: (key) => set((state) => {
     if (!(key in state.pages)) return state;

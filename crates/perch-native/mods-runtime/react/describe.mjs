@@ -451,6 +451,24 @@ function encode(style, tokens) {
   return out;
 }
 
+/** The outline `computed` draws, `{ w, offset, color }` in px, or null. `dashed`, `dotted` and `double` are drawn solid. */
+function outlineOf(computed, report) {
+  const v = computed.values;
+  const style = v["outline-style"];
+  if (!style || style === "none" || style === "hidden") return null;
+  const w = length(v["outline-width"]);
+  if (typeof w !== "number" || !(w > 0)) return null;
+  if (/^(dashed|dotted|double)$/.test(style)) report("approximated", "outline-style", style, computed.sources["outline-style"], "drawn solid");
+  else if (!/^(solid|auto)$/.test(style)) return null;
+  const wanted = v["outline-color"];
+  if (wanted?.unreadable) { report("unsupported", "outline-color", wanted.unreadable, computed.sources["outline-color"]); return null; }
+  const color = colorOut(wanted);
+  // A transparent ring shows nothing: none is drawn.
+  if (!color || /^#[0-9a-f]{6}00$/i.test(color.value)) return null;
+  const offset = length(v["outline-offset"]);
+  return { w, offset: typeof offset === "number" ? offset : 0, color };
+}
+
 /** The keys of `variant` that differ from `base` (a removed key resets to the engine default). */
 function diff(base, variant) {
   const out = {};
@@ -492,7 +510,8 @@ function reportDeclarations(computed, report) {
         if (prop === "overflow-wrap" && value !== "normal") report("approximated", prop, value, source, "lines broken by the translator where the box's width is known (`break_anywhere`)");
         break;
       case "outline-style": case "outline-width": case "outline-color":
-        if (v["outline-style"] !== "none" && prop === "outline-style") report("unsupported", "outline", `${length(v["outline-width"])}px ${v["outline-style"]} ${colorOut(v["outline-color"])?.value ?? ""}`.trim(), source, "no outline in the engine (no focus ring)");
+        // Drawn as an overlay box (`outlineOf`); only a style the engine has no look for is left unsupported.
+        if (prop === "outline-style" && !/^(none|hidden|solid|auto|dashed|dotted|double)$/.test(v["outline-style"])) report("unsupported", "outline", `${length(v["outline-width"])}px ${v["outline-style"]}`, source, "only solid outlines are drawn");
         break;
       case "object-fit":
         // Drawn by the picture itself (`img` below).
@@ -584,7 +603,8 @@ function ownOf(element) {
   const events = [];
   if (handled) for (let i = 0; i < EVENT_NAMES.length; i++) if (handled & (1 << i)) events.push(EVENT_NAMES[i]);
   // A form's submit button, and a `<details>`'s summary (a click opens or closes it), take a click handler or not.
-  if (!(handled & EVENT_BIT.onClick) && (submits(element) || (element.tagName === "summary" && element.parentElement?.tagName === "details"))) events.push("click");
+  // ... and so does a link to an http(s) address (the renderer opens it, `link.open`, with the keys held).
+  if (!(handled & EVENT_BIT.onClick) && (submits(element) || (element.tagName === "summary" && element.parentElement?.tagName === "details") || (element.tagName === "a" && typeof props.href === "string" && /^https?:\/\/\S+$/.test(props.href)))) events.push("click");
   // The classes are split only when read (tests and selectors over the description): an element computed alike
   // with another needs no split of its own.
   return { meta: { tag: element.tagName, get classes() { return element.classList; }, attrs }, events };
@@ -594,7 +614,9 @@ function computePart(element, parentComputed, inheritedText, ctx) {
   const where = label(element);
   // What the element's rules match, kept across its computes below (`Cascade.matching`).
   const memo = {};
-  const computed = ctx.cascade.compute(element, parentComputed, new Set(), null, memo);
+  // The element's own focus is the script's (the engine has no focus handle per element): a focused element has its
+  // `:focus` rules, and `:focus-visible` ones unless a press focused it, in its own style, not as a variant.
+  const computed = ctx.cascade.compute(element, parentComputed, element.state?.focus ? new Set(element.state.pointerFocus ? ["focus"] : ["focus", "focus-visible"]) : new Set(), null, memo);
   // Interaction variants: the element's own `hover:`, `focus:`/`focus-visible:` and `active:` styles.
   const variantRules = ctx.cascade.matching(element, "*").filter((rule) => rule.states.subject.size);
   const variants = [];
@@ -687,6 +709,9 @@ function engineStyles(computed, variants, inheritedText, ctx) {
   const ownText = textStyle(computed, wanted, inheritedText);
   const style = encode({ ...base, ...ownText }, tokens);
   const extra = {};
+  // A focus ring (or any outline): drawn by the engine as an overlay box (`gpui.mjs`), its colour from a theme token like a border's.
+  const ring = outlineOf(computed, report);
+  if (ring) extra.outline = { w: ring.w, offset: ring.offset, color: encode({ outline_color: ring.color }, tokens).outline_color };
   /** What each variant draws, to tell `active` from `hover` (below). */
   const drawn = {};
   for (const [key, variant] of variants) {

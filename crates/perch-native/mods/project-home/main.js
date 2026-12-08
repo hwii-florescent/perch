@@ -50,4 +50,4 @@ function props(raw) {
   return { projectId: String(raw.projectId ?? ""), name: String(raw.name ?? raw.projectId ?? "") };
 }
 
-export default screen("project-home", Home, { container: AREA, props });
+export default screen("project-home", Home, { container: AREA, props, keyboard: "in-flow" });

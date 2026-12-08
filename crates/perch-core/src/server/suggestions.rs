@@ -33,6 +33,8 @@ fn clip(text: &str, max: usize) -> String {
 
 /// Tell every client showing this chat that its cards changed.
 pub(super) fn announce(app: &AppState, lead_session_id: &str) {
+    // A bot's waiting tasks are what its row says.
+    attention::broadcast(app);
     let _ = app
         .hub
         .hub_events_tx
@@ -703,6 +705,8 @@ fn outcome_of(results: &[SuggestionResult]) -> (&'static str, String) {
     }
 }
 
+const NO_LEASE: &str = "Take control of this chat before answering a suggestion";
+
 /// `suggestion.act` from a person's chat.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_act(
@@ -712,7 +716,7 @@ pub(super) fn handle_act(
     action: String,
     card_id: String,
     suggestion_id: Option<String>,
-    generation: u64,
+    generation: Option<u64>,
     agent: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -744,23 +748,47 @@ pub(super) fn handle_act(
         let Ok(lead_key) = key_of(&state.app, &session_id, &provider) else {
             return refuse("that chat no longer exists");
         };
-        if !super::crew_actions::holds_input_lease(&state, &lead_key, generation) {
-            return refuse("Take control of this chat before answering a suggestion");
+        let leased = generation.is_some_and(|generation| {
+            super::crew_actions::holds_input_lease(&state, &lead_key, generation)
+        });
+        // Dismissing types nothing: while a bot is stopped, when no view can hold the lease, it needs none.
+        if !leased && action != "dismiss" {
+            return refuse(NO_LEASE);
         }
-        let acted = act(
-            &state.app,
-            &session_id,
-            &action,
-            &card_id,
-            suggestion_id.as_deref(),
-            Chosen {
-                agent,
-                model,
-                effort,
-                worktree,
-            },
-        )
-        .await;
+        let acting = {
+            let (app, session, action) = (state.app.clone(), session_id.clone(), action.clone());
+            async move {
+                let chosen = Chosen {
+                    agent,
+                    model,
+                    effort,
+                    worktree,
+                };
+                act(
+                    &app,
+                    &session,
+                    &action,
+                    &card_id,
+                    suggestion_id.as_deref(),
+                    chosen,
+                )
+                .await
+            }
+        };
+        let acted = if leased {
+            Some(acting.await)
+        } else {
+            let (app, lead) = (state.app.clone(), session_id.clone());
+            let runtime = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || {
+                super::bots::while_stopped(&app, &lead, || runtime.block_on(acting))
+            })
+            .await
+            .unwrap_or(None)
+        };
+        let Some(acted) = acted else {
+            return refuse(NO_LEASE);
+        };
         announce(&state.app, &session_id);
         reply(&acted.outcome, &acted.reason, acted.results);
     });
@@ -1689,12 +1717,12 @@ mod tests {
         // Its repository loses its only branch: no commit to make the job's checkout from, so Start refuses before
         // any sub-session is made or agent launched (no job ever runs in the Project's own folder).
         let nest = run.db.get_project(&bot.project_id).unwrap().unwrap().path;
-        let branch = std::process::Command::new("git")
+        let branch = crate::source_control::git_command()
             .args(["-C", &nest, "symbolic-ref", "--short", "HEAD"])
             .output()
             .unwrap();
         let branch = String::from_utf8(branch.stdout).unwrap();
-        assert!(std::process::Command::new("git")
+        assert!(crate::source_control::git_command()
             .args([
                 "-C",
                 &nest,

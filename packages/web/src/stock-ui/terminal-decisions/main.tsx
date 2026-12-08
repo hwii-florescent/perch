@@ -24,7 +24,8 @@ export interface TerminalDecisionsProps {
   canAct: boolean;
   onAct: (cardId: string, click: SuggestionClick) => Promise<SuggestionOutcome>;
   onClose: () => void;
-  /** The messages held for this session's person and how to answer them (the chat's dialog; the Terminal's has none). */
+  /** The messages held for this session's person, a bot's posts that wait for them, and how to answer them. While its
+   * `state.stopped` a bot's posts are answered and its tasks cancelled without the input lease. */
   inbound?: { state: InboundState; act: (click: InboundClick) => Promise<InboundOutcome>; onOpen: (sessionId: string) => void };
   /** Sends a task to the lead as the person's own message (the chat's Do it here). */
   onSendHere?: (task: string) => Promise<{ ok: boolean; reason?: string }>;
@@ -33,6 +34,7 @@ export interface TerminalDecisionsProps {
 const AGENTS = ["claude", "codex", "pi", "omp"].map((name) => ({ value: name, label: name }));
 const FIELD = "rounded-ui bg-surface-1 px-2 py-1 text-inherit [border:0] [font:inherit]";
 const NO_LEASE = "Another view holds this terminal's input. Take control of the terminal to answer these.";
+const STOPPED = "This bot is stopped. Start it to approve a task or deliver a message.";
 
 /** What the task will run with, as the person would read it. */
 export function optionsLine(item: Pick<SuggestionItem, "agent" | "model" | "effort" | "worktree" | "projectId" | "projectName">): string {
@@ -64,7 +66,7 @@ export function rowsOf(cards: readonly SuggestionCard[]): { card: SuggestionCard
   return cards.flatMap((card) => card.items.filter((item) => item.state === "pending").map((item) => ({ card, item })));
 }
 
-function Details({ card, item, canAct, back, run, here }: { card: SuggestionCard; item: SuggestionItem; canAct: boolean; back: () => void; run: (click: SuggestionClick) => void; here?: () => void }) {
+function Details({ card, item, canAct, canCancel, back, run, here }: { card: SuggestionCard; item: SuggestionItem; canAct: boolean; canCancel: boolean; back: () => void; run: (click: SuggestionClick) => void; here?: () => void }) {
   const efforts = card.efforts ?? {};
   const [agent, setAgent] = useState(item.agent);
   const [model, setModel] = useState(item.model ?? "");
@@ -86,7 +88,7 @@ function Details({ card, item, canAct, back, run, here }: { card: SuggestionCard
     <div className="flex justify-end gap-2">
       <button type="button" data-testid="native-cli-suggestion-back" onClick={back} className={button({ size: "sm" })}>Back</button>
       {here && <button type="button" disabled={!canAct} data-testid="native-cli-suggestion-here" onClick={here} className={button({ size: "sm" })}>Do it here</button>}
-      <button type="button" disabled={!canAct} data-testid="native-cli-suggestion-cancel" onClick={() => run({ action: "dismiss" })} className={button({ size: "sm" })}>Cancel</button>
+      <button type="button" disabled={!canCancel} data-testid="native-cli-suggestion-cancel" onClick={() => run({ action: "dismiss" })} className={button({ size: "sm" })}>Cancel</button>
       <button type="button" disabled={!canAct} data-testid="native-cli-suggestion-approve" onClick={() => run({ action: "start", agent, model: model.trim(), effort: efforts[agent]?.includes(effort) ? effort : "", worktree })} className={button({ size: "sm", variant: "soft" })}>Approve</button>
     </div>
   </div>;
@@ -134,6 +136,46 @@ function Outbox({ posts, canAct, act }: { posts: readonly BotPost[]; canAct: boo
   </section>;
 }
 
+/** What became of a bot's post that needs an answer. */
+export function unsentLine(post: Pick<BotPost, "kind" | "state" | "source" | "senderName">): string {
+  if (post.state === "unresolved") return `Message from ${outboxPlace(post)} may not have reached the bot`;
+  const what = `${post.kind === "report" ? "Report" : "Reply"} to ${outboxPlace(post)}`;
+  return post.state === "failed" ? `${what} not sent` : `${what} may not have been sent`;
+}
+
+/** A bot's replies that were not sent or may not have been, and the messages Perch cannot show reached it: send or
+ * deliver again, or Dismiss. Perch never does either by itself. */
+function Unsent({ posts, canAct, act }: { posts: readonly BotPost[]; canAct: boolean; act: (click: InboundClick) => Promise<InboundOutcome> }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const answer = async (click: InboundClick) => {
+    setBusy(true);
+    setNote("");
+    try {
+      const result = await act(click);
+      if (result.outcome === "refused") setNote(result.reason || "Perch refused");
+    } finally { setBusy(false); }
+  };
+  return <section aria-label="Not sent or not confirmed" className="grid gap-1" data-testid="native-cli-unsent">
+    <h3 className="m-0 text-[0.8rem] font-semibold text-subtext-0">Not sent or not confirmed</h3>
+    <ul className="m-0 grid max-h-[40vh] list-none gap-1 overflow-y-auto p-0">
+      {posts.map((post) => {
+        const again = post.state === "unresolved" ? "deliver_again" as const : "retry_post" as const;
+        return <li key={post.id} className="grid gap-1 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem]" data-testid="native-cli-unsent-post" data-post={post.id} data-state={post.state}>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-subtext-0" title={post.reason} data-testid="native-cli-unsent-line">{unsentLine(post)}</span>
+            <button type="button" disabled={!canAct || busy} data-testid="native-cli-unsent-again" onClick={() => void answer({ action: again, postId: post.id })} className={button({ size: "sm", variant: "soft" })}>{again === "retry_post" ? "Retry" : "Deliver again"}</button>
+            <button type="button" disabled={!canAct || busy} data-testid="native-cli-unsent-dismiss" onClick={() => void answer({ action: "dismiss_post", postId: post.id })} className={button({ size: "sm" })}>Dismiss</button>
+          </div>
+          {post.reason && <span className="text-yellow [overflow-wrap:anywhere]" data-testid="native-cli-unsent-reason">{post.reason}</span>}
+          <p className="m-0 max-h-24 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]" data-testid="native-cli-unsent-text">{post.text}</p>
+        </li>;
+      })}
+    </ul>
+    {note && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-unsent-note">{note}</div>}
+  </section>;
+}
+
 /** The held messages' section: each with its sender, text, Open, Deliver and Discard, and both for all when several wait.
  * The core decides and says why it refused. */
 function Held({ held, canAct, act, onOpen }: { held: readonly HeldMessage[]; canAct: boolean; act: (click: InboundClick) => Promise<InboundOutcome>; onOpen: (sessionId: string) => void }) {
@@ -178,10 +220,15 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
   const open = rows.find((row) => row.item.id === selected);
   const held = inbound?.state.held ?? [];
   const outbox = (inbound?.state.posts ?? []).filter((post) => post.state === "held");
-  const count = rows.length + held.length + outbox.length;
+  // The core's count (`bots_waiting`): not the note to a refused sender.
+  const unsent = (inbound?.state.posts ?? []).filter((post) => post.kind !== "refusal" && ["failed", "unconfirmed", "unresolved"].includes(post.state));
+  const count = rows.length + held.length + outbox.length + unsent.length;
   // Nothing waits any more: the dialog has nothing left to say.
   useEffect(() => { if (!count) onClose(); }, [count, onClose]);
+  const stopped = inbound?.state.stopped === true;
+  const canAnswer = canAct || stopped;
   const off = !canAct || busy;
+  const offCancel = !canAnswer || busy;
   const say = (key: string, result: SuggestionOutcome) => {
     const ok = result.outcome === "started" || result.outcome === "dismissed" || result.outcome === "handed";
     setNotes((all) => ({ ...all, [key]: ok ? "" : result.reason || (result.outcome === "partial" ? "Some tasks were not started" : "Perch refused") }));
@@ -214,10 +261,10 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
     } finally { setBusy(false); }
   };
   return <Dialog title={open ? "Pending decision" : `Pending decisions (${count})`} onClose={onClose} testId="terminal-decisions">
-    {!canAct && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-suggestion-lease">{NO_LEASE}</div>}
+    {!canAct && (!stopped || rows.length + held.length > 0) && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-suggestion-lease">{stopped ? STOPPED : NO_LEASE}</div>}
     {open ? <>
       {notes[open.item.id] && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-suggestion-note">{notes[open.item.id]}</div>}
-      <Details key={open.item.id} card={open.card} item={open.item} canAct={!off} back={() => setSelected(null)} run={(click) => void act(open.item.id, open.card.id, { ...click, suggestionId: open.item.id })}
+      <Details key={open.item.id} card={open.card} item={open.item} canAct={!off} canCancel={!offCancel} back={() => setSelected(null)} run={(click) => void act(open.item.id, open.card.id, { ...click, suggestionId: open.item.id })}
         here={onSendHere ? () => void here(open.card.id, open.item) : undefined} />
     </> : <>
       {rows.length > 0 && <>
@@ -236,16 +283,17 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
               : <span className="truncate text-subtext-0" data-testid="native-cli-suggestion-options">{optionsLine(item)}</span>}
           </button>
           <button type="button" disabled={off} data-testid="native-cli-suggestion-approve" onClick={() => void act(item.id, card.id, { action: "start", suggestionId: item.id })} className={button({ size: "sm", variant: "soft" })}>Approve</button>
-          <button type="button" disabled={off} data-testid="native-cli-suggestion-cancel" onClick={() => void act(item.id, card.id, { action: "dismiss", suggestionId: item.id })} className={button({ size: "sm" })}>Cancel</button>
+          <button type="button" disabled={offCancel} data-testid="native-cli-suggestion-cancel" onClick={() => void act(item.id, card.id, { action: "dismiss", suggestionId: item.id })} className={button({ size: "sm" })}>Cancel</button>
         </li>)}
       </ul>
       {notes.all && <div className="text-[0.8rem] text-yellow" role="status" data-testid="native-cli-suggestion-note">{notes.all}</div>}
       <div className="flex justify-end gap-2">
-        <button type="button" disabled={off} data-testid="native-cli-suggestion-cancel-all" onClick={() => void all({ action: "dismiss" })} className={button({ size: "sm" })}>Cancel all</button>
+        <button type="button" disabled={offCancel} data-testid="native-cli-suggestion-cancel-all" onClick={() => void all({ action: "dismiss" })} className={button({ size: "sm" })}>Cancel all</button>
         <button type="button" disabled={off} data-testid="native-cli-suggestion-approve-all" onClick={() => void all({ action: "start_all" })} className={button({ size: "sm", variant: "soft" })}>Approve all</button>
       </div>
       </>}
-      {inbound && outbox.length > 0 && <Outbox posts={outbox} canAct={canAct} act={inbound.act} />}
+      {inbound && outbox.length > 0 && <Outbox posts={outbox} canAct={canAnswer} act={inbound.act} />}
+      {inbound && unsent.length > 0 && <Unsent posts={unsent} canAct={canAnswer} act={inbound.act} />}
       {inbound && held.length > 0 && <Held held={held} canAct={canAct} act={inbound.act} onOpen={inbound.onOpen} />}
     </>}
   </Dialog>;

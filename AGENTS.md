@@ -59,9 +59,10 @@ banner before prompting. Do not install absent OpenCode to satisfy tests.
 
 ## Working as an agent
 
-- Sub-sessions start with `perch spawn`, not a harness's own subagent tool. Pick the model by the
-  work: Haiku for scouting and read-only search, Sonnet for contained fixes, small UI changes and
-  mechanical work, Opus for audits, planning, open designs and bugs whose cause spans modules.
+- Sub-sessions start with `perch spawn`, not a harness's own subagent tool. Use Sonnet by
+  default, Haiku for scouting and read-only search. A really complicated task (an open design, a bug
+  whose cause spans modules) is planned first by an Opus session with ak-plan, then built by a Sonnet
+  session with ak-cook.
   The owner caps running sub-sessions at 8 (Settings > Sub-sessions).
 - After the lead has reviewed changes (commits read, checks green), rebuild and relaunch the installed
   `/Applications/perch.app` without asking ([NATIVE](docs/NATIVE.md#the-installed-app)), and say so in

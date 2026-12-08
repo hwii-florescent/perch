@@ -14,4 +14,5 @@ const BODY = { display: "flex", flexDirection: "column", width: "100%", height: 
 export default screen("browser", Browser, {
   container: BODY,
   props: (raw) => ({ workspaceId: typeof raw.workspaceId === "string" ? raw.workspaceId : "" }),
+  keyboard: "in-flow",
 });

@@ -82,7 +82,12 @@ export function applyStyle(el, style) {
   return el;
 }
 
-const point = (event) => ({ clientX: event?.position?.x ?? 0, clientY: event?.position?.y ?? 0 });
+const point = (event) => ({ clientX: event?.position?.x ?? 0, clientY: event?.position?.y ?? 0, ...held(event) });
+/** The keys held during a press or click, as a browser's `metaKey`/`ctrlKey`/`shiftKey`/`altKey` (⌘-click, ⇧-click). */
+const held = (event) => {
+  const m = event?.modifiers ?? {};
+  return { metaKey: !!m.platform, ctrlKey: !!m.control, shiftKey: !!m.shift, altKey: !!m.alt };
+};
 
 /** Nodes inside one that takes pointer events: a press on one is that node's, as the page's event target. */
 const UNDER_POINTER = new WeakSet();
@@ -217,7 +222,7 @@ let retain = null;
 
 /** Everything around a node its elements are built from, besides the node (and its subtree) itself. */
 const retainKey = (node, unseen, color, text, rowItem, hoverIcon, snapped) =>
-  `${+unseen}|${color}|${text.text_size}|${text.line_height}|${text.whitespace}|${text.text_ellipsis}|${+rowItem}|${hoverIcon ? `${hoverIcon.group}|${hoverIcon.color}` : ""}|${+UNDER_POINTER.has(node)}|${+IN_SCROLL.has(node)}|${+IN_DROP.has(node)}|${snapped.get(node)?.flex_basis ?? ""}`;
+  `${+unseen}|${color}|${text.text_size}|${text.line_height}|${text.whitespace}|${text.text_ellipsis}|${+rowItem}|${hoverIcon ? `${hoverIcon.group}|${hoverIcon.color}` : ""}|${+UNDER_POINTER.has(node)}|${+IN_SCROLL.has(node)}|${+IN_DROP.has(node)}|${snapped.get(node)?.flex_basis ?? ""}|${node.outline ? `${node.outline.w}|${node.outline.offset}|${node.outline.color}` : ""}`;
 
 /** The largest subtree (in nodes) kept whole. A kept subtree's elements get new ids in the copy (`kit.reuse`), which the
  * script does not learn, so a node under one cannot be kept on its own in the next build: a larger node is built on its
@@ -283,9 +288,35 @@ export function toGpui(node, kit, handle, files, overlay = false, unseen = false
       return kept;
     }
   }
-  const built = buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowItem, snapped, hoverIcon);
+  const built = withRing(buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowItem, snapped, hoverIcon), node, kit, files, snapped);
   if (key !== null) retain.next.set(node, { id: built.__id, key });
   return built;
+}
+
+/** `el` with the node's outline (a focus ring) drawn over it: one more child, absolutely placed outside the box by the
+ * outline's offset and width (a ring of -2px and 2px lies inside the box, as the web's does), a border of that width,
+ * rounded as the box is plus the distance it sits out. No listeners, so it takes no press. While tests probe it is named
+ * `~focus-ring:<data-testid or id>` (the `~` keeps it out of the named elements the parity gate counts), which says which
+ * element has it. */
+// ponytail: the ring is a child of its node, so a node that clips (`overflow`) clips the part of its own ring over its border
+// or outside it, as an ancestor would; a raster image, and an inline element merged into its line's text, draw no ring; and
+// the ring keeps the colour, radius and offset of the description it was made in, not a hover's. A ring on a box that
+// clips, an image or a hover-restyled control is the upgrade (the ring on an outer wrapper box, per-variant outlines).
+function withRing(el, node, kit, files, snapped) {
+  const o = node.outline;
+  if (!o || (node.kind === "image" && !node.markup)) return el;
+  const out = o.offset + o.w;
+  // An absolute box is placed from its parent's padding box (CSS's and Taffy's), the outline from its border box.
+  const borders = { ...node.style, ...snapped.get(node) };
+  const inset = (side) => (-out - (typeof borders[`border_${side}`] === "number" ? borders[`border_${side}`] : 0)) || 0;
+  const style = { position: "absolute", top: inset("t"), right: inset("r"), bottom: inset("b"), left: inset("l"), border_t: o.w, border_r: o.w, border_b: o.w, border_l: o.w, border_color: o.color };
+  for (const key of ["rounded", "rounded_tl", "rounded_tr", "rounded_br", "rounded_bl"]) {
+    const r = node.style[key];
+    if (typeof r === "number") style[key] = Math.max(0, r + out);
+  }
+  let ring = applyStyle(kit.div(), style);
+  if (files.probing?.()) ring = ring.id(`~focus-ring:${node.meta?.attrs?.["data-testid"] ?? node.id}`);
+  return el.child(ring);
 }
 
 function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowItem, snapped, hoverIcon) {
@@ -413,6 +444,8 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
   if (node.kind === "input" && !node.disabled) {
     el = el.on_mouse_down("left", (event, cx) => {
       if (event.bounds) handle.setBounds(node.id, event.bounds);
+      // A press, so a box it focuses shows no ring (a field keeps its look, as in a browser).
+      if (handle.document) handle.document.lastInput = "pointer";
       handle.focus(node.id);
       cx.notify();
     });
@@ -449,7 +482,7 @@ function buildGpui(node, kit, handle, files, overlay, unseen, color, text, rowIt
       cx.notify();
     });
     el = el.on_click((event, cx) => {
-      handle.dispatch(node.id, event.click_count === 2 && events.has("double_click") ? "dblclick" : "click", { detail: event.click_count, button: 0 });
+      handle.dispatch(node.id, event.click_count === 2 && events.has("double_click") ? "dblclick" : "click", { detail: event.click_count, button: 0, ...held(event) });
       cx.notify();
     });
   }
@@ -895,23 +928,29 @@ let breakMemo = { measure: null };
  * A box placed absolutely with no width is as wide as its content (CSS's shrink-to-fit), and a browser sizes a row
  * in it from its items' content even when they grow from a zero or percentage basis (`flex-1`); GPUI sizes it from
  * that basis, so such an item keeps its content size as its basis there. The row then has exactly its items' room,
- * and the item gets the same width either way. ponytail: a row clamped narrower (a `max-width`) shrinks every item
+ * and the item gets the same width either way. A box in a column that does not stretch it (`items-end`, `self-start`)
+ * is as wide as its content too when it has no width of its own; that holds for that box alone, not for what it holds
+ * (a box inside it may be stretched wider by a sibling). A row that wraps breaks by the room it has, so it and what is
+ * in it keep their bases. ponytail: a row clamped narrower (a `max-width`) shrinks every item
  * by its basis, where CSS would take the room from the growing item first.
  */
 export function shrinkWrapBases(roots, overrides) {
-  const walk = (node, wraps) => {
+  const walk = (node, wraps, parent) => {
     if (!node || node.kind === "text" || !drawn(node)) return;
     const s = node.style;
-    const own = s.position === "absolute" ? s.w === undefined && (s.left === undefined || s.right === undefined) : wraps && typeof s.w !== "number";
+    const unstretched = parent?.style.display === "flex" && isColumn(parent) && (s.w === undefined || s.w === "auto") && !s.min_w && (s.self && s.self !== "auto" ? s.self : parent.style.items ?? "stretch") !== "stretch";
+    const wrapping = isRow(node) && (s.flex_wrap ?? "nowrap") !== "nowrap";
+    const chained = s.position === "absolute" ? s.w === undefined && (s.left === undefined || s.right === undefined) : !wrapping && wraps && typeof s.w !== "number";
+    const own = chained || (!wrapping && unstretched && s.position !== "absolute");
     if (own && isRow(node)) {
       for (const kid of node.children ?? []) {
         const basis = kid.kind === "text" ? undefined : kid.style.flex_basis;
         if (kid.kind !== "text" && kid.style.flex_grow > 0 && (basis === 0 || (typeof basis === "string" && basis.endsWith("%")))) overrides.set(kid, { ...overrides.get(kid), flex_basis: "auto" });
       }
     }
-    for (const kid of node.children ?? []) walk(kid, own);
+    for (const kid of node.children ?? []) walk(kid, chained, node);
   };
-  for (const root of roots) walk(root, false);
+  for (const root of roots) walk(root, false, null);
 }
 
 // ---- scrollbars ----------------------------------------------------------------------------------------------

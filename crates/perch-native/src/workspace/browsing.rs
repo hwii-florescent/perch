@@ -7,31 +7,49 @@
 //! `drawer\n<id>`. The pages are made the first time one is wanted, with the window's WebKit factory (or, in tests,
 //! the pages given to [`Workspace::with_browser_pages`]); none exist, and WebKit never starts, until then.
 
+use super::browser_notes::DesignInput;
 use super::*;
 use crate::browser::address::{browser_address, HistoryEntry};
+use crate::browser::design::Pointer;
 use crate::browser::slot::{self, Look, Shared};
-use crate::browser::{drawer_key, Action, Browsers, KeyResult, PageEvent};
+use crate::browser::{drawer_key, Action, Browsers, Frame, KeyResult, PageEvent};
 
 /// The window's side of its browser pages.
 #[derive(Default)]
 pub(super) struct Browsing {
-    pages: Option<Shared>,
+    pub(super) pages: Option<Shared>,
     /// Pages given before the window had any (tests: no WebKit headless).
     given: Option<Browsers>,
     /// Where the pages are kept between launches.
     file: Option<std::path::PathBuf>,
     /// What the key monitor resolves a press with: the window's keymap, leader and resize state, as of the last draw.
     keys: Rc<RefCell<Option<(Keymap, bool, bool)>>>,
+    /// The pages picking in Design mode and where they are, as of the last draw: the monitor takes the mouse over them.
+    picking: Rc<RefCell<Vec<(String, Frame)>>>,
     #[cfg(target_os = "macos")]
     monitor: Option<crate::browser::keys::Monitor>,
     /// The event pump, the poll and the key pump.
-    tasks: Vec<Task<()>>,
+    pub(super) tasks: Vec<Task<()>>,
     /// The suggestion request waiting out its pause.
     suggest: Option<Task<()>>,
     /// Per page: the history last asked for, and the `url\ntitle` and URL last recorded.
     asked: HashMap<String, String>,
     recorded: HashMap<String, (String, String)>,
     blanks: u64,
+    /// Tabs opened before the window had pages, with their address: their pages are made with the pages, before the
+    /// frame that draws them (a link clicked in a terminal has no window to make the pages with).
+    unmade: Vec<(String, String)>,
+    /// The pages last told to the core (`browser.pages`), so an unchanged set is not sent again.
+    reported: Option<Vec<perch_core::protocol::BrowserPageReport>>,
+    /// The pages agents showed in their chats (`visual_tabs`), made once one's tab is open, and the titles they were
+    /// opened with; the core their pages are read from, as of the last frame.
+    pub(super) visuals: Rc<RefCell<Option<crate::browser::visual::Visuals>>>,
+    pub(super) visual_titles: HashMap<String, String>,
+    /// The titles of visual tabs kept from an earlier run, which their cards show until Open.
+    pub(super) kept_visual_titles: HashMap<String, String>,
+    pub(super) visual_core: std::sync::Arc<std::sync::Mutex<Option<Core>>>,
+    /// The window is the key one (of the app in front): only then does a popup come forward (`browser_everyday.rs`).
+    pub(super) window_active: bool,
 }
 
 /// What follows a browser tab id's workspace (`fileTabKey`'s kind marker).
@@ -80,10 +98,16 @@ impl Workspace {
             Some(given) => given,
             None => self.webkit_pages(window, cx)?,
         };
-        let made = match file {
+        let mut made = match file {
             Some(file) => made.kept_in(file),
             None => made,
         };
+        for (id, url) in self.browsing.unmade.drain(..) {
+            made.ensure(&id, &url);
+            if !url.is_empty() {
+                made.focus(&id);
+            }
+        }
         let pages: Shared = Rc::new(RefCell::new(made));
         slot::attach(window.window_handle().window_id(), pages.clone());
         // The web polls each shown page once a second for where it is.
@@ -94,6 +118,7 @@ impl Workspace {
                 let polled = this.update(cx, |this, _| {
                     if let Some(pages) = &this.browsing.pages {
                         pages.borrow_mut().poll();
+                        pages.borrow_mut().poll_downloads();
                     }
                 });
                 if polled.is_err() {
@@ -137,9 +162,26 @@ impl Workspace {
     /// A page's answer: where it is now, or its still picture. A web page's address and title go into the core's
     /// history once per change, a new address counting as a visit (the web's `recordPage`).
     pub fn page_event(&mut self, key: &str, event: PageEvent, cx: &mut Context<Self>) {
+        if let PageEvent::Answer { request, result } = event {
+            if let Some(pages) = &self.browsing.pages {
+                let mut pages = pages.borrow_mut();
+                pages.keep_keyboard_out();
+                pages.agent_answered(key, &request, &result);
+            }
+            if request.starts_with(crate::browser::design::REQUEST) {
+                self.design_answered(key, &request, result, cx);
+                return;
+            }
+            let frame = crate::client::browser_result_frame(&request, result);
+            self.send_to_core(frame, cx);
+            return;
+        }
         let Some(pages) = self.browsing.pages.clone() else {
             return;
         };
+        if self.popup_event(key, &event, cx) {
+            return;
+        }
         let location = matches!(event, PageEvent::Location { .. });
         pages.borrow_mut().on_event(key, event);
         if location {
@@ -157,6 +199,8 @@ impl Workspace {
                     );
                 }
             }
+            // No frame tells the core of a page that moved while nothing draws the window.
+            self.report_pages(&pages, cx);
         }
         cx.notify();
     }
@@ -164,9 +208,12 @@ impl Workspace {
     /// Before the window draws: the pages exist once a browser tab or the drawer's page is wanted, the frame
     /// starts, the key monitor follows whether any page is alive.
     pub(super) fn browser_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self
-            .every_tabs()
-            .any(|tabs| tabs.strip().iter().any(|id| is_browser_tab(id)))
+        // A page an agent showed has its own view, but the key and mouse monitor are the pages'.
+        let visual = self.visual_frame(window, cx);
+        let wanted = visual
+            || self
+                .every_tabs()
+                .any(|tabs| tabs.strip().iter().any(|id| is_browser_tab(id)))
             || self.chrome.tools() == Some(shell::Tools::Browser);
         if !wanted && self.browsing.pages.is_none() {
             return;
@@ -174,14 +221,173 @@ impl Workspace {
         let Some(pages) = self.pages_in(window, cx) else {
             return;
         };
+        self.keep_agent_pages(cx);
+        pages.borrow_mut().keep_keyboard_out();
         pages.borrow_mut().begin_frame();
+        pages.borrow_mut().prefs.inspectable = self.web_inspector(cx);
+        pages.borrow_mut().set_profiles(self.browser_profiles(cx));
+        pages.borrow_mut().window_active(window.is_window_active());
+        self.report_pages(&pages, cx);
         *self.browsing.keys.borrow_mut() = Some((
             self.keymap(cx),
             self.leader.is_some(),
             self.resizing.is_some(),
         ));
+        *self.browsing.picking.borrow_mut() = if self.page_cover() {
+            Vec::new()
+        } else {
+            pages.borrow().picking_frames()
+        };
         #[cfg(target_os = "macos")]
-        self.follow_monitor(pages.borrow().live_views() > 0, window, cx);
+        self.follow_monitor(
+            pages.borrow().live_views() > 0 || self.visual_views() > 0,
+            window,
+            cx,
+        );
+    }
+
+    /// The window's pages exist once an agent opened one: no frame is drawn while other windows cover this one, and an
+    /// agent's page waits for none.
+    pub fn agent_pages_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.consent.opened.is_empty() && self.pages_in(window, cx).is_some() {
+            self.keep_agent_pages(cx);
+        }
+    }
+
+    /// Every page an agent opened whose tab is in a strip is live, seen or not (`Browsers::background`), and one whose tab
+    /// left the strips (closed in another window, or by the agent) is ended: nobody could find it any more. So a page
+    /// runs only while it has a tab.
+    pub(super) fn keep_agent_pages(&mut self, cx: &mut Context<Self>) {
+        let Some(pages) = self.browsing.pages.clone() else {
+            return;
+        };
+        let mut changed = false;
+        let mut gone = Vec::new();
+        for (key, (session, url)) in &self.consent.opened {
+            let mut pages = pages.borrow_mut();
+            if self.every_tabs().any(|tabs| tabs.contains(key)) {
+                // Its first load needs the Allow still: a Stop may have come since the window said it would make it.
+                let may = || self.consent.permits(Some(session), "open", "", Some(url));
+                if !pages.has(key) && may().is_err() {
+                    gone.push(key.clone());
+                    continue;
+                }
+                pages.ensure(key, url);
+                changed |= pages.background(key);
+            } else if pages.in_background(key) {
+                gone.push(key.clone());
+            }
+        }
+        for key in gone {
+            pages.borrow_mut().close(&key);
+            self.consent.opened.remove(&key);
+            changed = true;
+        }
+        if changed {
+            self.report_pages(&pages, cx);
+        }
+    }
+
+    /// Tells the core the window's pages when they changed (`browser.pages`): which an agent may read, and which are
+    /// on screen. What the last frame drew decides, so a change is told one frame late.
+    fn report_pages(&mut self, pages: &Shared, cx: &mut Context<Self>) {
+        let tabs: Vec<String> = self
+            .every_tabs()
+            .flat_map(|tabs| tabs.strip())
+            .filter(|id| is_browser_tab(id))
+            .map(|id| id.to_string())
+            .collect();
+        let report = pages.borrow().report(&tabs);
+        if self.browsing.reported.as_ref() == Some(&report) {
+            return;
+        }
+        let frame = crate::client::browser_pages_frame(&report);
+        self.browsing.reported = Some(report);
+        self.sidebar.read(cx).send(Command::BrowserPages(frame));
+    }
+
+    /// An agent's command for one of this window's pages (`browser.command`): run on the page's live view, never
+    /// making one; a refusal is answered at once, a result when the page gives it ([`Self::page_event`]).
+    pub fn on_browser_command(
+        &mut self,
+        message: &perch_core::protocol::ServerMessage,
+        cx: &mut Context<Self>,
+    ) {
+        let perch_core::protocol::ServerMessage::BrowserCommand {
+            request_id,
+            key,
+            verb,
+            args,
+            session_id,
+            ..
+        } = message
+        else {
+            return self.on_agent_consent(message, cx);
+        };
+        // Stopped here (this window's Stop, or the session's grants gone) after the core sent it: nothing runs.
+        let stopped = session_id
+            .as_ref()
+            .is_some_and(|session| self.consent.stopped.contains(session));
+        // An agent closes a page it opened: the core then takes its tab out, and the page ends with it.
+        if verb == "close" {
+            let opener = self.consent.opened.get(key).map(|(session, _)| session);
+            let using = (self.browsing.pages.as_ref()).is_some_and(|p| p.borrow().in_use(key));
+            let answer = match () {
+                _ if stopped => Err("stopped"),
+                _ if opener.is_none() || opener != session_id.as_ref() => Err("no_page"),
+                _ if using => Err("person_is_using_page"),
+                _ => Ok(Value::Null),
+            };
+            let answer = answer.map_err(String::from);
+            self.send_to_core(crate::client::browser_result_frame(request_id, answer), cx);
+            return;
+        }
+        // A run of a Project the person allowed its local pages.
+        if let (Some(session), Some((workspace, _))) = (session_id, key.split_once('\n')) {
+            let home = self.browsing.pages.as_ref();
+            let home = home.and_then(|pages| pages.borrow().workspace_of(key));
+            let home = home.unwrap_or_else(|| workspace.to_string());
+            self.admit(session, &home, cx);
+        }
+        // This window's own say, whatever the core says: what the person allowed in it, for the page as it shows it.
+        let permitted = self.browsing.pages.as_ref().map(|pages| {
+            let pages = pages.borrow();
+            let url = pages.url(key);
+            let (back, forward) = pages.history(key);
+            let destination = match verb.as_str() {
+                "goto" => args["call"]["url"].as_str().map(str::to_string),
+                "back" => back,
+                "forward" => forward,
+                _ => None,
+            };
+            self.consent
+                .permits(session_id.as_deref(), verb, &url, destination.as_deref())
+                .map(|()| url)
+        });
+        let now = match (&self.browsing.pages, permitted) {
+            _ if stopped => Err("stopped".to_string()),
+            (Some(pages), Some(Ok(url))) => {
+                let ran = pages
+                    .borrow_mut()
+                    .agent_command(key, request_id, verb, args)
+                    .map_err(String::from);
+                if ran.is_ok() && verb == "upload" {
+                    if let Some(session) = session_id {
+                        self.consent.uploaded(session, &url);
+                    }
+                }
+                ran
+            }
+            (Some(_), Some(Err(code))) => Err(code.to_string()),
+            _ => Err("no_page".into()),
+        };
+        // A refusal is answered at once; the rest when the page answers.
+        if let Err(code) = now {
+            self.send_to_core(
+                crate::client::browser_result_frame(request_id, Err(code)),
+                cx,
+            );
+        }
     }
 
     /// While a page is alive, a key monitor takes the window's own shortcuts from it (AppKit gives a page every
@@ -204,10 +410,34 @@ impl Workspace {
         };
         let parent = handle.ns_view.as_ptr() as *mut objc2::runtime::AnyObject;
         let (taken, mut heard) = futures::channel::mpsc::unbounded::<Keystroke>();
+        let (said, mut told) = futures::channel::mpsc::unbounded::<(String, DesignInput)>();
+        let (kept, mut page_keys) = futures::channel::mpsc::unbounded();
         let keys = self.browsing.keys.clone();
-        let take = Rc::new(move |keystroke: &Keystroke| {
+        let (picking, design_keys) = (self.browsing.picking.clone(), said.clone());
+        let take = Rc::new(move |keystroke: &Keystroke, (x, y): (f64, f64)| {
+            // While the page with the keyboard picks, its picking keys are the picker's and no other key reaches it.
+            // Another page's keys are its own.
+            let picker = picking
+                .borrow()
+                .iter()
+                .find(|(_, frame)| holds(frame, x, y))
+                .map(|(key, _)| key.clone());
+            if let Some(page) = &picker {
+                let m = &keystroke.modifiers;
+                let plain = !(m.control || m.alt || m.platform || m.function);
+                let name = match keystroke.key.as_str() {
+                    "escape" if plain && !m.shift => Some("escape"),
+                    "tab" if plain => Some(if m.shift { "shift-tab" } else { "tab" }),
+                    "enter" if plain && !m.shift => Some("enter"),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    let _ = design_keys.unbounded_send((page.clone(), DesignInput::Key(name)));
+                    return true;
+                }
+            }
             let Some((keymap, leader, resize)) = &*keys.borrow() else {
-                return false;
+                return picker.is_some();
             };
             let context = KeyContext {
                 in_terminal: false,
@@ -216,15 +446,88 @@ impl Workspace {
                 resize: *resize,
             };
             let hit = keymap.resolve(keystroke, context);
+            // The app's zoom keys zoom the page, and Find in the terminal's key finds in it.
+            if !*leader {
+                let name = |hit: &Option<Hit>| match hit {
+                    Some(Hit::Run { name, .. }) => Some(name.clone()),
+                    Some(_) => Some(String::new()),
+                    None => None,
+                };
+                let terminal = keymap.resolve(
+                    keystroke,
+                    KeyContext {
+                        in_terminal: true,
+                        ..context
+                    },
+                );
+                let page_key = crate::browser::everyday::page_key(
+                    name(&hit).as_deref(),
+                    name(&terminal).as_deref(),
+                );
+                if let Some(page_key) = page_key {
+                    let _ = kept.unbounded_send(page_key);
+                    return true;
+                }
+            }
             let take = crate::browser::keys::window_takes(hit.as_ref(), &keystroke.key);
             if take {
                 let _ = taken.unbounded_send(keystroke.clone());
             }
-            take
+            take || picker.is_some()
+        });
+        let (picking, visuals) = (self.browsing.picking.clone(), self.browsing.visuals.clone());
+        let pointer = Rc::new(move |mouse: crate::browser::keys::Mouse, x: f64, y: f64| {
+            // A press in a shown page lets it open a link for a few seconds (`visual_tabs`).
+            if mouse == crate::browser::keys::Mouse::Press {
+                if let Ok(mut visuals) = visuals.try_borrow_mut() {
+                    if let Some(visuals) = visuals.as_mut() {
+                        visuals.press(x, y);
+                    }
+                }
+            }
+            let over = picking
+                .borrow()
+                .iter()
+                .find(|(_, frame)| holds(frame, x, y))
+                .map(|(key, _)| key.clone());
+            let Some(key) = over else {
+                return false;
+            };
+            let input = match mouse {
+                crate::browser::keys::Mouse::Move => Some(Pointer::Move(x, y)),
+                crate::browser::keys::Mouse::Press => Some(Pointer::Press(x, y)),
+                crate::browser::keys::Mouse::Other => None,
+            };
+            if let Some(input) = input {
+                let _ = said.unbounded_send((key, DesignInput::Pointer(input)));
+            }
+            true
         });
         // SAFETY: `parent` is this window's GPUI view, which outlives the monitor (dropped with the workspace or
         // the last page); main thread.
-        self.browsing.monitor = Some(unsafe { crate::browser::keys::install(parent, take) });
+        self.browsing.monitor =
+            Some(unsafe { crate::browser::keys::install(parent, take, pointer) });
+        self.browsing
+            .tasks
+            .push(cx.spawn_in(window, async move |this, cx| {
+                use futures::StreamExt;
+                while let Some((key, input)) = told.next().await {
+                    if this
+                        .update(cx, |this, cx| this.design_input(&key, input, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        self.browsing.tasks.push(cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(key) = page_keys.next().await {
+                if this.update(cx, |this, cx| this.page_key(key, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
         self.browsing
             .tasks
             .push(cx.spawn_in(window, async move |this, cx| {
@@ -245,7 +548,7 @@ impl Workspace {
     /// Whether anything floats over the pages: then each shows its still picture instead (a native view would draw
     /// over any GPUI menu) and gives the window back the keyboard it had (`Page::hide`), until uncovered. A Run
     /// question counts: it must be seen whole, and its Cancel must get the keys.
-    fn page_cover(&self) -> bool {
+    pub(super) fn page_cover(&self) -> bool {
         self.peek.is_some()
             || !self.run_asks.is_empty()
             || self.screens.floating.iter().any(|open| open.id != "toast")
@@ -286,10 +589,17 @@ impl Workspace {
         if let Some(drawer) = self.drawer_page(&pages, cx) {
             keys.push(drawer);
         }
+        for key in &keys {
+            if pages.designing(key) && self.notes_workspace(key, cx).is_some() {
+                let props = self.notes_props(key, pages.design_picking(key), cx);
+                wanted.push(("browser-notes", format!("browser-notes#{key}"), props));
+            }
+        }
         let toolbars = keys.into_iter().map(|key| {
+            let design = self.design_prop(&key, pages.designing(&key), cx);
             let meta = pages.meta(&key);
             let rows = pages.rows(&key);
-            let props = json!({
+            let mut props = json!({
                 "key": key,
                 "native": true,
                 "started": !meta.url.is_empty(),
@@ -297,7 +607,14 @@ impl Workspace {
                 "value": pages.address(&key).map(|a| a.draft.clone()).unwrap_or_default(),
                 "rows": rows,
                 "picked": pages.picked(&key).map_or(-1, |i| i as i64),
+                "design": design,
             });
+            // A failed load, Find, the page's zoom and the downloads shelf (`browser/everyday.rs`).
+            if let (Value::Object(props), Value::Object(more)) =
+                (&mut props, pages.everyday_props(&key))
+            {
+                props.extend(more);
+            }
             ("browser-toolbar", format!("browser-toolbar#{key}"), props)
         });
         wanted.extend(toolbars);
@@ -348,7 +665,7 @@ impl Workspace {
     }
 
     /// The drawer's page for the workspace shown, while the drawer shows Browser.
-    fn drawer_page(&self, pages: &Browsers, cx: &App) -> Option<String> {
+    pub(super) fn drawer_page(&self, pages: &Browsers, cx: &App) -> Option<String> {
         if self.chrome.tools() != Some(shell::Tools::Browser) {
             return None;
         }
@@ -370,7 +687,24 @@ impl Workspace {
                 .unwrap_or_else(|| b.drawer_open(&workspace));
             drawer_key(&id)
         };
-        Some(self.page_with_toolbar(&pages, &key, cx))
+        // The agent bar sits above the page in the flow, as on a tab's page.
+        let url = pages.borrow().meta(&key).url;
+        let tokens = self.tokens(cx);
+        let bar = self.agent_bar_view(&key, &workspace, &url, &tokens, cx);
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.page_with_toolbar(&pages, &key, cx)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn look(&self, cx: &App) -> Look {
@@ -387,6 +721,12 @@ impl Workspace {
             .map(Into::into)
     }
 
+    fn tray(&self, key: &str) -> Option<gpui::AnyView> {
+        self.screens
+            .inflow(&format!("browser-notes#{key}"))
+            .map(Into::into)
+    }
+
     fn page_with_toolbar(&self, pages: &Shared, key: &str, cx: &App) -> AnyElement {
         slot::page_with_toolbar(
             pages,
@@ -394,6 +734,7 @@ impl Workspace {
             self.page_cover(),
             self.look(cx),
             self.toolbar(key),
+            self.tray(key),
         )
     }
 
@@ -412,12 +753,18 @@ impl Workspace {
             .filter_map(|(_, key, _)| key.strip_prefix("browser-toolbar#"))
             .filter_map(|page| Some((page.to_string(), self.toolbar(page)?)))
             .collect();
+        let trays = wanted
+            .iter()
+            .filter_map(|(_, key, _)| key.strip_prefix("browser-notes#"))
+            .filter_map(|page| Some((page.to_string(), self.tray(page)?)))
+            .collect();
         slot::set_frame(
             window.window_handle().window_id(),
             slot::FrameLook {
                 cover: self.page_cover(),
                 look: self.look(cx),
                 toolbars,
+                trays,
             },
         );
     }
@@ -476,6 +823,11 @@ impl Workspace {
         }
         let pages = self.browsing.pages.clone()?;
         let target = id.to_string();
+        let url = pages.borrow().meta(id).url;
+        let tokens = self.tokens(cx);
+        // The agent bar sits above the page in the flow: the page's native view never covers it.
+        let workspace = id.split_once('\n').map_or("", |(w, _)| w);
+        let bar = self.agent_bar_view(id, workspace, &url, &tokens, cx);
         Some(
             div()
                 .id(format!("pane-{id}"))
@@ -483,12 +835,20 @@ impl Workspace {
                 .overflow_hidden()
                 .rounded_md()
                 .border_1()
-                .border_color(self.tokens(cx).pane_frame(focused))
+                .border_color(tokens.pane_frame(focused))
+                .flex()
+                .flex_col()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.focus_pane(&target, cx)),
                 )
-                .child(self.page_with_toolbar(&pages, id, cx))
+                .children(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.page_with_toolbar(&pages, id, cx)),
+                )
                 .into_any_element(),
         )
     }
@@ -519,8 +879,9 @@ impl Workspace {
         )
     }
 
-    /// `useWorkspaceTabs`' entry for each browser tab (the web's `tabInfo`), by tab id.
-    pub fn browser_tabs(&self) -> Value {
+    /// `useWorkspaceTabs`' entry for each browser tab and each tab of a page an agent showed (the web's `tabInfo`),
+    /// by tab id.
+    pub fn browser_tabs(&self, cx: &App) -> Value {
         let pages = self.browsing.pages.as_ref().map(|p| p.borrow());
         let tabs = self.tabs.strip().iter().filter_map(|id| {
             let path = browser_path(id)?;
@@ -534,11 +895,23 @@ impl Workspace {
                     "id": id, "kind": "browser", "label": self.browser_title(id), "title": path,
                     "dirty": false, "preview": false, "path": path, "workspaceId": workspace,
                     "url": (!url.is_empty()).then_some(url), "icon": (!meta.icon.is_empty()).then_some(meta.icon),
-                    "blank": blank,
+                    "blank": blank, "provider": self.opened_by(id, cx),
                 }),
             ))
         });
-        Value::Object(tabs.collect())
+        Value::Object(tabs.chain(self.visual_tabs()).collect())
+    }
+
+    /// The provider of the agent that opened browser tab `id`, for the mark its tab has (`agent` when it is not known).
+    fn opened_by(&self, id: &str, cx: &App) -> Option<String> {
+        let (session, _) = self.consent.opened.get(id)?;
+        let store = &self.sidebar.read(cx).model().store;
+        let listed = store.sessions.iter().find(|s| s.id == *session);
+        Some(
+            listed
+                .and_then(|s| s.cli_provider_id.clone())
+                .unwrap_or_else(|| "agent".into()),
+        )
     }
 
     /// Close browser tab `id`: its page ends (closing is how its memory returns).
@@ -567,22 +940,103 @@ impl Workspace {
             }
         };
         let id = format!("{workspace}\n{BROWSER}{path}");
-        self.enter_workspace(workspace, cx);
-        let started = !path.starts_with("blank:");
-        if let Some(pages) = &self.browsing.pages {
-            let mut pages = pages.borrow_mut();
-            pages.ensure(&id, if started { &path } else { "" });
-            if started {
-                pages.focus(&id);
-            }
-        }
-        if self.tabs.contains(&id) {
-            self.tabs.show(&id);
+        let url = if path.starts_with("blank:") {
+            ""
         } else {
-            self.tabs.open(&id);
-        }
+            &path
+        };
+        self.open_page_tab(workspace, &id, url, cx);
         self.after_change(cx);
         Ok(id)
+    }
+
+    /// Show browser tab `id` of `workspace`, made at `url` ("" for an empty bar) when it is new.
+    fn open_page_tab(&mut self, workspace: &str, id: &str, url: &str, cx: &mut Context<Self>) {
+        self.enter_workspace(workspace, cx);
+        match &self.browsing.pages {
+            Some(pages) => {
+                let mut pages = pages.borrow_mut();
+                pages.ensure(id, url);
+                if !url.is_empty() {
+                    pages.focus(id);
+                }
+            }
+            None => self.browsing.unmade.push((id.into(), url.into())),
+        }
+        if self.tabs.contains(id) {
+            self.tabs.show(id);
+        } else {
+            self.tabs.open(id);
+        }
+    }
+
+    /// A person's click on a web link (a terminal's, Markdown's or a screen's `link.open`): Settings > General >
+    /// Browser says where (`browserLinks`, Perch by default), Shift held with the click says the other place, and
+    /// `command` (Cmd or Ctrl held) the system's browser, as the web's `openWebLink`. In Perch, a page of the shown workspace already at that address is shown; else a new page takes
+    /// the place of the browser on screen, or opens beside the focused pane when no browser is on screen (as a tab of
+    /// its own when that split is full). Anything but an http(s) URL, or no workspace shown, goes to the system.
+    pub fn open_web_link(&mut self, url: &str, shift: bool, command: bool, cx: &mut Context<Self>) {
+        let web = url::Url::parse(url)
+            .ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https"));
+        let in_perch = if shift {
+            !self.links_in_perch(cx)
+        } else {
+            self.links_in_perch(cx) && !command
+        };
+        let (Some(web), Some(workspace), true) = (web, self.shown_workspace(cx), in_perch) else {
+            return (self.opener)(&Target::Url(url.to_string()));
+        };
+        let prefix = format!("{workspace}\n{BROWSER}");
+        let at_address =
+            |key: &str, pages: &Browsers| url::Url::parse(&pages.url(key)).is_ok_and(|u| u == web);
+        let showing = self.browsing.pages.as_ref().and_then(|pages| {
+            let pages = pages.borrow();
+            self.tabs
+                .strip()
+                .iter()
+                .find(|t| t.starts_with(&prefix) && at_address(t, &pages))
+                .cloned()
+        });
+        let shown = self.tabs.shown();
+        if let Some(id) = showing.as_ref().filter(|id| shown.contains(id)) {
+            self.tabs.show(id);
+            return self.after_change(cx);
+        }
+        let browser = shown.into_iter().find(|t| t.starts_with(&prefix));
+        let source = self.tabs.active().map(str::to_string);
+        let id = showing.unwrap_or_else(|| {
+            // A tab named by this address that has moved on keeps its page: this one is new.
+            let id = format!("{prefix}{url}");
+            if !self.tabs.contains(&id) {
+                return id;
+            }
+            self.browsing.blanks += 1;
+            format!(
+                "{prefix}blank:{}-{}",
+                std::process::id(),
+                self.browsing.blanks
+            )
+        });
+        self.open_page_tab(&workspace, &id, url, cx);
+        match (browser, source) {
+            (Some(browser), _) => {
+                self.tabs.take_place(&id, &browser);
+            }
+            (None, Some(source)) => {
+                self.tabs.drop_beside(&id, &source, Side::Right);
+            }
+            (None, None) => {}
+        }
+        self.after_change(cx);
+    }
+
+    /// Settings > General > Browser: web links open in Perch (`browserLinks`, unless it is "system").
+    fn links_in_perch(&self, cx: &App) -> bool {
+        let model = self.sidebar.read(cx).model();
+        let on = model.store.settings.as_ref();
+        on.and_then(|s| s.get("browserLinks"))
+            .is_none_or(|v| v != "system")
     }
 
     /// The browser's commands: `browser.open` and the toolbar screen's. None for any other command.
@@ -597,6 +1051,11 @@ impl Workspace {
             return None;
         }
         let text = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str);
+        if name == "browser.endLocalAccess" {
+            // Ending it only takes away, so any screen may: no gesture is asked for.
+            self.end_local_access(text("id").unwrap_or_default(), cx);
+            return Some(Ok(()));
+        }
         if name == "browser.open" {
             let workspace = match text("workspaceId") {
                 Some(id) => self.known_workspace(Some(id), cx),
@@ -630,6 +1089,12 @@ impl Workspace {
                 };
                 self.open_browser_tab(&workspace, url, cx).map(|_| ())
             });
+            return Some(result);
+        }
+        if let Some(result) = self.notes_command(name, args, cx) {
+            return Some(result);
+        }
+        if let Some(result) = self.everyday_command(name, args, cx) {
             return Some(result);
         }
         let pages = self.browsing.pages.clone()?;
@@ -687,7 +1152,7 @@ impl Workspace {
             }
             "browser.addressKey" => {
                 let prefs = self.read_prefs(cx);
-                pages.borrow_mut().prefs = prefs;
+                pages.borrow_mut().set_prefs(prefs);
                 let done = pages
                     .borrow_mut()
                     .address_key(&key, text("name").unwrap_or(""));
@@ -740,7 +1205,28 @@ impl Workspace {
             suggestions: get("browserSearchSuggestions")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            inspectable: self.web_inspector(cx),
+            profiles: None,
         }
+    }
+
+    /// The browser profiles the person made (`browserProfiles`), when the core keeps them; None while unknown.
+    fn browser_profiles(&self, cx: &App) -> Option<Vec<perch_core::settings::BrowserProfile>> {
+        let store = &self.sidebar.read(cx).model().store;
+        let kept = (store.local_capabilities.iter())
+            .any(|c| c == perch_core::settings::BROWSER_PROFILES_CAPABILITY);
+        let settings = store.settings.as_ref().filter(|_| kept)?;
+        // A list it cannot read is unknown, never "none": an empty list removes every profile's store.
+        serde_json::from_value(settings.get("browserProfiles")?.clone()).ok()
+    }
+
+    /// Settings > General > Browser: Safari's Web Inspector may attach to pages (off unless the person turned it on).
+    fn web_inspector(&self, cx: &App) -> bool {
+        let model = self.sidebar.read(cx).model();
+        let on = model.store.settings.as_ref();
+        on.and_then(|s| s.get("browserWebInspector"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
     }
 
     /// The dropdown's sources for what is typed now: the core's history at once, the engine's suggestions after a
@@ -748,7 +1234,7 @@ impl Workspace {
     fn address_lookups(&mut self, pages: &Shared, key: &str, cx: &mut Context<Self>) {
         let prefs = self.read_prefs(cx);
         let wants_suggestions = prefs.suggestions;
-        pages.borrow_mut().prefs = prefs;
+        pages.borrow_mut().set_prefs(prefs);
         let Some(typed) = pages.borrow().typed(key) else {
             self.browsing.suggest = None;
             return;
@@ -798,4 +1284,12 @@ impl Workspace {
             let _ = this.update(cx, |_, cx| cx.notify());
         }));
     }
+}
+
+/// Whether `frame` (window points) holds the point.
+fn holds(frame: &Frame, x: f64, y: f64) -> bool {
+    x >= f64::from(frame.x)
+        && y >= f64::from(frame.y)
+        && x < f64::from(frame.x + frame.width)
+        && y < f64::from(frame.y + frame.height)
 }

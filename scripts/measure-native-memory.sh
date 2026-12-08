@@ -6,22 +6,28 @@
 #
 # --offscreen measures the native client without a window (examples/measure_offscreen: GPUI's headless
 # renderer draws every frame into a texture), for when the display sleeps or the console is locked and a
-# window gets no frames. Its numbers stand for the hidden window's; browser panes (g, h) need a real
-# window and are refused.
+# window gets no frames. Its numbers stand for the hidden window's; browser panes and pages (g, h, v, w) need
+# a real window and are refused.
 #
 # Release builds are expected in target/release (perch-core, perch-desktop, perch-native, and
-# examples/measure_setup); --build makes them (needs ZIG, see docs/TESTING.md).
+# examples/measure_setup), perch-native with --features test-mode (a release build without it ignores
+# PERCH_NATIVE_TEST); --build makes them (needs ZIG, see docs/TESTING.md).
 #
 # States: a idle, nothing shown; b one terminal; c four split terminals; d one busy full-screen
 # colour TUI. Native client only: t a workspace of 5,000 files shown in Files; e one 10,000-line
 # Rust file open (highlighted); f the review of 5,000 added lines; g one browser pane on a local
-# page; h the same pane closed again. The files, repository and page are made in the scratch
-# directory and the page is served on the loopback only.
+# page; h the same pane closed again; v a page an agent showed (a chart with Perch's chart library, kept in the
+# core as `perch show` keeps one; MEASURE_PAGE_LIBRARIES=chart.js,mermaid.js,katex.js draws with each named library)
+# open in its tab; w the same tab closed again. The files, repository and pages
+# are made in the scratch directory and the browser's page is served on the loopback only.
 #
-# Budgets (native client, window hidden): a at most 120 MB; t +60, e +35 plus +15 for its tab's mod view JS, f +80, g +100 (client
-# plus the WebKit helpers the pane started) over a of the same run; h: the page's WebContent gone
+# Budgets (native client, window hidden): a at most 120 MB; t +60, e +35 plus +15 for its tab's mod view JS, f +80, g +100 and v +100 (client
+# plus the WebKit helpers the pane or page started) over a of the same run; h and w: the page's WebContent gone
 # within 5 s of the close, and at most +40 MB left over a (client plus the GPU and Networking
-# helpers, which WebKit keeps for the app's life). A state over its
+# helpers, which WebKit keeps for the app's life); w: the client process itself back within 10 MB of a. Idle, in a with the window hidden and shown: the client at
+# most 0.2 CPU seconds a minute and 2 wakeups a second, the core 0.5 s/min (the `ps` it runs included) and
+# 25/s; perchd and the offscreen harness are reported, not judged. A reading that failed, or a shown
+# window that was not on screen with the display awake, is unmeasured and fails too. A state over its
 # budget makes the script exit 1, after the tables. Physical footprint (`footprint`), summed over the app's own processes: the one
 # process of the native client; the Tauri host plus the WebKit helpers that appeared after it was
 # launched. Each state runs in a fresh process, settles SETTLE seconds, then takes SAMPLES samples
@@ -38,8 +44,15 @@
 # growth over its idle state to the real app's idle footprint as an estimate. Needs playwright-core
 # (PW_DIR, default e2e/) and, for a browser build installed elsewhere, WEBKIT_RUN (its launcher).
 #
-# Env: SETTLE (10) SAMPLES (3) SAMPLE_GAP (2) BUSY_SECONDS (45) WINDOW (1280x800) PW_DIR WEBKIT_RUN
-# KEEP=1 keeps the scratch directory and logs.
+# Each native state also records the core's and the daemon's footprint at the same moments as the
+# client's, and the CPU seconds (`ps -o time`) of client, core and daemon over CPU_SECONDS from the
+# first sample. WORKLOAD=peers gives the shells scripts/bench-peers.sh's workload instead of the colour
+# frames: in b and c every shown shell repeats `date; ls -la /usr/bin | head -40; sleep 0.2`, and d's
+# shell runs `top -s 1`, for as long as the state is measured.
+#
+# Env: SETTLE (10) SAMPLES (3) SAMPLE_GAP (2) CPU_SECONDS (the sampling span) BUSY_SECONDS (45)
+# WINDOW (1280x800) WORKLOAD (colour|peers) PW_DIR WEBKIT_RUN. KEEP=1 keeps the scratch directory and logs.
+# SHOWN=0 measures the native client with its window hidden only (nothing is put on the screen).
 
 set -u -o pipefail
 
@@ -49,7 +62,9 @@ SETTLE=${SETTLE:-10}
 SAMPLES=${SAMPLES:-3}
 SAMPLE_GAP=${SAMPLE_GAP:-2}
 BUSY_SECONDS=${BUSY_SECONDS:-45}
+CPU_SECONDS=${CPU_SECONDS:-$(( (SAMPLES - 1) * SAMPLE_GAP ))}
 WINDOW=${WINDOW:-1280x800}
+WORKLOAD=${WORKLOAD:-colour}
 APPS=tauri,native
 STATES=a,b,c,d
 BUILD=0
@@ -61,7 +76,7 @@ while [ $# -gt 0 ]; do
     --apps) APPS=$2; shift ;;
     --states) STATES=$2; shift ;;
     --offscreen) OFFSCREEN=1 ;;
-    -h | --help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,/^$/p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -77,15 +92,15 @@ if [ "$BUILD" = 1 ]; then
   (cd "$ROOT" \
     && cargo build --release -p perch-core \
     && cargo build --release -p perch-desktop \
-    && cargo build --release -p perch-native --example measure_setup --example measure_offscreen \
-    && cargo build --release -p perch-native) || die "cargo build"
+    && cargo build --release -p perch-native --features test-mode --example measure_setup --example measure_offscreen \
+    && cargo build --release -p perch-native --features test-mode) || die "cargo build"
 fi
 CORE=$BIN/perch-core
 DESKTOP=$BIN/perch-desktop
 NATIVE=$BIN/perch-native
 if [ "$OFFSCREEN" = 1 ]; then
   NATIVE=$BIN/examples/measure_offscreen
-  for s in g h; do has "$s" "$STATES" && die "state $s needs a real window (a browser pane); drop --offscreen and wake the display"; done
+  for s in g h v w; do has "$s" "$STATES" && die "state $s needs a real window (a page); drop --offscreen and wake the display"; done
 fi
 SETUP=$BIN/examples/measure_setup
 for f in "$CORE" "$NATIVE" "$SETUP"; do
@@ -231,6 +246,10 @@ print("  display asleep=\(CGDisplayIsAsleep(CGMainDisplayID())) scale=\(CGDispla
 SWIFT
 }
 
+on_screen() { # window_report output -> true when the client's window (layer 0) is on screen, display awake
+  grep -q 'onscreen=true layer=0 ' <<< "$1" && grep -q 'asleep=0' <<< "$1"
+}
+
 breakdown() { # pids -> each process's footprint and its two largest categories
   local pid tmp
   for pid in "$@"; do
@@ -278,8 +297,10 @@ new_app_dir() { # name -> a private state directory with the shell driver in pla
   cat > "$dir/home/measure/driver.sh" <<DRIVER
 #!/bin/bash
 # What a measured shell shows: a static colour screen, then it waits for its busy flag and then
-# redraws a full-screen 256-colour frame about every 50 ms for BUSY_SECONDS.
+# redraws a full-screen 256-colour frame about every 50 ms for BUSY_SECONDS. With WORKLOAD=peers it
+# runs the benchmark's workload instead (top in state d's shell, ticket 2), until the flag is removed.
 FLAGS="\$HOME/measure/flags"
+WORKLOAD=$WORKLOAD
 n=1
 until mkdir "\$FLAGS/ticket-\$n" 2>/dev/null; do n=\$((n+1)); done
 printf '\033[2J\033[H\033[1mperch measure shell %s\033[0m\n' "\$n"
@@ -305,10 +326,25 @@ busy() {
   done
   printf '\033[?1049l\033[?25h\033[0m'
 }
+work() {
+  if [ "\$n" = 2 ]; then
+    top -s 1 < /dev/tty > /dev/tty 2>&1 &
+    local t=\$!
+    while [ -f "\$FLAGS/busy-\$n" ]; do sleep 0.2; done
+    kill \$t 2> /dev/null; wait \$t 2> /dev/null
+  else
+    while [ -f "\$FLAGS/busy-\$n" ]; do date; ls -la /usr/bin | head -40; sleep 0.2; done
+  fi
+}
+# Between flags it waits on a FIFO of its own with bash's read timeout (whole seconds in macOS's bash
+# 3.2) rather than \`sleep\`, so an idle shell starts no process, as a person's idle shell does not.
+rm -f "\$FLAGS/idle-\$n"; mkfifo "\$FLAGS/idle-\$n" && exec 3<> "\$FLAGS/idle-\$n" || exit 1 # never spin on a closed fd
 touch "\$FLAGS/started-\$n"
 while :; do
-  if [ -f "\$FLAGS/busy-\$n" ]; then rm -f "\$FLAGS/busy-\$n"; busy; fi
-  sleep 0.2
+  if [ -f "\$FLAGS/busy-\$n" ]; then
+    if [ "\$WORKLOAD" = peers ]; then work; else rm -f "\$FLAGS/busy-\$n"; busy; fi
+  fi
+  read -t 1 -u 3 _ || :
 done
 DRIVER
 }
@@ -343,12 +379,12 @@ session_id() { sed -n "${2}p" "$1/sessions"; }
 
 # ---- files, review and browser states (native only) ----------------------------------------
 
-needs_work() { local s; for s in t e f g h; do has "$s" "$STATES" && return 0; done; return 1; }
+needs_work() { local s; for s in t e f g h v w; do has "$s" "$STATES" && return 0; done; return 1; }
 
 make_work() { # dir -> the fixtures, their workspaces (WS_TREE, WS_CODE) and the page (PAGE_URL)
   local dir=$1 w=$1/work port
   mkdir -p "$w/tree" "$w/code" "$w/page"
-  python3 -I - "$w" <<'PY' || return 1
+  python3 -I - "$w" "${MEASURE_PAGE_LIBRARIES:-chart.js}" <<'PY' || return 1
 import sys, pathlib
 w = pathlib.Path(sys.argv[1])
 for i in range(5000):
@@ -357,6 +393,16 @@ line = 'fn item_{0}(x: u64) -> u64 {{ let s = "text {0}"; x.wrapping_mul({0}) + 
 (w / "code" / "big.rs").write_text("".join(line.format(i) for i in range(10000)))
 (w / "code" / "review.ts").write_text("export const head = 1;\n")
 (w / "page" / "page.html").write_text("<!doctype html><title>measure</title>" + "".join(f"<p>paragraph {i}</p>" for i in range(200)))
+uses = {
+    "chart.js": ('<canvas id="c"></canvas>', 'new Chart(document.getElementById("c"), {type: "line", data: {labels: [...Array(50).keys()], '
+                 'datasets: [{label: "latency", data: [...Array(50).keys()].map((i) => Math.sin(i / 5) * 40 + 50)}]}});'),
+    "mermaid.js": ('<div id="m"></div>', 'mermaid.initialize({startOnLoad: false}); mermaid.render("g1", "graph TD; A-->B; B-->C; C-->A")'
+                   '.then(({svg}) => { document.getElementById("m").innerHTML = svg; });'),
+    "katex.js": ('<div id="k"></div>', 'katex.render("\\\\int_0^1 x^2 \\\\, dx = \\\\frac{1}{3}", document.getElementById("k"));'),
+}
+names = sys.argv[2].split(",")
+(w / "page" / "visual.html").write_text("<!doctype html><html><body>" + "".join(uses[n][0] for n in names)
+    + "".join(f'<script src="perch:{n}"></script>' for n in names) + "<script>" + "".join(uses[n][1] for n in names) + "</script></body></html>")
 PY
   (cd "$w/code" && git init -q && git add -A && git -c user.name=measure -c user.email=measure@localhost commit -qm fixture) || return 1
   python3 -I -c "
@@ -365,12 +411,14 @@ with open(sys.argv[1], 'a') as f:
     f.writelines(f'export const added{i} = {i} * 2; // a changed line {i}\n' for i in range(5000))" "$w/code/review.ts" || return 1
   WS_TREE=$(env -i HOME="$dir/home" PERCHD_DIR="$dir/daemon" PATH="$PATH" "$SETUP" workspace "$w/tree") || return 1
   WS_CODE=$(env -i HOME="$dir/home" PERCHD_DIR="$dir/daemon" PATH="$PATH" "$SETUP" workspace "$w/code") || return 1
+  VISUAL_ID=$(env -i HOME="$dir/home" PERCHD_DIR="$dir/daemon" PERCH_DB="$dir/data/history.sqlite" PATH="$PATH" \
+    "$SETUP" visual "$(session_id "$dir" 1)" "$w/page/visual.html") || return 1
   port=$(free_port)
   python3 -I -m http.server --bind 127.0.0.1 --directory "$w/page" "$port" > "$dir/logs/page.log" 2>&1 &
   track page-server $!
   PAGE_URL=http://127.0.0.1:$port/page.html
   wait_for "the page server" 10 curl -sf -o /dev/null "$PAGE_URL" || return 1
-  log "  workspaces: tree $WS_TREE, code $WS_CODE; page $PAGE_URL"
+  log "  workspaces: tree $WS_TREE, code $WS_CODE; page $PAGE_URL; visual $VISUAL_ID"
 }
 
 # ponytail: a helper is the pane's when it appeared after the client started; another program
@@ -400,9 +448,89 @@ sample_state() { # label dir app_pid helpers... -> median MB; prints samples to 
   median $list
 }
 
+usage() { # pids (comma or space separated) -> "cpu wakeups" summed over them: CPU seconds, user plus
+  # system, with the children each has reaped (the core's `ps` and `git` runs), and interrupt wakeups
+  python3 -I - $(echo "$*" | tr ',' ' ') <<'PY'
+import ctypes, sys
+lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+U = ctypes.c_uint64
+class RU(ctypes.Structure): # rusage_info_v4, up to the fields read here
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(f, U) for f in (
+        "user", "system", "pkg_idle_wkups", "interrupt_wkups", "pageins", "wired", "resident", "footprint",
+        "start", "exit", "child_user", "child_system", "rest")] + [("more", U * 32)]
+class TB(ctypes.Structure):
+    _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+tb = TB(); lib.mach_timebase_info(ctypes.byref(tb))
+cpu = wakeups = 0
+for pid in sys.argv[1:]:
+    r = RU()
+    if lib.proc_pid_rusage(int(pid), 4, ctypes.byref(r)) != 0:
+        print("nan nan") # a process not read is unmeasured, not idle
+        sys.exit()
+    cpu += r.user + r.system + r.child_user + r.child_system
+    wakeups += r.interrupt_wkups
+print(f"{cpu * tb.numer / tb.denom / 1e9:.3f} {wakeups}")
+PY
+}
+
+sample_groups() { # label app state name=pid,pid... -> median MB of the first group
+  # Settles, then samples every group at the same moments. Records each later group's median as
+  # "app-name state", and every group's CPU seconds and wakeups per second over CPU_SECONDS from the
+  # first sample as "cpu-app[-name] state" and "wk-app[-name] state".
+  local label=$1 app=$2 state=$3 g i t0 elapsed name rec cpu wk
+  shift 3
+  sleep "$SETTLE"
+  t0=$(date +%s)
+  for g in "$@"; do usage "${g#*=}" > "$SCRATCH/cpu0.${g%%=*}"; : > "$SCRATCH/mb.${g%%=*}"; done
+  for i in $(seq 1 "$SAMPLES"); do
+    for g in "$@"; do
+      # shellcheck disable=SC2046
+      footprint_mb $(echo "${g#*=}" | tr ',' ' ') >> "$SCRATCH/mb.${g%%=*}" || return 1
+    done
+    [ "$i" -lt "$SAMPLES" ] && sleep "$SAMPLE_GAP"
+  done
+  elapsed=$(( $(date +%s) - t0 ))
+  [ "$elapsed" -lt "$CPU_SECONDS" ] && sleep $(( CPU_SECONDS - elapsed ))
+  elapsed=$(( $(date +%s) - t0 ))
+  for g in "$@"; do
+    name=${g%%=*}
+    rec=$app; [ "$g" = "$1" ] || rec="$app-$name"
+    read -r cpu wk <<< "$(echo "$(usage "${g#*=}") $(cat "$SCRATCH/cpu0.$name") $elapsed" \
+      | awk '$1 == "nan" || $3 == "nan" || $5 <= 0 { print "nan nan"; next } { printf "%.2f %.1f", $1 - $3, ($2 - $4) / $5 }')"
+    log "  $label $name samples: $(tr '\n' ' ' < "$SCRATCH/mb.$name")MB; CPU $cpu s over $elapsed s, $wk wakeups/s"
+    # shellcheck disable=SC2046
+    [ "$g" = "$1" ] || record "$rec" "$state" "$(median $(cat "$SCRATCH/mb.$name"))"
+    record "cpu-$rec" "$state" "$cpu"
+    record "wk-$rec" "$state" "$wk"
+  done
+  record "span-$app" "$state" "$elapsed"
+  # shellcheck disable=SC2046
+  breakdown $(echo "${1#*=}" | tr ',' ' ')
+  # shellcheck disable=SC2046
+  median $(cat "$SCRATCH/mb.${1%%=*}")
+}
+
 # ---- one app, one state ----------------------------------------------------------------------
 
 busy_on() { touch "$1/home/measure/flags/busy-$2"; }
+
+last_ticket() { ls "$1/home/measure/flags" | sed -n 's/^started-//p' | sort -n | tail -1; }
+
+start_work() { # state dir first_new_ticket -> the workload of the shells the state shows
+  if [ "$WORKLOAD" != peers ]; then
+    [ "$1" = d ] && busy_on "$2" 2
+    return 0
+  fi
+  local t
+  case "$1" in
+    b) busy_on "$2" 1 ;;
+    c) busy_on "$2" 1
+       for t in $(seq "$3" $(( $3 + 2 ))); do
+         wait_for "split shell $t" 20 test -e "$2/home/measure/flags/started-$t" && busy_on "$2" "$t"
+       done ;;
+    d) busy_on "$2" 2 ;;
+  esac
+}
 
 native_script() { # state dir -> the script for the native client
   local state=$1 dir=$2
@@ -416,6 +544,8 @@ native_script() { # state dir -> the script for the native client
     f) echo "review $WS_CODE" ;;
     g) echo "browser $PAGE_URL" ;;
     h) echo "browser $PAGE_URL; pause 3000; close" ;;
+    v) echo "visual $WS_CODE $VISUAL_ID" ;;
+    w) echo "visual $WS_CODE $VISUAL_ID; pause 3000; close" ;;
   esac
 }
 
@@ -423,8 +553,9 @@ native_label() { [ "$1" = offscreen ] && echo native-offscreen || echo "native-h
 
 run_native() { # state dir hidden(0|1|offscreen) -> median MB
   local state=$1 dir=$2 hidden=$3
-  local envs script log_file pid before after known helpers="" content="" h
+  local envs script log_file pid before after known helpers="" content="" h first_new
   envs=$(run_env "$dir"); script=$(native_script "$state" "$dir")
+  first_new=$(( $(last_ticket "$dir") + 1 ))
   known=$(webkit_pids | tr '\n' ' ')
   log_file=$dir/logs/native-$state-hidden$hidden.log
   before=$(front_name)
@@ -433,31 +564,43 @@ run_native() { # state dir hidden(0|1|offscreen) -> median MB
     PERCH_NATIVE_SCRIPT="$script" "$NATIVE" > "$log_file" 2>&1 &
   pid=$!
   track "native-$state" "$pid"
-  if [ "$state" = h ]; then # the pane's helpers, while it is open
-    wait_for "the browser pane" 120 sh -c "grep -q 'step 1 done' '$log_file' || ! kill -0 $pid 2> /dev/null"
+  if [ "$state" = h ] || [ "$state" = w ]; then # the pane's or page's helpers, while it is open
+    wait_for "the page" 120 sh -c "grep -q 'step 1 done' '$log_file' || ! kill -0 $pid 2> /dev/null"
     grep -q "step 1 done" "$log_file" || { cat "$log_file" >&2; return 1; }
     helpers=$(new_helpers "$known")
     for h in $helpers; do ps -o command= -p "$h" | grep -q 'WebKit\.WebContent' && content="$content $h"; done
   fi
   wait_for "the script to finish" 120 sh -c "grep -q 'script done' '$log_file' || ! kill -0 $pid 2> /dev/null"
   grep -q "script done" "$log_file" || { cat "$log_file" >&2; return 1; }
-  if [ "$state" = h ]; then # WebContent ends with the last page; GPU and Networking stay for the app's life
+  if [ "$state" = h ] || [ "$state" = w ]; then # WebContent ends with the last page; GPU and Networking stay for the app's life
     local gone_in=no
     [ -n "$content" ] && wait_for "the page's WebContent to go" 5 sh -c "! ps -p '$(echo $content | tr ' ' ',')' > /dev/null 2>&1" && gone_in=yes
     [ -n "$content" ] || gone_in="none seen"
-    log "  browser page WebContent [$content ] gone within 5 s: $gone_in"
-    record "native-hidden$hidden-webcontent-gone" h "$([ "$gone_in" = yes ] && echo 1 || echo 0)"
+    log "  page WebContent [$content ] gone within 5 s: $gone_in"
+    record "native-hidden$hidden-webcontent-gone" "$state" "$([ "$gone_in" = yes ] && echo 1 || echo 0)"
     content=$helpers; helpers=""
     for h in $content; do ps -p "$h" > /dev/null 2>&1 && helpers="$helpers $h"; done # measured with the client
   fi
-  [ "$state" = g ] && helpers=$(new_helpers "$known")
+  case "$state" in g|v) helpers=$(new_helpers "$known") ;; esac
   after=$(front_name)
   echo "$(date +%T) native $state hidden=$hidden launch: before=[$before] after=[$after]" >> "$FRONT_LOG"
   [ -e "$SCRATCH/front-stolen" ] && die "the native client took the frontmost app"
-  [ "$state" = d ] && busy_on "$dir" 2
-  local mb
-  mb=$(sample_state "native $state hidden=$hidden" "$pid $helpers") || return 1
-  [ "$hidden" = 0 ] && { echo "native $state windows:" >&2; window_report "$pid" >&2; }
+  start_work "$state" "$dir" "$first_new"
+  local mb shown=1 windows
+  # A shown window is measured shown only when it is on screen with the display awake, before and
+  # after sampling (ordered in without activation, it lands on another Space while a full-screen
+  # app holds the display); otherwise its idle cost is unmeasured.
+  [ "$hidden" = 0 ] && ! on_screen "$(window_report "$pid")" && shown=0
+  mb=$(sample_groups "native $state hidden=$hidden" "$(native_label "$hidden")" "$state" \
+    "client=$(echo $pid $helpers | tr ' ' ',')" "core=$CORE_NATIVE" "daemon=$(cat "$dir/daemon/daemon-v1.pid")" \
+    $([ "$state" = w ] && echo "process=$pid")) || return 1 # w: the client alone too, back to idle within 10 MB
+  rm -f "$dir"/home/measure/flags/busy-*
+  if [ "$hidden" = 0 ]; then
+    windows=$(window_report "$pid")
+    printf 'native %s windows:\n%s\n' "$state" "$windows" >&2
+    on_screen "$windows" || shown=0
+    record "shown-native-hidden0" "$state" "$shown"
+  fi
   stop_pid "$pid" || die "native client $pid would not stop"
   echo "$mb"
 }
@@ -579,7 +722,7 @@ log "scratch: $SCRATCH"
 log "binary sizes (bytes): $(stat -f '%z %N' "$NATIVE" "$CORE" $(has tauri "$APPS" && echo "$DESKTOP") | sed "s|$BIN/||" | tr '\n' ';')"
 
 state_name() { case "$1" in a) echo "idle" ;; b) echo "one terminal" ;; c) echo "four splits" ;; d) echo "busy TUI" ;; esac; }
-order_states() { local s; for s in a b d t e f g h c; do has "$s" "$STATES" && printf '%s ' "$s"; done; } # c last: it makes sessions
+order_states() { local s; for s in a b d t e f g h v w c; do has "$s" "$STATES" && printf '%s ' "$s"; done; } # c last: it makes sessions
 
 if has native "$APPS"; then
   log "== native client (headless core + daemon)"
@@ -589,7 +732,7 @@ if has native "$APPS"; then
   make_sessions "$D" 2 || die "could not make sessions"
   if needs_work; then make_work "$D" || die "could not make the files, repository and page"; fi
   for s in $(order_states); do
-    for hidden in $([ "$OFFSCREEN" = 1 ] && echo offscreen || echo 1 0); do
+    for hidden in $([ "$OFFSCREEN" = 1 ] && echo offscreen || { [ "${SHOWN:-1}" = 0 ] && echo 1 || echo 1 0; }); do
       log "- native state $s hidden=$hidden"
       mb=$(run_native "$s" "$D" "$hidden") || die "native state $s failed"
       record "$(native_label "$hidden")" "$s" "$mb"
@@ -626,7 +769,7 @@ fi
 
 # ---- table -----------------------------------------------------------------------------------
 
-python3 -I - "$RESULTS" <<'PY'
+python3 -I - "$RESULTS" "$CPU_SECONDS" <<'PY'
 import sys
 rows = {}
 for line in open(sys.argv[1]):
@@ -662,6 +805,21 @@ print("GPU, Networking). Tauri est. = Tauri app idle + (WebKit page - WebKit pag
 print("native+core adds the headless core it needs. est.-nat+core is Tauri est. minus native shown plus core.")
 if core is not None:
     print(f"Headless core {core:.1f} MB and daemon {rows.get(('daemon', 'x'), 0.0):.1f} MB (native run, two idle sessions).")
+for label, app in (("window shown", "native-hidden0"), ("window hidden", "native-hidden1"), ("offscreen", "native-offscreen")):
+    states = [s for s in "abdtefghvwc" if (app + "-core", s) in rows]
+    if not states:
+        continue
+    print()
+    print(f"Native client, core and perchd per state ({label}): footprint MB (median), CPU seconds over {sys.argv[2]} s")
+    print("(with the children each reaped), wakeups per second")
+    print(f"{'state':22}{'client':>9}{'core':>9}{'perchd':>9}{'sum':>9}{'cpu cli':>9}{'cpu core':>9}{'cpu d':>9}{'cpu sum':>9}"
+          f"{'wk cli':>9}{'wk core':>9}{'wk d':>9}")
+    for s in states:
+        mb = [rows[(a, s)] for a in (app, app + "-core", app + "-daemon")]
+        cpu = [rows[("cpu-" + a, s)] for a in (app, app + "-core", app + "-daemon")]
+        wk = [rows.get(("wk-" + a, s), 0.0) for a in (app, app + "-core", app + "-daemon")]
+        cells = [f"{v:9.1f}" for v in mb + [sum(mb)]] + [f"{v:9.2f}" for v in cpu + [sum(cpu)]] + [f"{v:9.1f}" for v in wk]
+        print(f"{names.get(s, s):22}" + "".join(cells))
 PY
 echo
 echo "frontmost app log:"; sed 's/^/  /' "$FRONT_LOG"
@@ -669,4 +827,4 @@ if [ -e "$SCRATCH/front-stolen" ]; then die "a tracked app took the frontmost ap
 
 # ---- budgets (native client, hidden window) --------------------------------------------------
 
-python3 -I "$ROOT/scripts/native-memory-budgets.py" "$RESULTS" || die "a memory budget is exceeded"
+python3 -I "$ROOT/scripts/native-memory-budgets.py" "$RESULTS" || die "a memory or idle budget is exceeded"

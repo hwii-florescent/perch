@@ -67,12 +67,30 @@ fn press(
     name: &str,
 ) {
     let target = find(records, name).unwrap_or_else(|| panic!("{name} is drawn"));
-    let at = target.bounds.center();
+    press_at(cx, window, target.bounds.center());
+}
+
+/// A left press and release at `at`, and the work they start.
+fn press_at(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ModView>,
+    at: gpui::Point<gpui::Pixels>,
+) {
+    press_with(cx, window, at, Modifiers::default());
+}
+
+/// A left press and release at `at` with `modifiers` held (a ⌘-click), and the work they start.
+fn press_with(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ModView>,
+    at: gpui::Point<gpui::Pixels>,
+    modifiers: Modifiers,
+) {
     cx.update_window(window.into(), |_, window: &mut Window, cx| {
         let down = MouseDownEvent {
             button: MouseButton::Left,
             position: at,
-            modifiers: Modifiers::default(),
+            modifiers,
             click_count: 1,
             first_mouse: false,
         };
@@ -80,7 +98,7 @@ fn press(
         let up = MouseUpEvent {
             button: MouseButton::Left,
             position: at,
-            modifiers: Modifiers::default(),
+            modifiers,
             click_count: 1,
         };
         window.dispatch_event(PlatformInput::MouseUp(up), cx);
@@ -265,6 +283,28 @@ fn main() {
         "session.open reached the window"
     );
 
+    // ⌘-clicks choose rows instead of opening them; two chosen show the selection bar, and a plain click clears it.
+    let command = Modifiers {
+        platform: true,
+        ..Modifiers::default()
+    };
+    for row in ["session-button:s-perch-3", "session-button:s-api-2"] {
+        let at = find(&draw(&mut cx, window), row)
+            .unwrap_or_else(|| panic!("{row} is drawn"))
+            .bounds
+            .center();
+        press_with(&mut cx, window, at, command);
+    }
+    assert_eq!(*opened.borrow(), ["s-perch-3"], "a ⌘-click opens nothing");
+    let bar = find(&draw(&mut cx, window), "workspace-selection-close");
+    assert!(bar.is_some(), "two rows chosen show the selection bar");
+    click(&mut cx, window, "session-button:s-api-2");
+    assert!(
+        find(&draw(&mut cx, window), "workspace-selection-close").is_none(),
+        "a plain click clears the selection"
+    );
+    opened.borrow_mut().clear();
+
     // A workspace line focuses the workspace.
     let records = draw(&mut cx, window);
     let line = records
@@ -289,7 +329,18 @@ fn main() {
 
     // The organize menu switches the view to By status.
     assert!(find(&draw(&mut cx, window), "status-view").is_none());
-    click(&mut cx, window, "organize-button");
+    // The header's buttons show only on hover, so the probe does not count them drawn: press along the header from
+    // its middle (empty, then the organize button, the first button on that side) until the menu opens.
+    let header = find(&draw(&mut cx, window), "overview-header").expect("the header is drawn");
+    let mut at = header.bounds.center();
+    while find(&draw(&mut cx, window), "workspace-organize-status").is_none() {
+        assert!(
+            at.x < header.bounds.right(),
+            "the organize button opens its menu"
+        );
+        press_at(&mut cx, window, at);
+        at.x += px(6.);
+    }
     click(&mut cx, window, "workspace-organize-status");
     assert_eq!(perch.sidebar().organize, "status");
     let records = draw(&mut cx, window);

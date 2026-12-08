@@ -23,12 +23,13 @@ use std::sync::Arc;
 /// A window's pages, shared by the window and the slots it draws.
 pub type Shared = Rc<RefCell<Browsers>>;
 
-/// What the window says about this frame: covered, the colours, each page's toolbar.
+/// What the window says about this frame: covered, the colours, each page's toolbar and Design mode tray.
 #[derive(Clone)]
 pub struct FrameLook {
     pub cover: bool,
     pub look: Look,
     pub toolbars: HashMap<String, gpui::AnyView>,
+    pub trays: HashMap<String, gpui::AnyView>,
 }
 
 thread_local! {
@@ -54,20 +55,32 @@ pub fn set_frame(window: WindowId, look: FrameLook) {
     LOOKS.with(|l| l.borrow_mut().insert(window, look));
 }
 
-/// A page with its toolbar (when a screen draws one) over it.
+/// A page with its toolbar (when a screen draws one) over it, and Design mode's notes tray (when open) beside it.
 pub fn page_with_toolbar(
     pages: &Shared,
     key: &str,
     cover: bool,
     look: Look,
     toolbar: Option<gpui::AnyView>,
+    tray: Option<gpui::AnyView>,
 ) -> AnyElement {
+    let page = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(page_slot(pages, key, cover, look))
+        .children(tray.map(|view| div().flex_none().w(gpui::px(300.)).h_full().child(view)));
     div()
         .size_full()
         .flex()
         .flex_col()
-        .children(toolbar.map(|view| div().flex_none().h(gpui::px(43.)).w_full().child(view)))
-        .child(page_slot(pages, key, cover, look))
+        // Its own row, and one for each of a failed load, Find and the downloads shelf (`everyday.rs`).
+        .children(toolbar.map(|view| {
+            let height = pages.borrow().toolbar_height(key);
+            div().flex_none().h(gpui::px(height)).w_full().child(view)
+        }))
+        .child(page)
         .into_any_element()
 }
 
@@ -84,7 +97,8 @@ impl crate::mods::engines::EngineKind for Engine {
             return div().size_full().into_any_element();
         };
         let toolbar = frame.toolbars.get(key).cloned();
-        page_with_toolbar(&pages, key, frame.cover, frame.look, toolbar)
+        let tray = frame.trays.get(key).cloned();
+        page_with_toolbar(&pages, key, frame.cover, frame.look, toolbar, tray)
     }
 }
 
@@ -94,7 +108,7 @@ pub fn pages(window: &Window) -> Option<Shared> {
     WINDOWS.with(|w| w.borrow().get(&id).cloned())
 }
 
-fn frame(bounds: Bounds<Pixels>) -> Frame {
+pub(crate) fn frame(bounds: Bounds<Pixels>) -> Frame {
     Frame {
         x: f32::from(bounds.origin.x),
         y: f32::from(bounds.origin.y),
@@ -188,13 +202,19 @@ pub fn page_slot(pages: &Shared, key: &str, cover: bool, look: Look) -> AnyEleme
     slot.into_any_element()
 }
 
-/// Painted after every slot of the window: the views follow what was drawn, once GPUI's paint is over.
+/// Painted after every slot of the window: the views follow what was drawn, once GPUI's paint is over. A page shown
+/// or hidden draws the window once more, so what it reports to the core (`browser.pages`, read as a frame starts)
+/// catches up.
 pub fn reconcile(pages: &Shared, cover: bool, zoom: f64) -> AnyElement {
     let pages = pages.clone();
     canvas(
         |_, _, _| (),
         move |_, _, _: &mut Window, cx: &mut App| {
-            cx.defer(move |_| pages.borrow_mut().end_frame(cover, zoom));
+            cx.defer(move |cx| {
+                if pages.borrow_mut().end_frame(cover, zoom) {
+                    cx.refresh_windows();
+                }
+            });
         },
     )
     .absolute()

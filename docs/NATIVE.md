@@ -52,11 +52,29 @@ re-renders; their script stays under 4 ms a move with 20 tabs (`tests/tab_order_
   order the sidebar shows (`workspace.order`) is the core's and is changed only by a person's reorder
   (`workspace.order.set`, the whole list from the latest core order).
 - **Closing:** closing a session tab ends the session (as the web's `closeGuard.ts`); a tab only
-  watching another view's session just closes, and stays closed after a relaunch.
+  watching another view's session just closes, and stays closed after a relaunch. Closing a bot's tab
+  asks nothing and ends nothing: the bot runs on, and its row in the sidebar opens the tab again. A tab
+  opened while its bot is stopped is refused (only Start starts a bot) and attaches once the bot runs.
 - **Drawer (Files, Git, Browser):** follows the focused tab. For a local terminal whose current
   directory differs from its workspace's path, Files and Git show that directory through a
   `term:<session>:<b64url dir>` scope (web `terminalScope.ts`; the core verifies it and keeps a
   grant). A file tab opened there belongs to the owning workspace's strip and outlives the terminal.
+- **Sidebar peek (native app only):** with the sidebar hidden (⌘B), the pointer staying 80 ms within
+  6 px of the window's start edge slides the sidebar over the content (0.18 s in, 0.13 s out; a fade
+  under Reduce Motion). Leaving it, Escape or a choice in it (opening a session, workspace, new
+  session or chat, the Navigator or Settings) puts it away. It never moves the content or takes the
+  keyboard, and the rest is timed by the window: no script runs while the pointer moves along the
+  edge (`tests/sidebar_peek_window.rs`). Showing the sidebar with ⌘B ends a peek.
+- **The review's diff (native app only):** the stock review screen draws its diff with the window's
+  `DiffView` (`src/diff/`). Each file header is flat: the status letter, the file's icon, its name and folder, `+N −M`,
+  then quiet icons for Ask agent, Open file (`onOpenFile`) and Viewed; pressing the name folds the file. The number
+  column fits each file's own numbers, and the hover ＋ stands in for the number. "N unmodified lines" rows stand before and between hunks; a press shows
+  every line (`onShowAllLines`). A wheel or trackpad scroll that brings another file to the top tells the screen
+  (`onTopFile`, once per file), so the toolbar's ← → and position follow the reader. A paired deletion and addition tint the part that changed. Lines take
+  the editor's syntax colours: each side of a file is parsed in order (a deletion from the old text, an
+  addition from the new) on a thread of its own when a diff arrives, below the UI thread's priority. Lines
+  draw plain until it ends, and a new diff or a closed view stops it. The web's review has none of these
+  rows or colours: the parity gate accepts the review states that differ.
 
 ## Kept on this device
 
@@ -90,6 +108,33 @@ installer keeps the signature, restarts the core to serve the new web assets, an
 without taking focus. Without `PERCH_SKIP_RELAY=1`, it also attempts to deploy the phone's web app
 through [scripts/deploy-relay.sh](../scripts/deploy-relay.sh).
 
+## Keyboard focus
+
+Tab, Shift-Tab, Return, Space, F6 and Escape work in the stock screens that take the keyboard (not the toasts or the tab-drag ghost) ([decision](DECISIONS.md), plan
+`plans/261202-1818-native-tab-navigation`). Always on; it does not follow macOS's Keyboard navigation setting.
+
+- Focus lives in each screen's own script DOM (`document.activeElement`), not in GPUI. Tab and Shift-Tab follow the web's
+  order, which `e2e/native-parity` gates for seven screens against WebKit's Option-Tab (a keyboard result is never
+  waived). Return presses a button, link or summary and Space a button, summary or `role=button`, and ticks a check box or radio
+  (`renderer.mjs` `key`: the runtime's default actions); a screen changes them only with its own `preventDefault`.
+- A key's focus shows the web's `:focus-visible` ring (2px accent outline); a click shows none and hides one. A click
+  never moves the keyboard to a button, so typing stays in the terminal.
+- F6 and Shift-F6 (`focus.region.next` and `.prev`, rebindable in Settings > Keyboard, in its last group) move the keyboard between the
+  parts of the window: sidebar, tab strip, pane header, content, drawer, status bar. Tab past an in-flow screen's last
+  control continues into the next part. Modal screens (Settings, dialogs, menus) wrap inside themselves, which the
+  web's confirm does not (an accepted difference). Escape with nothing to cancel gives the keyboard to the active pane.
+- A terminal, the editor and a browser page that hold the keyboard keep Tab. The window's own shortcuts run first.
+- Settings > Keyboard lists the web's commands (not its package commands), in its order, all on one page (`SETTINGS_ORDER` in
+  `keymap.rs`), then a last group, "Only in this app", of the commands the web has not (copy, paste, the region keys,
+  ...), so every command can be rebound there. The gate leaves that group's Tab stops out (`keyboardNativeOnly` in the
+  fixture) and expects them on native only, at the end, as many as `keyboardNativeOnlyStops`. Reset all clears a native-only binding too, and the web's page clears the web's rule the same way.
+- Budget: a Tab press is one handler call and one describe. Release, 44 sessions: median 8.5 ms, worst 14 ms of
+  script; Settings > Keyboard (261 stops: the web's 241 and the last group's 20) a median of 14 ms, worst 15 ms over 180 presses, with no script error. A 300-file Review misses the 16 ms target (about 20 ms median, 28 ms
+  worst; `git_many_files_window` prints it and asserts 100 ms): the cost is the focus change on a rail row
+  (restyle and describe), not release code: a debug build costs as much.
+- Not done: VoiceOver does not read the stock screens (the script's focus is not an AccessKit node); see the
+  [roadmap](ROADMAP.md#native-desktop-client-gpui).
+
 ## Not yet the same as the Tauri app
 
 - Settings > Mods and Settings > Permissions are not the web's pages: they say what the section is and
@@ -97,6 +142,8 @@ through [scripts/deploy-relay.sh](../scripts/deploy-relay.sh).
   `perch://` link from here comes back to this window.
 - The chat cannot attach images yet (it says so and points to the CLI view).
 - No closed-tab history or Reopen.
+- The chat says "Connecting to CLI…" when its terminal could not attach (a stopped bot's, or an agent that did not
+  start). The reason and Retry CLI are in the Terminal view.
 - `perch://open?place=<files|changes|browser|chat|settings>[&session=<id>]` is handled here: `Info.plist` declares the
   scheme, the app queues links from the system, and `Workspace::open_link` (`workspace/links.rs`) shows the place
   (session tab; files = the drawer's Files; changes = the review tab; browser = a blank browser tab; settings). The

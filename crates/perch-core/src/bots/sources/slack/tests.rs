@@ -445,7 +445,7 @@ fn thread(root: &Value, replies: &[Value], oldest: &str) -> Value {
 fn socket_mode_events_are_acknowledged_and_a_reconnect_catches_up_from_history() {
     let disconnect = Arc::new(AtomicBool::new(false));
     let mention = json!({ "type": "app_mention", "channel": "C1", "user": "U1", "ts": "1700000100.000100", "text": "<@UBOT> hi there" });
-    let dm = json!({ "type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "ts": "1700000101.000000", "text": "dm text" });
+    let dm = json!({ "type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "ts": "1700000101.000000", "text": "dm text: a &lt; b &amp;&amp; c &gt; d" });
     let socket = MockSocket::start(vec![
         vec![
             Step::Send(json!({ "type": "hello", "num_connections": 1 })),
@@ -544,7 +544,10 @@ fn socket_mode_events_are_acknowledged_and_a_reconnect_catches_up_from_history()
         direct.thread_id, "D1",
         "a direct message is answered in the conversation"
     );
-    assert_eq!(direct.text, "dm text");
+    assert_eq!(
+        direct.text, "dm text: a < b && c > d",
+        "Slack's escapes undone"
+    );
     assert_eq!(
         *socket.acks.lock().unwrap(),
         ["e1", "e2", "e3", "e4", "e5"],
@@ -1676,4 +1679,39 @@ fn a_message_whose_count_is_not_kept_stops_the_reply_before_the_next() {
     );
     assert_eq!(sent, 1);
     assert_eq!(api.calls("chat.postMessage").len(), 1, "no second message");
+}
+
+#[test]
+fn a_reply_goes_to_slack_with_its_markup_characters_escaped() {
+    let api = MockApi::start(|_| ok(json!({ "channel": "C1", "ts": "1700000300.000000" })));
+    let source = SlackSource::new(
+        &api.base,
+        APP.into(),
+        BOT.into(),
+        clock(),
+        Duration::from_secs(1),
+    );
+    let reply = "<!channel> the build is done & a < b";
+    assert_eq!(
+        source.post("C1/1700000100.000100", reply, None),
+        Posted::Posted
+    );
+    let posts = api.calls("chat.postMessage");
+    assert_eq!(
+        posts[0].form["text"], "&lt;!channel&gt; the build is done &amp; a &lt; b",
+        "sent as written, Slack would read <!channel> as a mention of everyone"
+    );
+}
+
+#[test]
+fn a_long_reply_is_never_cut_inside_an_escape() {
+    let escaped = escape(&format!("{}<b", "x".repeat(MAX_TEXT - 2)));
+    let parts = pieces(&escaped, MAX_TEXT);
+    assert_eq!(parts.len(), 2);
+    assert!(
+        parts[1].starts_with("&lt;"),
+        "cut inside the escape: {:?}",
+        &parts[1][..4.min(parts[1].len())]
+    );
+    assert_eq!(parts.concat(), escaped);
 }

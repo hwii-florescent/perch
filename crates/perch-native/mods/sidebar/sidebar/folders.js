@@ -7,7 +7,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 //! every session of the folder after a confirmation. Legacy mods keep their `project-row` and `session-row` slots.
 import { useState } from "react";
 import { agentStateColor, cn, CloseIcon, ConfirmDialog, runCommand, SessionDot, Slot, useSessionFolders, WorktreeMenu } from "@perch/sdk";
-import { basename } from "./parts.js";
+import { basename, isBot } from "./parts.js";
 const ICON_BUTTON = "shrink-0 cursor-pointer rounded-ui bg-transparent px-[0.2rem] py-[0.1rem] text-[0.8rem] leading-none text-subtext-0 [font-family:inherit] [border:none] [transition:color_0.1s_ease,background_0.1s_ease] hover:bg-surface-1 hover:text-accent";
 const GLYPH = { blocked: "●", working: "●", done: "●", idle: "○", unknown: "·" };
 function relativeTime(createdAt) {
@@ -35,7 +35,7 @@ function SessionItem({ session }) {
     return (_jsx(Slot, {
         name: "session-row",
         data: data,
-        actions: { open, remove },
+        actions: isBot(session) ? { open } : { open, remove },
         className: "pl-[0.85rem]",
         children: _jsxs("div", {
             className: "group relative flex items-stretch pl-[0.85rem]",
@@ -65,7 +65,7 @@ function SessionItem({ session }) {
                         })
                     ]
                 }),
-                _jsx("button", {
+                !isBot(session) && _jsx("button", {
                     type: "button",
                     className: "hidden w-[1.6rem] shrink-0 cursor-pointer items-center justify-center rounded-ui bg-transparent p-0 text-[0.85rem] text-subtext-0 [transition:color_0.1s_ease,background_0.1s_ease] group-focus-within:flex group-hover:flex hover:bg-surface-1 hover:text-red",
                     "data-testid": `session-delete-icon-${session.id}`,
@@ -141,6 +141,7 @@ function FolderRow({ folder, hostId }) {
     const [confirmingCloseAll, setConfirmingCloseAll] = useState(false);
     const name = basename(folder.cwd);
     const count = folder.sessions.length;
+    const closable = folder.sessions.filter((session) => !isBot(session));
     const select = () => runCommand("folder.select", { cwd: folder.cwd, host: hostId });
     return (_jsxs("div", {
         className: "mb-1",
@@ -152,7 +153,7 @@ function FolderRow({ folder, hostId }) {
                         name: "project-row",
                         className: "flex min-w-0 flex-1",
                         data: { cwd: folder.cwd, name, state: folder.state, sessionCount: count, active: folder.active, hostId },
-                        actions: { open: select, closeAll: () => setConfirmingCloseAll(true) },
+                        actions: { open: select, ...(closable.length > 0 ? { closeAll: () => setConfirmingCloseAll(true) } : {}) },
                         children: _jsxs("button", {
                             type: "button",
                             className: cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-ui px-3 py-[3px] text-left text-fg [font-family:inherit] [transition:background_0.1s_ease]", 
@@ -211,7 +212,7 @@ function FolderRow({ folder, hostId }) {
                         },
                         children: "\u00B1"
                     })),
-                    _jsx("button", {
+                    closable.length > 0 && _jsx("button", {
                         type: "button",
                         className: cn(ICON_BUTTON, "self-center"),
                         "data-testid": "project-close-all",
@@ -227,12 +228,12 @@ function FolderRow({ folder, hostId }) {
             }),
             folder.active && folder.sessions.map((session) => _jsx(SessionItem, { session: session }, session.id)),
             confirmingCloseAll && (_jsx(ConfirmDialog, {
-                message: `Close all ${count} session${count === 1 ? "" : "s"} in "${name}"? Their agents and shells end; the folder and the agents' transcripts stay on disk.`,
+                message: `Close all ${closable.length} session${closable.length === 1 ? "" : "s"} in "${name}"? Their agents and shells end; the folder and the agents' transcripts stay on disk.`,
                 confirmLabel: "Close all",
                 cancelLabel: "Cancel",
                 onConfirm: () => {
                     // The folder's own sessions at click time, never another folder's.
-                    for (const session of folder.sessions)
+                    for (const session of closable)
                         runCommand("session.close", { id: session.id });
                     setConfirmingCloseAll(false);
                 },

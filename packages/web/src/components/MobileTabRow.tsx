@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MobilePaneKind } from "@perch/sdk";
 import { usePerchStore } from "../store";
 import { fileTabKey, useFileTabs } from "../fileTabs";
+import { useVisualSheet } from "../visualTabs";
 import { useTabOrderVersion } from "../tabOrder";
 import { activeTabId, entryLabel, workspaceTabs, type TabEntry } from "../workspaceTabs";
 import { requestCloseSession } from "../closeGuard";
@@ -34,6 +35,8 @@ export function showOnPhone(entry: TabEntry, onPane: (pane: MobilePaneKind) => v
     return onPane("gitReview");
   }
   if (tab.kind === "browser") return;
+  // A page an agent showed (a tab kept from a wider window): the phone's sheet shows it.
+  if (tab.kind === "visual") return void useVisualSheet.setState({ visual: { id: tab.path, title: tab.title || "Page" } });
   files.open(tab.workspaceId, tab.path, tab.kind, tab.scope);
   onPane("files");
 }

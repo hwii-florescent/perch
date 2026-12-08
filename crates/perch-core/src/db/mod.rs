@@ -25,9 +25,12 @@ mod browser_history;
 pub use browser_history::BrowserHistoryRow;
 mod agent_mail;
 mod bots;
+mod browser_notes;
 mod instructions;
 pub use agent_mail::{Cancelled, Enqueued, MailRow, NewMail};
-pub use bots::{BotEventRow, BotPostRow, BotRow, EventQueued, NewBotPost, OpenBotEvent};
+pub use bots::{
+    BotEventRow, BotPostRow, BotRow, BotWaiting, EventQueued, NewBotPost, OpenBotEvent,
+};
 mod reporter;
 pub use reporter::{ReporterRun, StoredSummary};
 mod sub_sessions;
@@ -36,6 +39,8 @@ mod suggestions;
 pub use suggestions::{Added, SuggestionRow};
 mod workspace_order;
 pub use workspace_order::{ORDER_PROJECTS, ORDER_SESSIONS};
+mod visuals;
+pub use visuals::VisualRow;
 mod prompts;
 pub use prompts::{
     AgentChangeSnapshotFinish, AgentChangeSnapshotRow, AgentChangeSnapshotStart, PromptClaim,
@@ -50,7 +55,7 @@ pub use file_buffers::{
     MAX_FILE_BUFFERS_PER_WORKSPACE, MAX_FILE_BUFFER_BYTES, MAX_FILE_BUFFER_WATCHES,
 };
 mod projects;
-pub use projects::{ProjectRow, WorkspaceRow, WorkspaceSnapshot};
+pub use projects::{ProjectRow, WorkspaceRow, WorkspaceSnapshot, WorktreeSetup};
 mod sessions;
 pub(crate) use sessions::SESSION_VISIBILITY_FILTER;
 pub use sessions::{MessageRow, SessionListRow, SessionRow};
@@ -66,6 +71,13 @@ pub struct HistoryDb {
     /// The folder bots' homes are in (`<data dir>/bots`), set by the core at boot: a new bot's home name is
     /// never one a folder there already has, so a deleted bot's home is never inherited (`db::bots`).
     bots_root: Mutex<Option<std::path::PathBuf>>,
+    /// The folder browser notes' pictures are in (`<data dir>/browser-notes`), set by the core at boot: a removed
+    /// project's go with it (`delete_project`).
+    browser_notes_root: Mutex<Option<std::path::PathBuf>>,
+    /// The sessions with a `chat_visuals` row, read at open and added to as visuals are kept: every snapshot sent to a
+    /// viewer asks for its session's visuals, and most sessions have none (`db::visuals`). A deleted session may stay
+    /// listed; its query then finds nothing.
+    visual_sessions: Mutex<std::collections::HashSet<String>>,
 }
 
 /// Borrow the application's existing SQLite connection for bounded auxiliary
@@ -98,12 +110,17 @@ impl HistoryDb {
         let conn = Connection::open(db_path)?;
         Self::back_up_before_run_identity(&conn, db_path)?;
         Self::back_up_before_bots(&conn, db_path)?;
+        Self::back_up_before_visuals(&conn, db_path)?;
+        Self::back_up_before_browser_notes(&conn, db_path)?;
         let db = Self {
             conn: Mutex::new(conn),
             limits: Mutex::new(Default::default()),
             bots_root: Mutex::new(None),
+            browser_notes_root: Mutex::new(None),
+            visual_sessions: Mutex::default(),
         };
         db.migrate()?;
+        *db.visual_sessions.lock().unwrap() = db.sessions_with_visuals()?;
         Ok(db)
     }
 
@@ -212,6 +229,10 @@ impl HistoryDb {
 
     pub fn set_bots_root(&self, root: std::path::PathBuf) {
         *self.bots_root.lock().unwrap() = Some(root);
+    }
+
+    pub fn set_browser_notes_root(&self, root: std::path::PathBuf) {
+        *self.browser_notes_root.lock().unwrap() = Some(root);
     }
 
     /// Additive migration: creates the full-shape tables for fresh installs,
@@ -881,8 +902,10 @@ impl HistoryDb {
 
         Self::migrate_attention(&conn)?;
         Self::migrate_browser_history(&conn)?;
+        Self::migrate_browser_notes(&conn)?;
         Self::migrate_workspace_order(&conn)?;
         Self::migrate_bots(&conn)?;
+        Self::migrate_visuals(&conn)?;
         // Materialize first-class project/workspace metadata for every old
         // session. This is a metadata-only pass: it never creates a runtime,
         // resumes an agent, or changes an existing archived project flag.

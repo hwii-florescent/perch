@@ -290,6 +290,7 @@ const sessionsOf = (nav) => {
   const add = (list) => { for (const s of list ?? []) out.set(s.id, s); };
   const walk = (workspaces) => { for (const w of workspaces ?? []) { add(w.sessions); walk(w.children); } };
   add(nav.sessions);
+  add(nav.bots);
   for (const project of [...(nav.projects ?? []), nav.quickchat].filter(Boolean)) { add(project.sessions); walk(project.workspaces); }
   for (const section of nav.status ?? []) add(section.sessions);
   return out;
@@ -559,6 +560,8 @@ export function copyFor(cx, screen) {
     keybindings: () => snapshot("keybindings", () => perch.keybindings()),
     planUsage: () => snapshot("planUsage", () => perch.planUsage()),
     notifications: () => snapshot("notifications", () => perch.notifications()),
+    // Settings > General > Browser: the Projects whose agents may use local pages until Perch quits.
+    localAccess: () => snapshot("localAccess", () => perch.localAccess()),
     // The window's requests (`perch.requests()`: a count per kind, one more per request), as the web's window events:
     // `listener` runs once for each request made after it subscribed.
     onRequest(kind, listener) {
@@ -637,10 +640,54 @@ export function copyFor(cx, screen) {
         console.error(`react-runtime: holdKeyboard: ${error?.message ?? error}`);
       }
     },
+    /** The window asks this copy to take the keyboard (`{ serial, edge }`: F6, or Tab out of the part before it), else
+     * null. It answers with `focusDone(serial)`, or with `leaveKeyboard` when it has no stop to take it. */
+    focusRequest: () => {
+      try {
+        return perch.focusRequest();
+      } catch {
+        return null;
+      }
+    },
+    focusDone: (serial) => {
+      try {
+        perch.focusDone(serial);
+      } catch (error) {
+        console.error(`react-runtime: focusDone: ${error?.message ?? error}`);
+      }
+    },
+    /** The keyboard leaves this copy for the next part of the window (`"next"`, `"prev"`), or for the focused pane
+     * (`"pane"`). A screen drawn on its own (no window) has nowhere to send it. */
+    leaveKeyboard: (dir) => {
+      try {
+        perch.leaveKeyboard(dir);
+      } catch (error) {
+        console.error(`react-runtime: leaveKeyboard: ${error?.message ?? error}`);
+      }
+    },
+    /** Whether this copy's opening is the modal screen on top (the keyboard is its to take): true when no window is
+     * attached (a screen drawn on its own), and false for a copy a later opening replaced. */
+    isTopModal: () => {
+      try {
+        return !!perch.isTopModal();
+      } catch {
+        return true;
+      }
+    },
+    /** While tests probe: where the focus is and which controls Tab visits (`Perch::focus_report`). */
+    reportFocus: (report) => {
+      try {
+        perch.reportFocus(report);
+      } catch (error) {
+        console.error(`react-runtime: reportFocus: ${error?.message ?? error}`);
+      }
+    },
     shortcutLabel: (id) => perch.shortcutLabel(id),
     // Settings' pages: the core's settings and computers as it last sent them, what the Keyboard page shows and records,
     // and a change sent to the core (`send("settings.update", {patch})`, `hosts.upsert`, `hosts.delete`).
     settings: () => snapshot("settings", () => perch.settings()),
+    /** This computer's storage scan (`storage.state`), null before the first (`stock:storage`). */
+    storageScan: () => snapshot("storageScan", () => perch.storageScan()),
     hostEntries: () => snapshot("hostEntries", () => perch.hostEntries()),
     keyboard: () => snapshot("keyboard", () => perch.keyboard()),
     recordKey: (id, event) => {
@@ -649,8 +696,9 @@ export function copyFor(cx, screen) {
     },
     themes: () => perch.themes(),
     lightThemes: () => perch.lightThemes(),
-    /** An https link a click on an anchor opens in the browser. */
-    openLink: (url) => { perch.run("link.open", { url: String(url) }).catch(answer((error) => console.error(`perch.run link.open: ${error?.message ?? error}`))); },
+    /** An http(s) link a click on an anchor opens in the browser; `keys` are that click's Cmd, Ctrl and Shift (Settings, then
+     * these, say where). */
+    openLink: (url, keys) => { perch.run("link.open", { url: String(url), meta: !!keys?.metaKey, ctrl: !!keys?.ctrlKey, shift: !!keys?.shiftKey }).catch(answer((error) => console.error(`perch.run link.open: ${error?.message ?? error}`))); },
     /** The screen wants Escape for itself (`want`: a search text to clear, a key being recorded) or lets the window
      * have it again. Two reasons may hold it at once, so the window is told only when they change. */
     holdEscape(reason, want) {
@@ -960,6 +1008,8 @@ function lazyDiff(id, diffRevision, summary) {
 export const naming = probing;
 
 export const files = {
+  // Whether tests read the screen's names (the focus ring is named while they do).
+  probing: () => naming(),
   icon: (id, markup, color) => Icon.new(id, { markup, color: color ?? "" }),
   // An engine slot's native element, by kind and key (`perch-engine`).
   engine: (engine, key) => engines.Engine.new(key, { engine }),

@@ -472,10 +472,11 @@ pub fn drawer_toggle(
 }
 
 /// One of the drawer's tabs (`WorkspaceToolsTabs`): a 28 px pill that fills while it is the one
-/// shown.
+/// shown. `count` follows the label, dimmed (the Git tab's changed paths, "Git 4").
 pub fn tools_tab(
     tab: Tools,
     active: bool,
+    count: Option<usize>,
     tokens: Tokens,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -501,6 +502,14 @@ pub fn tools_tab(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(tab.label())
+        .when_some(count, |d, n| {
+            d.child(
+                div()
+                    .ml(px(5.))
+                    .text_color(tokens.subtext)
+                    .child(n.to_string()),
+            )
+        })
 }
 
 /// The 8 px gutter between a column and the main card, which resizes the column: a short pill

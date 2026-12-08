@@ -49,7 +49,8 @@
     ["panes.focus.left","ArrowLeft",null,5],
     ["panes.focus.right","ArrowRight",null,5],
     ["panes.focus.up","ArrowUp",null,5],
-    ["panes.focus.down","ArrowDown",null,5]
+    ["panes.focus.down","ArrowDown",null,5],
+    ["terminal.find","KeyF","f",1]
   ],
   "close": {
     "Super+KeyW": [

@@ -1,0 +1,8 @@
+Acceptance 5 is not fully met: the desktop shows the empty Bots heading, but its `+` is invisible until hover or keyboard focus.
+
+1. **Important — `packages/web/src/stock-ui/sidebar/overview.tsx:601`.** Open the desktop sidebar with no saved bots and leave the pointer outside the Bots row: the heading appears above Projects, but there is no visible way to create the first bot. `PROJECT_ICON` sets the button’s opacity to zero at rest. Both existing `no-bots` captures show the omission. The stock-ui test checks the button’s label and dispatches a click without checking visibility, and the parity fixture does not measure the `+` directly. Make it visible at rest in the empty state and add a visibility assertion.
+2. **Nit — `packages/web/src/stock-ui/sidebar/bots.test.tsx:173`.** The empty-state test covers In one list only with shortcut hints off and does not cover By status. If the `organize === "project"` guard were removed, both views would still pass ordinary checks, but holding the project shortcut modifier would reveal a stray empty Bots heading. Test both views with hints active.
+
+Projects spacing matches the existing captures with and without the Bots group. Folding keeps its existing host-specific state and adds no empty rollup. The web, remote hosts, and cores without `bots.v1` retain session-only behavior; the native empty heading requires a successful saved-list response. Neither protocol file changed, and the `+` opens Settings without creating or starting a bot. I rechecked the existing parity artifacts read-only: both `no-bots` themes passed, with no new sidebar parity failures. I did not rerun the test suites.
+
+VERDICT: REQUEST_CHANGES

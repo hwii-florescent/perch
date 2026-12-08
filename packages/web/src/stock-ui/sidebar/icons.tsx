@@ -13,6 +13,13 @@ export const EllipsisIcon = ({ size = 14, className }: IconProps) => (
   </svg>
 );
 
+/** Search: a magnifier. */
+export const SearchIcon = ({ size = 14, className }: IconProps) => (
+  <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+    <circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3.25 3.25" />
+  </svg>
+);
+
 /** Settings: a cog outline, so it draws the same on every platform. */
 export const GearIcon = ({ size = 16, className }: IconProps) => (
   <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">

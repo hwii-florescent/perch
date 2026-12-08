@@ -27,11 +27,12 @@ import {
   writeStoredId,
 } from "./persistence";
 export { readLastAgentChoiceStored } from "./persistence";
-import { activeWorkspaceSessions, effectiveWorkspace, omitKey } from "./selectors";
+import { activeWorkspaceSessions, effectiveWorkspace, isBotLead, omitKey } from "./selectors";
 export {
   activeWorkspaceSessions,
   effectiveActiveProject,
   effectiveWorkspace,
+  isBotLead,
   omitKey,
   projectsForHost,
   sessionIdsForProject,
@@ -228,8 +229,13 @@ export interface PerchState {
   /** Controls whether the settings panel is open. Stage D renders the modal;
    * Stage C only wires up the open action from the sidebar gear button. */
   settingsOpen: boolean;
-  settingsPage: "main" | "agents";
+  settingsPage: "main" | "agents" | "permissions";
   openAgentCatalog: () => void;
+  /** Opens Settings on Permissions (macOS: Full Disk Access and the rest). */
+  openPermissions: () => void;
+  /** The Storage popup (`StorageDialog`): the app menu and Settings > General open it. */
+  storageOpen: boolean;
+  setStorageOpen: (open: boolean) => void;
   /** Current settings from the server, populated after fetchSettings(). */
   settings: SettingsData | null;
   /** Current SSH hosts from the server, populated after fetchHosts(). */
@@ -281,6 +287,8 @@ export interface PerchState {
   workspaceProjectCreate: WorkspaceProjectCreateState | null;
   activeProjectId: string | null;
   activeWorkspaceId: string | null;
+  /** Bots' sessions whose tab was closed here: the strip leaves them out until they are opened again. */
+  putAway: string[];
   fetchWorkspaceSnapshot: (hostId?: string, projectId?: string) => void;
   createWorkspaceProject: (path: string, name?: string, hostId?: string) => string | null;
   clearWorkspaceProjectCreate: () => void;
@@ -553,6 +561,11 @@ export interface WorktreeCreateExtra {
   startFrom?: string;
   /** Capability `workspace.nest`: nest the new workspace under this one. */
   parentWorkspaceId?: string;
+  /** Capability `project.setup.v1`: run the project's setup command in the new checkout; the command exactly as the
+   * form showed it (the core runs nothing when the saved one differs). */
+  runSetup?: string;
+  /** With `runSetup`: the folder the form showed it running in (the core runs nothing in any other). */
+  setupFolder?: string;
 }
 
 /** Any of the three replies a `worktree.*` request can produce. */
@@ -869,6 +882,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
   cliError: null,
   settingsOpen: false,
   settingsPage: "main",
+  storageOpen: false,
   settings: null,
   hosts: [],
   hostStates: {},
@@ -902,6 +916,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
   workspaceProjectCreate: null,
   activeProjectId: readStoredId(ACTIVE_PROJECT_ID_STORAGE_KEY),
   activeWorkspaceId: readStoredId(ACTIVE_WORKSPACE_ID_STORAGE_KEY),
+  putAway: [],
   worktrees: {},
   worktreeMenuRequest: null,
   worktreeJobs: [],
@@ -1061,6 +1076,7 @@ export const usePerchStore = create<PerchState>((set, get) => ({
   },
 
   switchSession: (sessionId) => {
+    if (get().putAway.includes(sessionId)) set({ putAway: get().putAway.filter((id) => id !== sessionId) });
     if (get().sessionId === sessionId) return;
     const s = get().sessions.find((s) => s.id === sessionId);
     const newHostId = s?.hostId ?? "local";
@@ -1375,6 +1391,8 @@ export const usePerchStore = create<PerchState>((set, get) => ({
     set({ settingsOpen: open, settingsPage: "main" });
   },
   openAgentCatalog: () => set({ settingsOpen: true, settingsPage: "agents" }),
+  openPermissions: () => set({ settingsOpen: true, settingsPage: "permissions" }),
+  setStorageOpen: (open) => set({ storageOpen: open }),
 
   fetchSettings: () => {
     socket.send({ type: "settings.get" });
@@ -1491,6 +1509,8 @@ export const usePerchStore = create<PerchState>((set, get) => ({
       ...(extra?.name ? { name: extra.name } : {}),
       ...(extra?.startFrom ? { startFrom: extra.startFrom } : {}),
       ...(extra?.parentWorkspaceId ? { parentWorkspaceId: extra.parentWorkspaceId } : {}),
+      ...(extra?.runSetup ? { runSetup: extra.runSetup } : {}),
+      ...(extra?.setupFolder ? { setupFolder: extra.setupFolder } : {}),
     });
   },
 
@@ -1540,6 +1560,8 @@ export const usePerchStore = create<PerchState>((set, get) => ({
       ...(extra?.name ? { name: extra.name } : {}),
       ...(extra?.startFrom ? { startFrom: extra.startFrom } : {}),
       ...(extra?.parentWorkspaceId ? { parentWorkspaceId: extra.parentWorkspaceId } : {}),
+      ...(extra?.runSetup ? { runSetup: extra.runSetup } : {}),
+      ...(extra?.setupFolder ? { setupFolder: extra.setupFolder } : {}),
     });
   },
   cancelWorktreeJob: (jobId) => socket.send({ type: "worktree.job.cancel", jobId }),
@@ -1689,11 +1711,15 @@ export const deletingSessionIds = new Set<string>();
 /** Leaving the active session lands on a neighbouring session of the same
  * workspace, like a browser; leaving its last session keeps the workspace
  * (its open files and reviews stay tabs, `fileTabs.ts` selects one) and
- * shows its home screen, never another workspace's session. */
-function leaveSession(state: PerchState, sessionId: string): void {
+ * shows its home screen, never another workspace's session. A bot's home is no
+ * place to start a session (the core lists its Project to no one): leaving it
+ * shows the app's home screen, unless `hasFiles` is open there. */
+export function leaveSession(state: PerchState, sessionId: string, hasFiles = false): void {
   if (state.sessionId !== sessionId) return;
   const siblings = activeWorkspaceSessions(state).filter((s) => s.id !== sessionId);
-  switchAwayFromActiveSession(siblings, state.activeHostId, effectiveWorkspace(state)?.id);
+  const workspace = effectiveWorkspace(state);
+  const botHome = !hasFiles && isBotLead(state.sessions.find((s) => s.id === sessionId)) && !state.workspaceProjects.some((project) => project.id === workspace?.projectId);
+  switchAwayFromActiveSession(siblings, state.activeHostId, botHome ? undefined : workspace?.id);
 }
 
 /**

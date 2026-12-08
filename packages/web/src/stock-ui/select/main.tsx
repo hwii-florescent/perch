@@ -31,7 +31,12 @@ export default function Select({ value, onChange, options, className, ariaLabel,
   const [typed, setTyped] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<CSSProperties>({});
+  // Where the open list goes, from the trigger's box; null until it is known, and the list is not drawn before: a
+  // renderer that lays out after the commit (the native client) would otherwise draw it unplaced for a frame.
+  const [place, setPlace] = useState<{ row: CSSProperties; start: number; maxHeight: number } | null>(null);
+  // Whether the open list scrolls. WebKit sizes a scrolling box without its scrollbar, so the bar then takes the room of
+  // the widest row and its label ends in an ellipsis: a list that scrolls keeps the bar's gutter in its width.
+  const [scrolls, setScrolls] = useState(false);
   const search = useRef({ text: "", at: 0 });
 
   const shown = freeText && typed && value ? options.filter((option) => textOf(option).toLowerCase().includes(value.toLowerCase()) || option.value.toLowerCase().includes(value.toLowerCase())) : options;
@@ -61,31 +66,22 @@ export default function Select({ value, onChange, options, className, ariaLabel,
   const last = () => shown.length - 1 - [...shown].reverse().findIndex((option) => !option.disabled);
 
   useLayoutEffect(() => {
-    if (!open || !anchor.current) { setStyle((current) => (current.left === undefined ? current : {})); return; }
+    if (!open || !anchor.current) { setPlace(null); return; }
     const rect = anchor.current.getBoundingClientRect();
     const below = window.innerHeight - rect.bottom - GAP - EDGE;
     const above = rect.top - GAP - EDGE;
     const flip = below < 160 && above > below;
-    setStyle({
-      position: "fixed",
-      left: Math.min(Math.max(EDGE, rect.left), Math.max(EDGE, window.innerWidth - rect.width - EDGE)),
-      // As wide as its longest label (a session title, a path), never wider than the window.
-      width: "max-content",
-      minWidth: rect.width,
-      maxWidth: window.innerWidth - 2 * EDGE,
+    setPlace({
+      // A row across the window (less its margins) holding the list at the trigger's left edge.
+      row: { left: EDGE, width: window.innerWidth - 2 * EDGE, ...(flip ? { bottom: window.innerHeight - rect.top + GAP } : { top: rect.bottom + GAP }) },
+      start: Math.max(0, rect.left - EDGE),
       maxHeight: Math.min(flip ? above : below, 320),
-      ...(flip ? { bottom: window.innerHeight - rect.top + GAP } : { top: rect.bottom + GAP }),
-      overflowY: "auto",
     });
   }, [open, shown.length]);
-  // The trigger may sit near the right edge while the list is wider than it: slide the list back inside.
   useLayoutEffect(() => {
     const box = list.current;
-    if (!open || !box || style.left === undefined) return;
-    const right = box.getBoundingClientRect().right;
-    const limit = window.innerWidth - EDGE;
-    if (right > limit) setStyle((current) => ({ ...current, left: Math.max(EDGE, Number(current.left) - (right - limit)) }));
-  }, [open, style]);
+    setScrolls(!!box && box.scrollHeight > box.clientHeight + 1);
+  }, [open, place, shown.length]);
   useEffect(() => {
     if (!open) return;
     // Anchored to a pixel position: any move of the page under it, or a resize, would strand it.
@@ -102,7 +98,7 @@ export default function Select({ value, onChange, options, className, ariaLabel,
     if (!row || !box) return;
     if (row.offsetTop < box.scrollTop) box.scrollTop = row.offsetTop;
     else if (row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = row.offsetTop + row.offsetHeight - box.clientHeight;
-  }, [open, active]);
+  }, [open, active, place]);
   useDismissOnOutsideClick(open, (next) => { if (!next) close(); }, anchor, list);
 
   function handleKey(event: KeyboardEvent<HTMLElement>) {
@@ -183,30 +179,41 @@ export default function Select({ value, onChange, options, className, ariaLabel,
           <Chevron open className="shrink-0 text-subtext-0" />
         </button>
       )}
-      {open && shown.length > 0 && createPortal(
-        <div ref={list} id={listId} role="listbox" aria-label={ariaLabel} className={cn("z-[9999]", menuPanel)} style={style}
-          // Focus stays on the trigger, and a menu or dialog holding this select must not see the press
-          // as an outside click (its document listener would unmount us before the option's click).
-          onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
-          // React events cross portals: a click here would otherwise reach the select's React ancestors
-          // (a row that toggles on click, say) although the list is not inside them in the page.
-          onClick={(event) => event.stopPropagation()}>
-          {shown.map((option, index) => (
-            <div
-              key={option.value}
-              id={optionId(index)}
-              role="option"
-              aria-selected={option.value === value}
-              aria-disabled={option.disabled || undefined}
-              data-value={option.value}
-              className={cn(OPTION, index === active && !option.disabled && "bg-surface-0")}
-              onMouseEnter={() => { if (!option.disabled) setActive(index); }}
-              onClick={() => pick(option)}
-            >
-              <span className="min-w-0 truncate">{option.label}</span>
-              {option.value === value && <span aria-hidden="true" className="shrink-0 text-accent">✓</span>}
-            </div>
-          ))}
+      {open && shown.length > 0 && place && createPortal(
+        // The list is as wide as its longest label (a session title, a path), never wider than the row. Where it would
+        // pass the window's right edge, the space before it gives way and it slides back inside: the layout places it,
+        // in the same frame, with nothing measured but the trigger.
+        <div className="pointer-events-none fixed z-[9999] flex items-start" style={place.row}>
+          <div aria-hidden="true" className="min-w-0 shrink" style={{ flexBasis: place.start }} />
+          <div ref={list} id={listId} role="listbox" aria-label={ariaLabel} className={cn("pointer-events-auto max-w-full shrink-0", menuPanel)} style={{ maxHeight: place.maxHeight, overflowY: "auto", ...(scrolls ? { scrollbarGutter: "stable" } : {}) }}
+            // Focus stays on the trigger, and a menu or dialog holding this select must not see the press
+            // as an outside click (its document listener would unmount us before the option's click).
+            onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
+            // React events cross portals: a click here would otherwise reach the select's React ancestors
+            // (a row that toggles on click, say) although the list is not inside them in the page.
+            onClick={(event) => event.stopPropagation()}>
+            {shown.map((option, index) => (
+              <div
+                key={option.value}
+                id={optionId(index)}
+                role="option"
+                aria-selected={option.value === value}
+                aria-disabled={option.disabled || undefined}
+                data-value={option.value}
+                className={cn(OPTION, index === active && !option.disabled && "bg-surface-0")}
+                onMouseEnter={() => { if (!option.disabled) setActive(index); }}
+                onClick={() => pick(option)}
+              >
+                {option.description ? (
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">{option.label}</span>
+                    <span className="truncate text-[0.7rem] text-subtext-0">{option.description}</span>
+                  </span>
+                ) : <span className="min-w-0 truncate">{option.label}</span>}
+                {option.value === value && <span aria-hidden="true" className="shrink-0 text-accent">✓</span>}
+              </div>
+            ))}
+          </div>
         </div>,
         document.body,
       )}

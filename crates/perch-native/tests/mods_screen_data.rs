@@ -34,11 +34,10 @@ const SCREENS: [&str; 16] = [
     "worktree",
 ];
 
-/// The states whose web strip also holds review and browser tabs, which the native strip does not
-/// hold yet: there only the web's session and file tabs are compared; the rest of `workspaceTabs`
-/// is compared as everywhere else.
-const SESSIONS_AND_FILES: &[(&str, &str)] =
-    &[("tabs", "files-and-pages"), ("pane-header", "corner")];
+/// The states whose web strip also holds review and browser tabs, which the native fixture feed does
+/// not give the pane header's strip: there only the web's session and file tabs are compared; the rest
+/// of `workspaceTabs` is compared as everywhere else.
+const SESSIONS_AND_FILES: &[(&str, &str)] = &[("pane-header", "corner")];
 
 /// Every difference the native client cannot remove, and why.
 const EXCEPTIONS: &[Exception] = &[
@@ -125,14 +124,13 @@ const WEB_ONLY_BINDINGS: &[&str] = &[
     "Add project",
     "New workspace (worktree)",
     "Open this project's worktree menu",
-    // Worded for the web's launcher, which also offers files and browsers.
-    "New session: pick a project, then an agent, terminal or file",
 ];
 
-/// The native window's rows the web's help has not: its wording of New session and its terminal
-/// select-all.
+/// The native window's rows the web's help has not: its terminal select-all and the region keys.
 const NATIVE_ONLY_BINDINGS: &[&str] = &[
-    "New session: pick a computer, a project, then an agent or terminal",
+    // F6 moves the keyboard between the window's parts; the web page does that with Tab alone.
+    "Move the keyboard to the next part of the window",
+    "Move the keyboard to the previous part of the window",
     "Select all of the terminal's text",
 ];
 

@@ -1,5 +1,5 @@
 //! General settings, the stock screen `stock:settings-general`: how agent tabs are viewed and what Enter does while an
-//! agent works, tab behaviour, the browser's search and history, and the folder new sessions start in. Settings > General shows it (the
+//! agent works, tab behaviour, the browser's search and history, Storage, and the folder new sessions start in. Settings > General shows it (the
 //! phone keeps Perch's own); or the person's package chosen for it (`perch mod use stock:settings-general <id>`) with
 //! the same props.
 //!
@@ -68,7 +68,7 @@ function Tabs({ settings, isMobile, agentChoices, actions }: Props) {
   );
 }
 
-function Browser({ settings, searchEngines, actions }: Props) {
+function Browser({ settings, searchEngines, localAccess, actions }: Props) {
   // The history is a convenience list, so clearing it asks nothing; the row says it happened for a moment.
   const [cleared, setCleared] = useState(false);
   useEffect(() => {
@@ -78,6 +78,17 @@ function Browser({ settings, searchEngines, actions }: Props) {
   }, [cleared]);
   return (
     <SettingsGroup title="Browser">
+      <SettingRow title="Open web links in" description="Links in terminals, chat and Markdown: a click opens one where this setting says, Cmd-click in the system browser, Shift-click in the other place. In a terminal, a program that uses the mouse (vim, tmux) keeps the plain click; Cmd-click still opens the link.">
+        <Select
+          className={settingsClass.select}
+          testId="settings-browser-links"
+          ariaLabel="Open web links in"
+          disabled={!settings}
+          value={settings?.browserLinks ?? "perch"}
+          onChange={(value) => actions.updateSettings({ browserLinks: value as "system" | "perch" })}
+          options={[{ value: "system", label: "System browser" }, { value: "perch", label: "Perch" }]}
+        />
+      </SettingRow>
       <SettingRow title="Default search engine" description="Used for searches from the address bar in browser tabs and the drawer.">
         <Select
           className={settingsClass.select}
@@ -92,8 +103,69 @@ function Browser({ settings, searchEngines, actions }: Props) {
       <SettingRow title="Search suggestions" description="Ask the search engine to complete what you type in the address bar. Off by default: everything you type, even if you never search, is sent to the engine. Addresses are never sent.">
         <Switch label="Search suggestions" testId="settings-browser-search-suggestions" checked={settings?.browserSearchSuggestions === true} onChange={(on) => actions.updateSettings({ browserSearchSuggestions: on })} />
       </SettingRow>
+      <SettingRow title="Safari Web Inspector" description="Lets Safari's Develop menu inspect pages in browser tabs and the drawer, for you only: no agent can turn it on. Off by default. Needs macOS 13.3 or later.">
+        <Switch label="Allow Safari Web Inspector on browser pages" testId="settings-browser-web-inspector" checked={settings?.browserWebInspector === true} onChange={(on) => actions.updateSettings({ browserWebInspector: on })} />
+      </SettingRow>
       <SettingRow title="Browsing history" description={cleared ? "Cleared." : "Pages suggested in the address bar. Kept on this device only."}>
         <button type="button" className={settingsClass.secondary} data-testid="settings-browser-clear-history" onClick={() => { actions.clearBrowsingHistory(); setCleared(true); }}>Clear history</button>
+      </SettingRow>
+      {localAccess?.map((project) => (
+        <SettingRow key={project.id} title={`Local pages in ${project.name}`} description="Agents in this Project use pages on this Mac (localhost, any port) without asking, until Perch quits.">
+          <button type="button" className={settingsClass.secondary} aria-label={`Ask again before agents in ${project.name} use local pages`} data-testid="settings-browser-local-access-end" onClick={() => actions.endLocalAccess?.(project.id)}>Ask again</button>
+        </SettingRow>
+      ))}
+      {Array.isArray(settings?.browserProfiles) && <BrowserProfiles profiles={settings.browserProfiles} actions={actions} />}
+    </SettingsGroup>
+  );
+}
+
+/** The browser profiles the person made (a core that keeps them always sends the list): add one by name, remove one
+ * (and, in each app, its data) after a confirm. Default and Agent are always there and not listed. */
+function BrowserProfiles({ profiles, actions }: { profiles: { id: string; name: string }[]; actions: Props["actions"] }) {
+  const [name, setName] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const wanted = name.trim();
+  const taken = ["default", "agent", ...profiles.map((profile) => profile.name.toLowerCase())].includes(wanted.toLowerCase());
+  const problem = !wanted ? "" : taken ? "That name is taken." : profiles.length >= 16 ? "At most 16 profiles." : "";
+  const add = () => {
+    if (!wanted || problem) return;
+    actions.updateSettings({ browserProfiles: [...profiles, { id: "", name: wanted }] });
+    setName("");
+  };
+  return (
+    <SettingRow title="Profiles" description={problem || "Each keeps its own cookies, logins and site data. Pick one for a page from its toolbar. Default is yours; Agent is what agents' pages use. Needs macOS 14 or later."}>
+      <div className="flex flex-col items-end gap-1" data-testid="settings-browser-profiles">
+        {profiles.map((profile) => (
+          <div key={profile.id} className="flex items-center gap-2" data-testid="settings-browser-profile">
+            {removing === profile.id ? (
+              <>
+                <span className={settingsClass.muted}>Remove {profile.name} and its data?</span>
+                <button type="button" className={settingsClass.secondary} onClick={() => setRemoving(null)}>Cancel</button>
+                <button type="button" className={settingsClass.danger} data-testid="settings-browser-profile-remove-confirm" onClick={() => { setRemoving(null); actions.updateSettings({ browserProfiles: profiles.filter((p) => p.id !== profile.id) }); }}>Remove</button>
+              </>
+            ) : (
+              <>
+                <span className={settingsClass.name}>{profile.name}</span>
+                <button type="button" className={settingsClass.secondary} aria-label={`Remove ${profile.name}`} data-testid="settings-browser-profile-remove" onClick={() => setRemoving(profile.id)}>Remove</button>
+              </>
+            )}
+          </div>
+        ))}
+        <form className="flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); add(); }}>
+          <input type="text" className={settingsClass.input} aria-label="New profile name" placeholder="New profile" maxLength={40} data-testid="settings-browser-profile-name" value={name} onChange={(event) => setName(event.target.value)} />
+          <button type="submit" className={settingsClass.secondary} data-testid="settings-browser-profile-add" disabled={!wanted || problem !== ""}>Add</button>
+        </form>
+      </div>
+    </SettingRow>
+  );
+}
+
+function Storage({ isMobile, actions }: Props) {
+  if (isMobile || !actions.openStorage) return null;
+  return (
+    <SettingsGroup title="Storage">
+      <SettingRow title="Storage" description="Find build output and caches you can delete.">
+        <button type="button" className={settingsClass.select} data-testid="settings-open-storage" onClick={() => actions.openStorage?.()}>Open…</button>
       </SettingRow>
     </SettingsGroup>
   );
@@ -129,5 +201,5 @@ function NewSessions({ settings, actions }: Props) {
 }
 
 export default function GeneralSettings(props: Props) {
-  return <><Chat {...props} /><Tabs {...props} /><Browser {...props} /><NewSessions {...props} /></>;
+  return <><Chat {...props} /><Tabs {...props} /><Browser {...props} /><Storage {...props} /><NewSessions {...props} /></>;
 }

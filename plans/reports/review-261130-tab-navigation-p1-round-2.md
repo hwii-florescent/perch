@@ -1,0 +1,17 @@
+The committed tests pass, but the probes found stale keyboard activation and focus handoffs that can send keys to the wrong control or screen.
+
+1. **Major — `crates/perch-native/mods-runtime/react/renderer.mjs:428–436`: Enter can still click a detached button.** The round‑1 repro is fixed when the button was removed *before* the next keypress. But a probe whose `onKeyDown` removed the focused button still ran its `onClick` on that same Enter: the renderer checks attachment before dispatch, then reuses the target after React commits. **Fix:** Revalidate the original target after `keydown` and before default activation. Clear detached active elements so listeners and later focus moves do not see stale focus.
+
+2. **Major — `crates/perch-native/mods/react-runtime/screen.js:148–159,260–265`: Deferred focus claims can override the current keyboard owner.** A controlled timer probe confirmed that the uncovered modal now regains keyboard focus without resetting its DOM focus. It also showed that the Settings recorder can take focus from a modal above it, and that a pending in-flow focus callback can take focus back after the terminal acquires it. **Fix:** Apply the same ownership checks to all deferred claims. Skip redundant claims when the screen already owns focus, and invalidate pending claims when focus moves elsewhere.
+
+3. **Major — `crates/perch-native/mods-runtime/react/renderer.mjs:539–546`: A batched Tab can end on a detached stop.** A state-changing blur that leaves the destination mounted now describes once. When the blur instead removed the next stop, the probe fired that stop’s `onFocus`, then left `activeElement` detached even though another live stop followed it. **Fix:** Validate the destination against the committed tree and recover to a live stop before reporting a successful move. Add a test where blur removes the destination.
+
+4. **Minor — `crates/perch-native/mods-runtime/react/renderer.mjs:172–174`: A button in the first legend can receive Tab but not Enter.** The tab walk now correctly admits the first legend’s button and skips ordinary disabled descendants and stray summaries. The click guard still rejects the legend button: the probe returned `true` for Enter but recorded zero clicks. **Fix:** Share the disabled-fieldset rule between traversal and activation, including the first-legend exception.
+
+5. **Minor — `crates/perch-native/mods-runtime/react/renderer.mjs:508–514`: Controlled radio peers still appear checked during `onChange`.** The uncontrolled radio probe passed, including click `detail: 0`. A controlled pair’s `onChange` saw both radios checked because the peer’s temporary unchecked state was discarded before the event. **Fix:** Keep the peer override through `input` and `change`, then reconcile it with the controlled props.
+
+6. **Minor — `crates/perch-native/mods-runtime/react/renderer.mjs:329–334,539–543`: A lone stop restores its ring but fires duplicate `focus` events.** The probe observed three `onFocus` calls for the initial Tab and two wraps onto the same button. **Fix:** Update focus visibility on same-stop wrap without dispatching `focus` again.
+
+**Verification:** All 177 Node tests and the headless `mods_floating_window` harness passed. The competing-owner timer cases were probed with test doubles, not reproduced in a native window. Confirmed the focus-report walk and storage are probe-gated. No new evidence warranted reopening round‑1 findings 2, 3, or 5. No source files were modified.
+
+Verdict: FAIL

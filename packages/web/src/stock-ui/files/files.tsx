@@ -553,32 +553,30 @@ export function WorkspaceFilesView({ workspaceId, initialPath, onPathChange, lay
           )}
           aria-label="Workspace file tree"
         >
-          <div className="flex shrink-0 items-center gap-1 px-3 py-[3px]">
-            {!searchOpen && <>
-              <HeaderIcon label="Search files" onClick={() => setSearchOpen(true)}>
-                <circle cx="6.5" cy="6.5" r="4" /><path d="m9.5 9.5 4 4" />
-              </HeaderIcon>
-              <HeaderIcon label="New file" onClick={() => setMenu({ entry: null, x: 0, y: 0, stage: "newFile" })}>
-                <path d="M9 2H4.5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5.5zM9 2v3.5h3.5M8 7.5v4M6 9.5h4" />
-              </HeaderIcon>
-              <HeaderIcon label="New folder" onClick={() => setMenu({ entry: null, x: 0, y: 0, stage: "newFolder" })}>
-                <path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM8 7v3.5M6.25 8.75h3.5" />
-              </HeaderIcon>
-            </>}
-            {searchOpen && <input autoFocus type="search" className={cn(ROW_FONT, "min-h-8 min-w-0 flex-1 rounded-ui bg-panel-bg px-2 text-fg placeholder:text-subtext-0 focus-visible:outline focus-visible:outline-1 focus-visible:outline-fg")} aria-label="Search workspace files" placeholder="Search files in workspace…" maxLength={256} value={fileQuery} onChange={(event) => setFileQuery(event.target.value)} onKeyDown={(event) => {
+          {/* One header row the review rail's height, its title as the rail's, then the field under it as the rail's filter. */}
+          <div className="flex min-h-12 shrink-0 items-center gap-1 pr-2 pl-3">
+            <strong className="min-w-0 flex-1 truncate text-[0.8rem] text-fg">Explorer</strong>
+            {isGit && <span className="mr-1 shrink-0 text-[10px] text-subtext-0" data-testid="explorer-git-state" title={git.statusError} role="status">{!git.ready || git.statusState === "error" ? "Git unavailable" : git.statusState === "ready" ? "Git snapshot" : "Updating Git…"}</span>}
+            <HeaderIcon label="Search files" active={searchOpen} onClick={() => { if (searchOpen) setFileQuery(""); setSearchOpen(!searchOpen); }}>
+              <circle cx="7" cy="7" r="4.5" /><path d="m13.5 13.5-3.25-3.25" />
+            </HeaderIcon>
+            <HeaderIcon label="New file" onClick={() => setMenu({ entry: null, x: 0, y: 0, stage: "newFile" })}>
+              <path d="M9 2H4.5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5.5zM9 2v3.5h3.5M8 7.5v4M6 9.5h4" />
+            </HeaderIcon>
+            <HeaderIcon label="New folder" onClick={() => setMenu({ entry: null, x: 0, y: 0, stage: "newFolder" })}>
+              <path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM8 7v3.5M6.25 8.75h3.5" />
+            </HeaderIcon>
+            <HeaderIcon label="Refresh file tree" onClick={refreshTree}><path d="M13 5a5.5 5.5 0 1 0 0 6M13 2v3H10" /></HeaderIcon>
+          </div>
+          {searchOpen && <div className="mx-[0.5rem] mb-[0.35rem] flex shrink-0 items-center gap-[0.4rem] px-[0.2rem] py-[0.3rem] text-subtext-0">
+            <svg className="shrink-0" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m13.5 13.5-3.25-3.25" /></svg>
+            <input autoFocus type="search" className="min-w-0 flex-1 bg-transparent text-[0.72rem] text-fg outline-none placeholder:text-subtext-0" aria-label="Search workspace files" placeholder="Search files in workspace…" maxLength={256} value={fileQuery} onChange={(event) => setFileQuery(event.target.value)} onKeyDown={(event) => {
               if (event.key === "Escape") { setFileQuery(""); setSearchOpen(false); }
               // Down from the search box walks its results (or the tree) with the keyboard.
               if (event.key === "ArrowDown" && rows.length > 0) { event.preventDefault(); setCursor(rows[0]!.path); treeRef.current?.focus(); }
-            }} data-testid="workspace-files-search" />}
-            {searchOpen && <button type="button" className={cn(GHOST_BUTTON, "min-h-8 px-2 text-[0.75rem]")} onClick={() => { setFileQuery(""); setSearchOpen(false); }}>Close</button>}
-          </div>
-          <div className="flex shrink-0 items-center justify-between py-[3px] pr-3 pl-3 text-[length:calc(11px*var(--zoom,1))] font-semibold tracking-[0.06em] text-subtext-0 uppercase">
-            <span>Explorer</span>
-            <div className="flex items-center gap-2">
-              {isGit && <span className="text-[10px] font-normal tracking-normal normal-case" data-testid="explorer-git-state" title={git.statusError} role="status">{!git.ready || git.statusState === "error" ? "Git unavailable" : git.statusState === "ready" ? "Git snapshot" : "Updating Git…"}</span>}
-              <HeaderIcon label="Refresh file tree" onClick={refreshTree}><path d="M13 5a5.5 5.5 0 1 0 0 6M13 2v3H10" /></HeaderIcon>
-            </div>
-          </div>
+            }} data-testid="workspace-files-search" />
+            <button type="button" className={cn(GHOST_BUTTON, "shrink-0 px-1.5 text-[0.7rem]")} onClick={() => { setFileQuery(""); setSearchOpen(false); }}>Close</button>
+          </div>}
           <div
             ref={treeRef}
             role="tree"

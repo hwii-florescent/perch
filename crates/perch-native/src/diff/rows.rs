@@ -6,9 +6,43 @@
 //! server anchored the comment to (path, side, target, revision, range) must still describe the diff on show. A
 //! comment over several lines is drawn under each of them, as the web does.
 
+use crate::editor::highlight::{self, Span};
 use crate::git::store::DiffSnapshot;
 use perch_core::review::{AnchorConfidence, ReviewComment, ReviewSide, ReviewStatus};
-use perch_core::source_control::{DiffFile, DiffLine, DiffLineKind, DiffTarget};
+use perch_core::source_control::{DiffFile, DiffHunk, DiffLine, DiffLineKind, DiffTarget};
+use std::collections::HashMap;
+use std::ops::Range;
+
+/// Why a file shows no lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// Listed without its patch (the comparison was too large to read whole); it is read as it comes into view.
+    Loading,
+    /// Its own patch is past the core's bound.
+    TooLarge,
+    /// Its own read failed.
+    Unreadable,
+}
+
+impl Note {
+    pub fn text(self) -> &'static str {
+        match self {
+            Note::Loading => "Loading…",
+            Note::TooLarge => "Too large to show",
+            Note::Unreadable => "Could not be read",
+        }
+    }
+}
+
+/// Whether `path` is a picture the review shows before and after (PNG, JPEG, GIF, WebP, SVG).
+pub fn is_image(path: &str) -> bool {
+    perch_core::source_control::image_type(path).is_some()
+}
+
+/// A binary file that is not a picture: one line (its header) at the end of the diff.
+pub fn binary_row(file: &DiffFile) -> bool {
+    file.is_binary && !is_image(file_path(file))
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
@@ -41,8 +75,12 @@ pub enum Row {
         number: u32,
         comments: Vec<usize>,
     },
-    /// File `file` is binary: a note in place of its hunks.
-    Binary { file: usize },
+    /// File `file` has no lines to show: one quiet line says why.
+    Note { file: usize, note: Note },
+    /// File `file` is a picture: its before and after, side by side.
+    Images { file: usize },
+    /// "N unmodified lines": the lines of file `file` the diff leaves out before the hunk that follows.
+    Gap { file: usize, lines: u32 },
 }
 
 impl Row {
@@ -54,20 +92,177 @@ impl Row {
             | Row::Line { file, .. }
             | Row::Pair { file, .. }
             | Row::Thread { file, .. }
-            | Row::Binary { file } => *file,
+            | Row::Note { file, .. }
+            | Row::Images { file }
+            | Row::Gap { file, .. } => *file,
         }
     }
 }
 
 /// The diff's rows, the widest line of each file in characters (the shared width of that file's unwrapped lines;
-/// each file scrolls sideways on its own) and the largest line number (the number column's width).
+/// each file scrolls sideways on its own) and each file's largest line number (its number column's width).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rows {
     pub rows: Vec<Row>,
     pub widest: Vec<usize>,
-    pub max_number: u32,
+    pub max_number: Vec<u32>,
     /// Built as [`Row::Pair`]s rather than one [`Row::Line`] per line.
     pub split: bool,
+    /// Each shown file's added and removed lines (its header's `+N −M`).
+    pub counts: Vec<(u32, u32)>,
+    /// The changed part of a paired deletion or addition (file, hunk, line), as a byte range of its text.
+    pub emphasis: HashMap<(usize, usize, usize), Range<usize>>,
+}
+
+/// Syntax colours of every line of `files`, by file, hunk and line. Each side is read in order as one text (the old: its
+/// context and deletions; the new: its context and additions), so a line is coloured in its own side's context; a
+/// context line takes the new side's. A binary file, or one no grammar knows, has none.
+/// ponytail: the lines between hunks are not in the diff, so each side reads as if its hunks were contiguous; a block
+/// comment or string opened in a gap colours the next hunk wrongly until it closes. Reading both revisions whole would
+/// fix it. A parse `live` gives up on stops early (its result is then partial).
+pub fn syntax(files: &[DiffFile], live: &dyn Fn() -> bool) -> Vec<Vec<Vec<Box<[Span]>>>> {
+    files
+        .iter()
+        .map(|file| {
+            let mut out: Vec<Vec<Box<[Span]>>> = file
+                .hunks
+                .iter()
+                .map(|hunk| vec![Box::default(); hunk.lines.len()])
+                .collect();
+            if file.is_binary {
+                return out;
+            }
+            for old in [true, false] {
+                let side: Vec<(usize, usize)> = file
+                    .hunks
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(h, hunk)| {
+                        hunk.lines.iter().enumerate().filter_map(move |(i, line)| {
+                            let on = match line.kind {
+                                DiffLineKind::Context => true,
+                                DiffLineKind::Deletion => old,
+                                DiffLineKind::Addition => !old,
+                            };
+                            on.then_some((h, i))
+                        })
+                    })
+                    .collect();
+                let text: Vec<&str> = side
+                    .iter()
+                    .map(|&(h, i)| file.hunks[h].lines[i].content.as_str())
+                    .collect();
+                let name = file_path_for_side(
+                    file,
+                    if old {
+                        ReviewSide::Old
+                    } else {
+                        ReviewSide::New
+                    },
+                );
+                // No grammar for this side's name (a rename from `notes.txt`), too long, or stopped: the other side
+                // still gets its turn (a stopped parse ends on its first line).
+                let Some(spans) = highlight::spans_of_lines(name, &text, live) else {
+                    continue;
+                };
+                for ((h, i), spans) in side.into_iter().zip(spans) {
+                    out[h][i] = spans;
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// The lines before hunk `h` on one side: its start is the line after which it begins when it has no lines there.
+fn before(start: u32, count: u32) -> u32 {
+    if count == 0 {
+        start
+    } else {
+        start.saturating_sub(1)
+    }
+}
+
+/// How many unchanged lines the diff leaves out before `hunk` (after `previous`, or from the file's start). An added
+/// or deleted file has lines on one side only, so the larger side's count is the gap.
+pub fn gap_before(previous: Option<&DiffHunk>, hunk: &DiffHunk) -> u32 {
+    let side = |start: u32, count: u32, prev: Option<(u32, u32)>| {
+        let end = prev.map_or(0, |(s, c)| before(s, c) + c);
+        before(start, count).saturating_sub(end)
+    };
+    side(
+        hunk.old_start,
+        hunk.old_count,
+        previous.map(|p| (p.old_start, p.old_count)),
+    )
+    .max(side(
+        hunk.new_start,
+        hunk.new_count,
+        previous.map(|p| (p.new_start, p.new_count)),
+    ))
+}
+
+/// The changed middle of `old` against `new`, as a byte range of each: what is left after their common prefix and
+/// suffix. None for identical lines, or lines that share nothing but blanks (rewritten whole: the line's tint says it).
+/// ponytail: one span per line, so several separate edits in a line read as one span; a token diff would tell them
+/// apart.
+pub fn changed_span(old: &str, new: &str) -> Option<(Range<usize>, Range<usize>)> {
+    if old == new {
+        return None;
+    }
+    let common = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| {
+        let mut bytes = 0;
+        let mut words = false;
+        for (x, y) in a.zip(b) {
+            if x != y {
+                break;
+            }
+            bytes += x.len_utf8();
+            words |= !x.is_whitespace();
+        }
+        (bytes, words)
+    };
+    let (prefix, words_before) = common(&mut old.chars(), &mut new.chars());
+    let (suffix, words_after) = common(
+        &mut old[prefix..].chars().rev(),
+        &mut new[prefix..].chars().rev(),
+    );
+    (words_before || words_after).then(|| (prefix..old.len() - suffix, prefix..new.len() - suffix))
+}
+
+/// Pairs each deletion of a run with the addition at the same place in the run after it (`split`: as many as both
+/// runs have; unified: only runs of the same length) and records the changed span of both.
+fn emphasise(lines: &[DiffLine], split: bool, mut put: impl FnMut(usize, Range<usize>)) {
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].kind != DiffLineKind::Deletion {
+            i += 1;
+            continue;
+        }
+        let first = i;
+        while i < lines.len() && lines[i].kind == DiffLineKind::Deletion {
+            i += 1;
+        }
+        let middle = i;
+        while i < lines.len() && lines[i].kind == DiffLineKind::Addition {
+            i += 1;
+        }
+        let (deleted, added) = (middle - first, i - middle);
+        if !split && deleted != added {
+            continue;
+        }
+        for k in 0..deleted.min(added) {
+            let (old, new) = (first + k, middle + k);
+            if let Some((a, b)) = changed_span(&lines[old].content, &lines[new].content) {
+                if !a.is_empty() {
+                    put(old, a);
+                }
+                if !b.is_empty() {
+                    put(new, b);
+                }
+            }
+        }
+    }
 }
 
 /// `review.tsx` `filePath`: the new path, else the old one.
@@ -161,16 +356,38 @@ pub fn build(
     let mut out = Rows {
         split,
         widest: vec![0; diff.files.len()],
+        max_number: vec![0; diff.files.len()],
+        counts: vec![(0, 0); diff.files.len()],
         ..Rows::default()
     };
-    for (fi, file) in diff.files.iter().enumerate() {
+    // Binaries that are not pictures go last, as one line each.
+    let order = (0..diff.files.len())
+        .filter(|&fi| !binary_row(&diff.files[fi]))
+        .chain((0..diff.files.len()).filter(|&fi| binary_row(&diff.files[fi])));
+    for fi in order {
+        let file = &diff.files[fi];
         if shown.is_some_and(|p| file_path(file) != p) {
             continue;
         }
         out.rows.push(Row::File { file: fi });
-        if file.is_binary {
-            out.rows.push(Row::Binary { file: fi });
+        if binary_row(file) {
             continue;
+        }
+        let note = if diff.unreadable.iter().any(|p| p == file_path(file)) {
+            Some(Note::Unreadable)
+        } else if file.deferred {
+            Some(Note::Loading)
+        } else if file.too_large {
+            Some(Note::TooLarge)
+        } else {
+            None
+        };
+        if let Some(note) = note {
+            out.rows.push(Row::Note { file: fi, note });
+            continue;
+        }
+        if is_image(file_path(file)) {
+            out.rows.push(Row::Images { file: fi });
         }
         // The comments on `line`, which `side` of the file it is on.
         let on = |line: &DiffLine| -> Vec<usize> {
@@ -192,11 +409,22 @@ pub fn build(
                 .collect()
         };
         for (hi, hunk) in file.hunks.iter().enumerate() {
+            let lines = gap_before(hi.checked_sub(1).map(|p| &file.hunks[p]), hunk);
+            if lines > 0 {
+                out.rows.push(Row::Gap { file: fi, lines });
+            }
             out.rows.push(Row::Hunk { file: fi, hunk: hi });
+            emphasise(&hunk.lines, split, |line, span| {
+                out.emphasis.insert((fi, hi, line), span);
+            });
             for line in &hunk.lines {
                 out.widest[fi] = out.widest[fi].max(line.content.chars().count());
-                out.max_number = out
-                    .max_number
+                match line.kind {
+                    DiffLineKind::Addition => out.counts[fi].0 += 1,
+                    DiffLineKind::Deletion => out.counts[fi].1 += 1,
+                    DiffLineKind::Context => {}
+                }
+                out.max_number[fi] = out.max_number[fi]
                     .max(line.old_line.unwrap_or(0))
                     .max(line.new_line.unwrap_or(0));
             }
@@ -297,6 +525,10 @@ mod tests {
             new_path: Some(path.into()),
             status: DiffFileStatus::Modified,
             is_binary: binary,
+            deferred: false,
+            too_large: false,
+            old_size: None,
+            new_size: None,
             hunks: if binary {
                 vec![]
             } else {
@@ -330,6 +562,7 @@ mod tests {
             truncated: false,
             source_revision: Some("rev".into()),
             source_revisions: None,
+            unreadable: vec![],
         }
     }
 
@@ -400,9 +633,71 @@ mod tests {
     }
 
     #[test]
-    fn binary_file_is_one_note_row() {
-        let rows = build(&diff(vec![file("img.png", true)]), &[], None, false).rows;
-        assert_eq!(rows, vec![Row::File { file: 0 }, Row::Binary { file: 0 }]);
+    fn pictures_show_both_sides_and_other_binaries_are_one_line_at_the_end() {
+        let rows = build(
+            &diff(vec![
+                file("font.woff", true),
+                file("a.rs", false),
+                file("img.png", true),
+            ]),
+            &[],
+            None,
+            false,
+        )
+        .rows;
+        let files: Vec<&Row> = rows
+            .iter()
+            .filter(|r| matches!(r, Row::File { .. } | Row::Images { .. }))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                &Row::File { file: 1 },
+                &Row::File { file: 2 },
+                &Row::Images { file: 2 },
+                &Row::File { file: 0 },
+            ]
+        );
+        assert_eq!(
+            rows.last(),
+            Some(&Row::File { file: 0 }),
+            "the binary is its header alone, last"
+        );
+    }
+
+    #[test]
+    fn a_file_without_its_lines_says_why_in_one_row() {
+        let mut later = file("later.rs", false);
+        later.hunks.clear();
+        later.deferred = true;
+        let mut huge = file("huge.rs", false);
+        huge.hunks.clear();
+        huge.too_large = true;
+        let mut lost = file("lost.rs", false);
+        lost.hunks.clear();
+        let mut d = diff(vec![later, huge, lost]);
+        d.unreadable = vec!["lost.rs".into()];
+        let rows = build(&d, &[], None, false).rows;
+        assert_eq!(
+            rows,
+            vec![
+                Row::File { file: 0 },
+                Row::Note {
+                    file: 0,
+                    note: Note::Loading
+                },
+                Row::File { file: 1 },
+                Row::Note {
+                    file: 1,
+                    note: Note::TooLarge
+                },
+                Row::File { file: 2 },
+                Row::Note {
+                    file: 2,
+                    note: Note::Unreadable
+                },
+            ]
+        );
     }
 
     #[test]
@@ -460,6 +755,154 @@ mod tests {
         );
     }
 
+    fn hunk(old: (u32, u32), new: (u32, u32), lines: Vec<DiffLine>) -> DiffHunk {
+        DiffHunk {
+            old_start: old.0,
+            old_count: old.1,
+            new_start: new.0,
+            new_count: new.1,
+            header: String::new(),
+            lines,
+        }
+    }
+
+    #[test]
+    fn each_side_is_coloured_in_its_own_context() {
+        // A deletion that closes a block comment on the old side; on the new side the comment never opened.
+        let mut f = file("lib.rs", false);
+        f.hunks[0].lines = vec![
+            line(DiffLineKind::Deletion, Some(1), None, "/* old"),
+            line(DiffLineKind::Addition, None, Some(1), "// new"),
+            line(DiffLineKind::Context, Some(2), Some(2), "fn main() {}"),
+            line(DiffLineKind::Deletion, Some(3), None, "still comment */"),
+            line(DiffLineKind::Addition, None, Some(3), "let s = \"x\";"),
+        ];
+        let spans = &syntax(&[f], &|| true)[0][0];
+        let kind = |line: usize, at: u32| {
+            spans[line]
+                .iter()
+                .find(|(s, e, _)| *s <= at && at < *e)
+                .map(|(_, _, k)| crate::editor::theme::kind_name(*k))
+        };
+        assert_eq!(kind(0, 0), Some("comment"));
+        assert_eq!(kind(1, 0), Some("comment"));
+        // The old side is still inside "/* old" when it reaches its last line; the new side reads a string.
+        assert_eq!(
+            kind(3, 0),
+            Some("comment"),
+            "a deletion is coloured from the old text"
+        );
+        assert_eq!(kind(4, 8), Some("string"), "an addition from the new text");
+        assert_eq!(kind(2, 0), Some("keyword"), "context: {:?}", spans[2]);
+        // TypeScript reads with the JavaScript grammar; no grammar, no colour; spans stay inside their line.
+        let mut ts = file("a.ts", false);
+        ts.hunks[0].lines = vec![line(DiffLineKind::Addition, None, Some(1), "const a = 1;")];
+        assert!(!syntax(&[ts], &|| true)[0][0][0].is_empty());
+        let mut plain = file("notes.unknown-ext", false);
+        plain.hunks[0].lines = vec![line(DiffLineKind::Addition, None, Some(1), "const a = 1;")];
+        assert!(syntax(&[plain], &|| true)[0][0][0].is_empty());
+        // A rename into a language colours its new side though the old name has no grammar.
+        let mut renamed = file("a.rs", false);
+        renamed.old_path = Some("a.txt".into());
+        renamed.hunks[0].lines = vec![
+            line(DiffLineKind::Deletion, Some(1), None, "fn old() {}"),
+            line(DiffLineKind::Addition, None, Some(1), "fn new() {}"),
+        ];
+        let colours = &syntax(&[renamed], &|| true)[0][0];
+        assert!(
+            colours[0].is_empty() && !colours[1].is_empty(),
+            "{colours:?}"
+        );
+        // A parse nobody waits for any more stops: no colours.
+        let mut gone = file("lib.rs", false);
+        gone.hunks[0].lines = vec![line(DiffLineKind::Addition, None, Some(1), "fn main() {}")];
+        assert!(syntax(&[gone], &|| false)[0][0][0].is_empty());
+        for line in spans.iter() {
+            assert!(line.iter().all(|(s, e, _)| s < e));
+        }
+    }
+
+    #[test]
+    fn gaps_count_the_unchanged_lines_between_hunks() {
+        let a = hunk((10, 5), (10, 6), vec![]);
+        let b = hunk((40, 3), (41, 3), vec![]);
+        // Before the first hunk: lines 1 to 9.
+        assert_eq!(gap_before(None, &a), 9);
+        // Between: old 15..39 (25 lines), new 16..40.
+        assert_eq!(gap_before(Some(&a), &b), 25);
+        // Adjacent hunks leave nothing out; a hunk at line 1 has nothing before it.
+        assert_eq!(gap_before(Some(&a), &hunk((15, 2), (16, 2), vec![])), 0);
+        assert_eq!(gap_before(None, &hunk((1, 2), (1, 2), vec![])), 0);
+        // An insertion after line 5 (`-5,0`): five lines before it. An added file has none.
+        assert_eq!(gap_before(None, &hunk((5, 0), (6, 2), vec![])), 5);
+        assert_eq!(gap_before(None, &hunk((0, 0), (1, 2), vec![])), 0);
+    }
+
+    #[test]
+    fn gap_rows_sit_before_their_hunk() {
+        let mut f = file("a.rs", false);
+        f.hunks[0].old_start = 8;
+        f.hunks[0].new_start = 8;
+        let rows = build(&diff(vec![f]), &[], None, false).rows;
+        assert_eq!(rows[1], Row::Gap { file: 0, lines: 7 });
+        assert_eq!(rows[2], Row::Hunk { file: 0, hunk: 0 });
+    }
+
+    #[test]
+    fn changed_span_keeps_the_common_ends_plain() {
+        // One edit inside the line.
+        assert_eq!(
+            changed_span("return all.sort(byName);", "return all.sort(byHot);"),
+            Some((18..22, 18..21))
+        );
+        // Insert only: nothing to mark on the old side.
+        assert_eq!(changed_span("f(a)", "f(a, b)"), Some((3..3, 3..6)));
+        // Delete only.
+        assert_eq!(changed_span("f(a, b)", "f(a)"), Some((3..6, 3..3)));
+        assert_eq!(changed_span("same", "same"), None);
+        // Nothing but blanks in common: the whole line changed.
+        assert_eq!(
+            changed_span("    old();", "    new_thing();"),
+            Some((4..7, 4..13))
+        );
+        assert_eq!(changed_span("  a", "  b"), None);
+        // Multibyte: ranges fall on character boundaries.
+        let (old, new) = changed_span("héllo wörld", "héllo wérld").unwrap();
+        assert_eq!(&"héllo wörld"[old], "ö");
+        assert_eq!(&"héllo wérld"[new], "é");
+    }
+
+    #[test]
+    fn emphasis_pairs_runs_in_split_and_equal_runs_in_unified() {
+        let lines = vec![
+            line(DiffLineKind::Deletion, Some(1), None, "let a = 1;"),
+            line(DiffLineKind::Deletion, Some(2), None, "let b = 2;"),
+            line(DiffLineKind::Addition, None, Some(1), "let a = 10;"),
+        ];
+        let collect = |split: bool| {
+            let mut spans = vec![];
+            emphasise(&lines, split, |line, span| spans.push((line, span)));
+            spans
+        };
+        // "1;" became "10;": only the new side has a changed part, the inserted "0".
+        assert_eq!(collect(true), vec![(2, 9..10)]);
+        assert!(
+            collect(false).is_empty(),
+            "unified pairs only runs of equal length"
+        );
+    }
+
+    #[test]
+    fn counts_each_files_added_and_removed_lines() {
+        let rows = build(
+            &diff(vec![file("a.rs", false), file("b.png", true)]),
+            &[],
+            None,
+            false,
+        );
+        assert_eq!(rows.counts, vec![(1, 1), (0, 0)]);
+    }
+
     #[test]
     fn widest_line_counts_characters() {
         let mut f = file("a.rs", false);
@@ -470,7 +913,7 @@ mod tests {
     #[test]
     fn split_pairs_a_deletion_with_the_addition_after_it() {
         let rows = build(&diff(vec![file("a.rs", false)]), &[], None, true);
-        assert_eq!(rows.max_number, 2);
+        assert_eq!(rows.max_number, vec![2]);
         assert_eq!(
             rows.rows[2..],
             [

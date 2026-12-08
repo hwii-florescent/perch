@@ -73,11 +73,13 @@ mod reviews;
 use reviews::settle_review_packet_from_db;
 mod fs;
 use fs::{filesystem_operation_lock, workspace_file_service};
+mod storage;
 mod workspace;
 mod worktree_jobs;
 #[cfg(test)]
 use workspace::effective_focus;
 mod agent;
+mod agent_consent;
 mod agent_history;
 mod agent_mail;
 mod agent_open;
@@ -85,7 +87,9 @@ mod agents;
 mod attention;
 mod bot_engine;
 mod bots;
+mod browser_agent;
 mod browser_history;
+mod browser_notes;
 mod browser_suggest;
 mod context_bridge;
 mod crew;
@@ -100,10 +104,12 @@ mod overview;
 mod recover;
 mod reporter;
 use agents::{connection_client_identity, lifecycle_status_to_wire};
+mod diagrams;
 mod surfaces;
 mod terminal;
 mod terminal_read;
 mod uploads;
+mod visuals;
 #[cfg(test)]
 use terminal::claude_conversation_exists_in;
 mod inbound;
@@ -311,6 +317,11 @@ struct AppState {
     /// What the person's pages said about loading mods, per viewer and copy, and their answers to
     /// `perch mod do/dom` (`mods::ModDiagnostics`).
     mod_diagnostics: Arc<Mutex<mods::ModDiagnostics>>,
+    /// The browser pages each window reports and the agent commands waiting on a window
+    /// (`browser_agent::Registry`, capability `browser.agent.v1`).
+    browser_agent: Arc<browser_agent::Registry>,
+    /// The person's consent to agents' browser verbs (`agent.consent.v1`), shared with computer use.
+    consent: Arc<agent_consent::Consent>,
     /// Local session ids that finished a turn while unviewed (herdr's `done`
     /// state). Cleared the moment any connection views the session again.
     unseen_sessions: Arc<Mutex<HashSet<String>>>,
@@ -423,6 +434,8 @@ struct AppState {
     bot_launches: Arc<Mutex<HashMap<String, String>>>,
     /// Background worktree creates — see `worktree_jobs.rs`.
     worktree_jobs: worktree_jobs::JobTable,
+    /// The storage scan and its cleans — see `storage.rs`.
+    storage: Arc<storage::StorageJob>,
     /// One retained-descriptor service per durable workspace. The service
     /// contains only bounded limits and an open root handle; it never caches
     /// file contents. Keeping it in `AppState` prevents a root pathname swap
@@ -632,6 +645,7 @@ pub async fn run(
         .or_else(|| crate::db::default_db_path().parent().map(Path::to_path_buf))
         .unwrap_or_default();
     db.set_bots_root(memory_root.join("bots"));
+    db.set_browser_notes_root(browser_notes::pictures_dir_of(&memory_root));
     let state = AppState {
         db,
         secrets: Arc::new(crate::secrets::SecretStore::for_data_dir(&memory_root)),
@@ -644,6 +658,8 @@ pub async fn run(
         running_sessions,
         session_viewers: Arc::new(Mutex::new(HashMap::new())),
         mod_diagnostics: Arc::new(Mutex::new(mods::ModDiagnostics::default())),
+        browser_agent: Arc::new(browser_agent::Registry::default()),
+        consent: Arc::new(agent_consent::Consent::default()),
         unseen_sessions: Arc::new(Mutex::new(HashSet::new())),
         blocked_sessions: Arc::new(Mutex::new(HashSet::new())),
         stale_sessions: Arc::new(Mutex::new(HashSet::new())),
@@ -678,6 +694,7 @@ pub async fn run(
         bot_locks: Arc::new(Mutex::new(HashMap::new())),
         bot_launches: Arc::new(Mutex::new(HashMap::new())),
         worktree_jobs: Arc::new(Mutex::new(HashMap::new())),
+        storage: Arc::default(),
         filesystem_services: Arc::new(Mutex::new(HashMap::new())),
         filesystem_operation_locks: Arc::new(Mutex::new(HashMap::new())),
         filesystem_operation_overflow: Arc::new(Mutex::new(())),
@@ -772,6 +789,10 @@ pub async fn run(
     // Turn boundaries are recorded from a pty reader thread as well as from
     // async handlers, so `agent_history` needs this state.
     let _ = agent_activity_app.set(state.clone());
+    // The signature a consent answer's sender needs, read from this core's app bundle now rather than when the first
+    // answer comes (`agent_consent::Consent::requirement`).
+    let consent = state.consent.clone();
+    tokio::task::spawn_blocking(move || consent.requirement());
     #[cfg(test)]
     BOOTED.lock().unwrap().push((bound_addr, state.clone()));
     // perch used to archive instead of deleting; nothing archived is ever
@@ -868,6 +889,7 @@ pub async fn run(
     spawn_agent_hibernation_task(state.clone());
     spawn_filesystem_watch_task(state.clone());
     mods::spawn_watch(state.clone());
+    agent_consent::spawn_sweep(state.clone());
 
     let phone_saved = options.phone_access_port.is_some() || state.settings.get().phone_access;
     {
@@ -1040,6 +1062,13 @@ pub async fn run(
             post(agent_open::open).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
+            &format!("{base_path}agent/show"),
+            post(visuals::show).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(&format!("{base_path}visual"), get(visuals::serve))
+        .route(&format!("{base_path}visual/:id"), get(visuals::serve_at))
+        .route(&format!("{base_path}diagram"), get(diagrams::serve))
+        .route(
             &format!("{base_path}agent/mod/do"),
             post(agent::mod_do).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
@@ -1070,6 +1099,14 @@ pub async fn run(
             post(terminal_read::person_read).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
+            &format!("{base_path}agent/browser"),
+            post(agent::browser).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            &format!("{base_path}agent/browser/notes"),
+            post(agent::browser_notes).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
             &format!("{base_path}agent/terminal/read"),
             post(agent::terminal_read).layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
@@ -1078,6 +1115,7 @@ pub async fn run(
             post(mods::data).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
         )
         .route(&format!("{base_path}workspace-file"), get(fs::file_content))
+        .route(&format!("{base_path}git-blob"), get(git::blob_content))
         .with_state(state);
 
     if options.web_dist_dir.is_dir() {
@@ -1124,6 +1162,8 @@ pub async fn run(
         &base_path,
         state_for_login.local_ui.token_for_core_file(),
     );
+    // Windows show and answer agents' consent cards over the consent socket beside it.
+    let _consent_socket = agent_consent::listen(state_for_login.clone(), &crate::daemon::dir());
     // A person running a headless core in a terminal needs a way into the UI. The code is
     // single-use and expires; the token itself is never printed.
     if state_for_login.local_ui.token_for_core_file().is_some()
@@ -1657,13 +1697,14 @@ fn spawn_agent_lifecycle_task(state: AppState) {
         let mut kept: Option<std::time::Instant> = None;
         loop {
             // A tick, or sooner when a line was entered or a process ended; then a moment for the
-            // process table to show what the line started.
-            tokio::select! {
-                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+            // process table to show what the line started, and it is asked afresh.
+            let nudged = tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => false,
                 _ = state.agent_runtime.nudged() => {
                     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    true
                 }
-            }
+            };
             // Live runtimes rely on files in Perch's temp directory for days; keep the OS from
             // cleaning them as idle (at start, then hourly).
             if kept.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(3600)) {
@@ -1672,7 +1713,7 @@ fn spawn_agent_lifecycle_task(state: AppState) {
                     .agent_runtime
                     .keep_private_files(&|session| state.db.run_of(session).ok().flatten());
             }
-            match state.agent_runtime.refresh_current_providers().await {
+            match state.agent_runtime.refresh_current_providers(nudged).await {
                 Ok(changed) => {
                     for session_id in changed {
                         notify_session_updated(&state, &session_id);
@@ -1784,10 +1825,20 @@ fn spawn_agent_turn_state_task(state: AppState, mut open_turns: attention::OpenT
                 tokio::spawn(async move {
                     // ponytail: about seven minutes of looking, then the children stay the lead's; a person's
                     // Close settles them then, under the same proof.
+                    let told = Arc::new(std::sync::atomic::AtomicBool::new(false));
                     for step in 1..=60u64 {
-                        let (app, key) = (app.clone(), key.clone());
+                        let (app, key, told) = (app.clone(), key.clone(), told.clone());
                         let after = tokio::task::spawn_blocking(move || {
-                            sub_sessions::promote_after_exit(&app, &key, sequence)
+                            let after = sub_sessions::promote_after_exit(&app, &key, sequence);
+                            // A bot that stopped by itself is told as one a person stopped, whatever its agent left
+                            // running.
+                            if !told.load(std::sync::atomic::Ordering::Relaxed)
+                                && bots::leads_a_stopped(&app, &key.session_id)
+                            {
+                                told.store(true, std::sync::atomic::Ordering::Relaxed);
+                                bots::announce(&app);
+                            }
+                            after
                         })
                         .await;
                         if !matches!(after, Ok(sub_sessions::AfterExit::Wait)) {
@@ -2422,6 +2473,9 @@ struct ConnState {
     /// This connection asked for bots (`bots.list`), so it is sent `bots.changed`; an older client
     /// that never did is sent no message it does not know (capability `bots.v1`).
     bots_subscribed: Arc<std::sync::atomic::AtomicBool>,
+    /// This connection reported its browser pages (`browser.pages`), so it is sent `browser.activity`;
+    /// an older client never did and is sent nothing new (capability `browser.agent.v1`).
+    browser_subscribed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// RAII guard that decrements `AppState::connected_clients` on drop, so the
@@ -2433,6 +2487,16 @@ struct ConnCountGuard(Arc<std::sync::atomic::AtomicUsize>);
 impl Drop for ConnCountGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Broadcasts only some connections asked for: `bots.changed` to one that subscribed to bots, `browser.activity` to a
+/// window that reports browser pages (`browser.pages`).
+fn held_back(msg: &ServerMessage, bots_subscribed: bool, browser_subscribed: bool) -> bool {
+    match msg {
+        ServerMessage::BotsChanged {} => !bots_subscribed,
+        ServerMessage::BrowserActivity { .. } => !browser_subscribed,
+        _ => false,
     }
 }
 
@@ -2603,6 +2667,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         mod_formats: Mutex::new(Vec::new()),
         run_asks: Mutex::new(Default::default()),
         bots_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        browser_subscribed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
     // Subscribed before the snapshots below are read: a change made between the
@@ -2635,6 +2700,11 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         });
     }
     let _ = state.out_tx.send(worktree_jobs::jobs_message(&state.app));
+    if !state.phone {
+        if let Some(storage) = storage::on_connect(&state.app) {
+            let _ = state.out_tx.send(storage);
+        }
+    }
     let _ = state
         .out_tx
         .send(workspace::order_message(&state.app, None));
@@ -2702,6 +2772,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     let event_running = app.running_sessions.clone();
     let event_unseen = app.unseen_sessions.clone();
     let event_blocked = app.blocked_sessions.clone();
+    let event_consent = app.consent.clone();
     let event_stale = app.stale_sessions.clone();
     let event_run_states = app.run_states.clone();
     let event_runtime = app.agent_runtime.clone();
@@ -2721,7 +2792,9 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                     };
                     let running = event_running.lock().unwrap();
                     let unseen = event_unseen.lock().unwrap();
-                    let blocked = event_blocked.lock().unwrap();
+                    // An agent waiting on a consent card waits on the person too (By status).
+                    let mut blocked = event_blocked.lock().unwrap().clone();
+                    blocked.extend(event_consent.table.waiting_sessions());
                     let stale = event_stale.lock().unwrap();
                     let run_states = event_run_states.lock().unwrap();
                     let summary = build_session_summary(
@@ -2759,6 +2832,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
     // session.list / session.updated, relayed chat frames, …) to this connection.
     let hub_out_tx = state.out_tx.clone();
     let hub_bots = state.bots_subscribed.clone();
+    let hub_browser = state.browser_subscribed.clone();
     let hub_app = app.clone();
     let hub_conn_id = conn_id.clone();
     let hub_task = tokio::spawn(async move {
@@ -2783,8 +2857,12 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
                         })
                     };
                     if !forward
-                        || (matches!(&*msg, ServerMessage::BotsChanged {})
-                            && !hub_bots.load(std::sync::atomic::Ordering::Relaxed))
+                        || held_back(
+                            &msg,
+                            hub_bots.load(std::sync::atomic::Ordering::Relaxed),
+                            hub_browser.load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                        || agent_consent::is_consent(&msg)
                     {
                         continue;
                     }
@@ -2866,6 +2944,7 @@ async fn handle_socket(socket: WebSocket, app: AppState, device_id: Option<Strin
         .lock()
         .unwrap()
         .drop_viewer(&state.conn_id);
+    browser_agent::forget(&state.app, &state.conn_id);
     state
         .app
         .workspace_terminals
@@ -2955,6 +3034,9 @@ fn foundation_capabilities() -> Vec<String> {
         // A cancelled Run question is dropped (`workspace.run.cancel`).
         "workspace.run.cancel.v2",
         "project.commands.v1",
+        // A project's worktree setup command (`project.setup`), run in a new checkout's own Run
+        // terminal when its create form showed it (`runSetup`), or for `perch spawn --worktree`.
+        "project.setup.v1",
         "terminal.sharedInput",
         "upload.scp.v1",
         "usage.alert.v1",
@@ -2967,6 +3049,14 @@ fn foundation_capabilities() -> Vec<String> {
         "attention.v1",
         "browser.history.v1",
         "browser.suggest.v1",
+        // `/agent/browser`, `browser.pages`, `browser.command`, `browser.result` and `browser.activity`.
+        crate::browser_agent::CAPABILITY,
+        // `perch browser console`, `network` and `pdf`, riding `browser.command`.
+        crate::browser_agent::capture::CAPABILITY,
+        crate::agent_consent::CAPABILITY,
+        crate::browser_notes::CAPABILITY,
+        crate::browser_notes::BRIDGE_CAPABILITY,
+        crate::settings::BROWSER_PROFILES_CAPABILITY,
         "instructions.v1",
         "memory.v1",
         "memory.off.v1",
@@ -2984,6 +3074,11 @@ fn foundation_capabilities() -> Vec<String> {
         "inbound.v1",
         "bots.v1",
         "bots.home.v1",
+        "storage.v1",
+        // `perch show`: transcripts list `visuals`, served by `GET visual?id=`.
+        "chat.visuals.v1",
+        // Mermaid diagrams and display math drawn as path-only pictures by `GET diagram`.
+        "chat.diagrams.v1",
         "fs.tree",
         "fs.search",
         "fs.search.recent.v1",
@@ -4219,7 +4314,7 @@ mod boot_smoke_tests {
         let marker = root.join("ran");
         let touch = format!("#!/bin/sh\necho \"$0\" >> '{}'\n", marker.display());
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::source_control::git_command()
                 .current_dir(&project)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)

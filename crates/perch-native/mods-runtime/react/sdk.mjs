@@ -18,13 +18,16 @@ import { CloseIcon, EllipsisIcon, GearIcon, PlusIcon } from "../../../../package
 import { HostStateDot } from "../../../../packages/web/src/components/HostStateDot.tsx";
 import StockDialog from "../../../../packages/web/src/stock-ui/dialog/main.tsx";
 import StockDecisions from "../../../../packages/web/src/stock-ui/terminal-decisions/main.tsx";
-import { FILE_PREVIEW_MAX_CHARS, previewSource, edgeMargins } from "./markdown.mjs";
+import { FILE_PREVIEW_MAX_CHARS, previewSource, edgeMargins, uiSegments } from "./markdown.mjs";
+import { DIAGRAMS_CAPABILITY } from "../../../../packages/web/src/views/nativeChat/displayMath.ts";
+import { MAX_UI_ELEMENTS, PerchUi, uiShown } from "../../../../packages/web/src/views/nativeChat/UiBlocksView.tsx";
 import { host } from "./bound.mjs";
 import StockSelect from "../../../../packages/web/src/stock-ui/select/main.tsx";
 import StockEditorMenu from "../../../../packages/web/src/stock-ui/editor-menu/main.tsx";
 import { SELECT } from "../../../../packages/web/src/components/ui/settings.ts";
 import { Chevron } from "../../../../packages/web/src/components/ui/chevron.tsx";
 import { Submenu } from "../../../../packages/web/src/components/ui/submenu.tsx";
+import { MenuCheckItem } from "../../../../packages/web/src/components/ui/menu-check-item.tsx";
 import { DOT_GLYPH, sessionDotState } from "../../../../packages/web/src/statusDot.ts";
 import { isNestedIn, nestUnderLeads } from "../../../../packages/web/src/sidebarOrder.ts";
 import { computeAnchoredPopoverStyle, useDismissOnOutsideClick } from "../../../../packages/web/src/components/popoverPosition.ts";
@@ -39,7 +42,7 @@ export const version = "1.3.0";
 export { bindHost } from "./bound.mjs";
 const subscribe = (listener) => host().subscribe?.(listener) ?? (() => {});
 
-export { Chevron, cn, menuPanel, Submenu, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
+export { Chevron, cn, menuPanel, Submenu, MenuCheckItem, CloseIcon, EllipsisIcon, GearIcon, PlusIcon, HostStateDot, PageIcon, useDismissOnOutsideClick };
 export const anchoredPopoverStyle = computeAnchoredPopoverStyle;
 // Settings' pages (1.8): the host's own parts and class strings, so the pages draw as the web's (`sdkSettings.ts`), and
 // `SettingsQuery`, the search text the Settings shell provides. The QR is the web's own component.
@@ -335,6 +338,12 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
   // This computer's creates run in the background where its core says `worktree.job`: the form closes at once and
   // progress is the sidebar's job row.
   const background = hostId === "local" && can("worktree.job");
+  // The project's setup command is this computer's (its core's project settings, its own Run terminal).
+  // A setup command belongs to a Project: a plain folder's menu offers none.
+  const setupSupported = rest.setupSupported
+    ?? (hostId === "local" && can("project.setup.v1") && !!navigation?.projects?.some((p) => p.hostId === hostId && p.repoPath === cwd));
+  const savedSetup = useHostSnapshot((perch) => perch.worktreeSetup?.(hostId, cwd) ?? null);
+  const setup = rest.setup !== undefined ? rest.setup : savedSetup;
   const deleteSupported = rest.deleteSupported ?? can("worktree.delete");
   const startFromSupported = rest.startFromSupported ?? can("worktree.startFrom");
   // Settings' "Empty workspace opens" ("" for none).
@@ -349,7 +358,7 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
   const [asked, setAsked] = useState(request);
   useEffect(() => { if (request) setAsked(request); }, [request]);
   const now = useRef({});
-  now.current = { background, deleteSupported };
+  now.current = { background, deleteSupported, setupSupported, projectId: navigation?.projects?.find((p) => p.hostId === hostId && p.repoPath === cwd)?.id };
   const actions = useMemo(() => {
     const ask = (kind, args) => host().ask(kind, { hostId, repoPath: cwd, ...args });
     return {
@@ -360,17 +369,30 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
         }
         return worktreeAnswer(reply);
       },
-      create: async ({ branch, newBranch, path, extra, agent }) => {
-        const fields = { branch, newBranch: !!newBranch, path: path ?? null, name: extra?.name ?? null, startFrom: extra?.startFrom ?? null, parentWorkspaceId: extra?.parentWorkspaceId ?? null };
-        const { background } = now.current;
+      create: async ({ branch, newBranch, path, extra, agent, runSetup, setupFolder }) => {
+        const { background, setupSupported } = now.current;
+        const fields = { branch, newBranch: !!newBranch, path: path ?? null, name: extra?.name ?? null, startFrom: extra?.startFrom ?? null, parentWorkspaceId: extra?.parentWorkspaceId ?? null,
+          ...(setupSupported && runSetup ? { runSetup, setupFolder: setupFolder ?? null } : {}) };
         const reply = await ask(background ? "worktree.job.start" : "worktree.create", fields);
         const made = background ? "worktree.job.started" : "worktree.done";
         // No answer, or one that is not the acceptance, is not a create: the form says so and stays.
         if (reply?.type !== made) return { error: worktreeAnswer(reply).error ?? NO_ANSWER };
         const created = background ? reply.job?.path : reply.path;
         if (agent && created) startPaneWhenReady(hostId, created, agent);
-        return { background };
+        return { background, setup: background ? undefined : reply.setup ?? undefined };
       },
+      // Sets (null clears) the project's setup command; runs nothing.
+      saveSetup: async (command, forAgents) => {
+        const { projectId } = now.current;
+        if (!projectId) return { error: "This folder is not a Project here." };
+        try {
+          const reply = await host().ask("project.setup", { projectId, command: command ?? null, forAgents: !!forAgents });
+          return reply?.type === "project.updated" ? {} : { error: worktreeAnswer(reply).error ?? NO_ANSWER };
+        } catch (error) {
+          return { error: String(error?.message ?? error) };
+        }
+      },
+      openSession: (id) => runCommand("session.open", { id }),
       remove: async (path, force) => {
         const reply = await ask("worktree.remove", { path, force: !!force, deleteBranch: now.current.deleteSupported });
         return { ...worktreeAnswer(reply), preservedBranch: reply?.type === "worktree.done" ? (reply.preservedBranch ?? undefined) : undefined };
@@ -384,7 +406,7 @@ function WorktreeInPlace({ hostId, path: cwd, className, worktrees: given, reque
   }, [hostId, cwd]);
   return createElement(worktreeInPlace, {
     hostId, cwd, projectKey, className, worktrees, background, startFromSupported, deleteSupported,
-    parentChoices, emptyAgent, request: asked, actions,
+    parentChoices, emptyAgent, request: asked, actions, setupSupported, setup,
   });
 }
 
@@ -413,17 +435,70 @@ export { FileIcon, GitMarker, assetKind };
 export { useNativeChat } from "../../../../packages/web/src/chatSession.ts";
 export { useAttachmentPreview } from "./chat/attachments.mjs";
 export { CopyButton } from "../../../../packages/web/src/views/nativeChat/CopyButton.tsx";
+/** A picture an agent showed in the chat (`perch show`), filling its box: the window's `chat-visual` engine fetches the
+ * core's copy (`visual?id=`, nothing an SVG names) and decodes it off the script at display size, by the visual's id
+ * (`<id>#full` for the enlarged view). Unmounting lets the decoded picture go. */
+export function ChatVisual({ visual, full }) {
+  const key = full ? `${visual.id}#full` : visual.id;
+  useEffect(() => () => host().engines?.release("chat-visual", key), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return createElement("div", { "data-perch-engine": "chat-visual", "data-perch-key": key, role: "img", "aria-label": visual.title, "data-testid": "chat-visual-image", className: "size-full" });
+}
 export { default as SlashPopover } from "../../../../packages/web/src/stock-ui/slash-popover/main.tsx";
 let chatMarkdownKeys = 0;
-/** An assistant message, drawn by the window's Markdown engine (`chat-markdown`: `perch-markdown`'s, as tall as its
- * text), which wraps inline code, links and emphasis the runtime's elements cannot, and parses off the script. */
-export function Markdown({ text }) {
+/** Markdown of an assistant message, drawn by the window's Markdown engine (`chat-markdown`: `perch-markdown`'s, as
+ * tall as its text), which wraps inline code, links and emphasis the runtime's elements cannot, and parses off the
+ * script. `outer`: the slot is the message's whole Markdown box; otherwise it is one run of it, after another part
+ * when `after` (`chat.css` sets such a part 0.5em below the one before, which its own top margin may exceed). The
+ * engine draws `text` with the message's link definitions after it (`refs`), which draw nothing. */
+function MarkdownSlot({ text, refs = "", outer, after }) {
   const markdown = host().markdown;
   const key = useMemo(() => `chat-markdown-${++chatMarkdownKeys}`, []);
-  useLayoutEffect(() => { markdown?.show(key, text ?? ""); }, [key, text]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { markdown?.show(key, (text ?? "") + refs); }, [key, text, refs]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => markdown?.release(key), [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { top, bottom } = edgeMargins(text);
-  return createElement("div", { className: "message__markdown min-w-0", "data-testid": "chat-markdown", "data-perch-engine": "chat-markdown", "data-perch-key": key, style: top || bottom ? { marginTop: `${top}em`, marginBottom: `${bottom}em` } : undefined });
+  let { top, bottom } = edgeMargins(text);
+  if (after) top = Math.max(top, 0.5);
+  return createElement("div", { className: outer ? "message__markdown min-w-0" : "min-w-0", "data-testid": outer ? "chat-markdown" : undefined, "data-perch-engine": "chat-markdown", "data-perch-key": key, style: top || bottom ? { marginTop: `${top}em`, marginBottom: `${bottom}em` } : undefined });
+}
+/** A Mermaid diagram or a display formula of an assistant message, as the web's `ChatDiagram` draws it: the window's
+ * `chat-diagram` engine fetches the core's path-only picture for the theme's side (`diagram?lang=&theme=&source=`),
+ * decodes it off the script, fits it to the message's width and draws a source the core refuses as its code. The key
+ * is the block itself, `lang:source` (no hash two sources could share): the engine reads the block from it, so nothing
+ * is handed over and windows share the picture. */
+const diagramSlots = new Map(); // key -> how many ChatDiagrams of this window show it
+function ChatDiagram({ lang, source }) {
+  const key = `${lang}:${source}`;
+  // The same block twice in this window is one key: the engine lets it go when the last of them goes. Slots are
+  // counted in the layout phase and let go in the passive one, after every layout effect of the commit, so a block
+  // that moves (its old slot unmounted, a new one mounted with its key) is counted again before the old slot looks.
+  useLayoutEffect(() => {
+    diagramSlots.set(key, (diagramSlots.get(key) ?? 0) + 1);
+    return () => void diagramSlots.set(key, (diagramSlots.get(key) ?? 1) - 1);
+  }, [key]);
+  useEffect(() => () => {
+    if (diagramSlots.get(key) !== 0) return;
+    diagramSlots.delete(key);
+    host().engines?.release("chat-diagram", key);
+  }, [key]);
+  return createElement("div", { className: "my-2 min-w-0", "data-perch-engine": "chat-diagram", "data-perch-key": key, role: "img", "aria-label": source.slice(0, 500), "data-testid": "chat-diagram" });
+}
+/** An assistant message, as the web's `ChatMarkdown` draws it: its Markdown in the window's Markdown engine, and each
+ * `perch-ui` block (`uiSegments`) drawn between the runs by the web's own `PerchUi`, as text. A message with no block
+ * is one engine slot. While it streams, a block is drawn once its fence closes. Each run is its own slot (keys by
+ * position), so a text selection does not cross a block. The blocks share one element budget, as on the web. When the
+ * core draws diagrams (`chat.diagrams.v1`), each Mermaid fence and display formula is a `ChatDiagram` between the runs. */
+export function Markdown({ text, streaming = false }) {
+  const diagrams = !!host().coreCan?.(DIAGRAMS_CAPABILITY);
+  const segments = useMemo(() => uiSegments(text, streaming, diagrams), [text, streaming, diagrams]);
+  if (segments.length === 1 && segments[0].kind === "markdown") return createElement(MarkdownSlot, { text: segments[0].text, outer: true });
+  let budget = MAX_UI_ELEMENTS;
+  return createElement("div", { className: "message__markdown min-w-0", "data-testid": "chat-markdown" },
+    segments.map((segment, index) => {
+      if (segment.kind === "diagram") return createElement(ChatDiagram, { key: `diagram-${index}`, lang: segment.lang, source: segment.source });
+      if (segment.kind !== "ui") return createElement(MarkdownSlot, { key: `markdown-${index}`, text: segment.text, refs: segment.refs, after: index > 0 });
+      const start = budget;
+      budget = uiShown(segment.blocks, start).left;
+      return createElement(PerchUi, { key: `ui-${index}`, blocks: segment.blocks, budget: start });
+    }));
 }
 let markdownKeys = 0;
 /** The rendered preview of the live draft, in the web's box: the window's Markdown engine (`perch-markdown`, the
@@ -539,7 +614,7 @@ export const NewFilePrompt = overlay("new-file");
 
 /** The actions of `useGitReview`, each run on the window's Git store (`gitDo`). Previews, packets and deliveries
  * resolve with the store's value; the rest are fire-and-forget, as the web's. */
-const GIT_ACTIONS = ["refreshStatus", "selectAgentSession", "loadDiff", "stage", "unstage", "discardPreview", "discard",
+const GIT_ACTIONS = ["refreshStatus", "selectAgentSession", "loadDiff", "loadDiffFile", "stage", "unstage", "discardPreview", "discard",
   "commitPreview", "commit", "listComments", "listRefs", "createComment", "updateComment", "resolveComment",
   "deleteComment", "previewBatch", "sendBatch"];
 const ANSWERED = new Set(["discardPreview", "commitPreview", "previewBatch", "sendBatch"]);
@@ -587,7 +662,7 @@ export function DiffView(props) {
   perch.diff.setProps(key, {
     path: props.path ?? null, wrap: !!props.wrap, layout: props.layout ?? "auto", canAsk: !!props.onAskAgent, selection: props.selection ?? null,
     editingCommentId: props.editingCommentId ?? null, editingBody: props.editingBody ?? "", reveal: props.reveal ?? null,
-    collapsed: props.collapsed ?? [], viewed: props.onToggleViewed ? (props.viewed ?? []) : null,
+    collapsed: props.collapsed ?? [], viewed: props.onToggleViewed ? (props.viewed ?? []) : null, canOpen: !!props.onOpenFile, canExpand: !!props.onShowAllLines,
     composer: props.selection && props.onSubmitComment ? { body: props.commentBody ?? "", target: props.commentTarget ?? null, canAsk: !!props.onAskLines } : null,
   });
   const comments = useHostSnapshot((p) => p.gitReview(workspaceId)).comments ?? [];
@@ -604,6 +679,9 @@ export function DiffView(props) {
         case "askAgent": p.onAskAgent?.(event.path); break;
         case "toggleCollapsed": p.onToggleCollapsed?.(event.path); break;
         case "toggleViewed": p.onToggleViewed?.(event.path); break;
+        case "openFile": p.onOpenFile?.(event.path); break;
+        case "showAllLines": p.onShowAllLines?.(); break;
+        case "topFile": p.onTopFile?.(event.path); break;
         case "editComment": { const c = comment(event.commentId); if (c) p.onEditComment?.(c); break; }
         case "editBody": p.onEditBody?.(event.text); break;
         case "saveEdit": { const c = comment(event.commentId); if (c) p.onSaveEdit?.(c); break; }

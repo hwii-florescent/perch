@@ -281,11 +281,11 @@ export function useNativeChat({ sessionId, providerId, terminalProviderId = prov
       cards: suggestions, sendHere,
       act: (cardId, click) => {
         const lease = generation();
-        if (lease === undefined) return Promise.resolve(refused);
-        return actOnSuggestion({ sessionId, cardId, generation: lease, ...click } as SuggestionAction);
+        if (lease === undefined && !(inbound.stopped && click.action === "dismiss")) return Promise.resolve(refused);
+        return actOnSuggestion({ sessionId, cardId, ...(lease === undefined ? {} : { generation: lease }), ...click } as SuggestionAction);
       },
     },
-    // Deliver and discard go under this chat's input lease, like typing in it; the mode needs none.
+    // Deliver and discard go under this chat's input lease, like typing in it; the mode, and a stopped bot's posts, need none.
     inbound: { state: inbound, act: (click) => actOnInbound({ sessionId, ...click, generation: generation() } as InboundAction) },
     lastTurn, loadTurnDiff, older, findHits,
     openSession: (id) => usePerchStore.getState().switchSession(id),

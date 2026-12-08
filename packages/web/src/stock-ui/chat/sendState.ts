@@ -1,3 +1,5 @@
+import { BOT_STOPPED } from "./nowLine";
+
 /** What the native chat composer's one round button offers, after Orca's
  * `native-chat-composer-send-state.ts`: Stop takes Send's place while the agent
  * works and the draft is empty; a typed draft still sends (the provider queues it). */
@@ -12,6 +14,8 @@ export interface SendStateInput {
   connected: boolean;
   /** The first snapshot has arrived. */
   ready: boolean;
+  /** This chat is a bot's and the bot is stopped: there is no CLI to connect to until it is started. */
+  stopped?: boolean;
   /** This view holds the agent's input lease. */
   controlling: boolean;
   exited: boolean;
@@ -45,7 +49,7 @@ const LABEL: Record<ComposerAction, string> = {
 export function sendState(input: SendStateInput): SendState {
   const reason = !input.connected ? "Reconnecting…"
     : input.exited ? "The CLI exited"
-    : !input.ready ? "Connecting to CLI…"
+    : !input.ready ? (input.stopped ? BOT_STOPPED : "Connecting to CLI…")
     : !input.controlling ? "Take control to send"
     : input.uploading ? "Uploading attachment…"
     : null;

@@ -419,3 +419,37 @@ test("an engine with no Event gets one, and window.dispatchEvent reaches the win
   window.dispatchEvent(new target.Event("perch:sidebar-settings"));
   assert.deepEqual(heard, ["perch:sidebar-settings"]);
 });
+
+test("a click on an https anchor hands the host the keys held, so Cmd or Ctrl can send it to the system browser", async () => {
+  const { runtime } = await loadSidebar();
+  const { createElement: h } = await import("react");
+  const opened = [];
+  const perch = { isMac: true, render() {}, error: (e) => { throw e; }, openLink: (url, keys) => opened.push([url, keys.metaKey, keys.ctrlKey, keys.shiftKey]) };
+  const handle = runtime.mount(perch, () => h("div", null,
+    h("a", { id: "web", href: "https://example.com/" }, "docs"),
+    h("a", { id: "local", href: "http://localhost:3000/" }, "dev server"),
+    h("a", { id: "mail", href: "mailto:a@example.com" }, "mail"),
+    h("a", { id: "file", href: "file:///etc/passwd" }, "file")), { container: { width: 100, height: 100 } });
+  try {
+    // A bare link is drawn with a click event, so the window delivers the press; a link to another scheme is not.
+    const events = (node, out = []) => { if (node && typeof node === "object") { if (node.meta?.tag === "a") out.push(node.events ?? null); for (const key of Object.keys(node)) if (key !== "meta") events(node[key], out); } return out; };
+    assert.deepEqual(events(handle.description), [["click"], ["click"], null, null]);
+    const [web, local, mail, file] = ["web", "local", "mail", "file"].map((id) => handle.globals.document.querySelector(`[id="${id}"]`));
+    handle.dispatch(web, "click", { button: 0 });
+    handle.dispatch(web, "click", { button: 0, metaKey: true });
+    handle.dispatch(web, "click", { button: 0, ctrlKey: true });
+    handle.dispatch(web, "click", { button: 0, shiftKey: true });
+    handle.dispatch(local, "click", { button: 0, metaKey: true });
+    handle.dispatch(mail, "click", { button: 0, metaKey: true });
+    handle.dispatch(file, "click", { button: 0, metaKey: true });
+    assert.deepEqual(opened, [
+      ["https://example.com/", false, false, false],
+      ["https://example.com/", true, false, false],
+      ["https://example.com/", false, true, false],
+      ["https://example.com/", false, false, true],
+      ["http://localhost:3000/", true, false, false],
+    ]);
+  } finally {
+    handle.unmount();
+  }
+});

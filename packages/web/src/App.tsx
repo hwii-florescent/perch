@@ -4,10 +4,12 @@ import { activeLayout, currentMods, subscribeMods } from "./mods";
 import { SettingsPage } from "./components/SettingsPage";
 import { Navigator } from "./components/Navigator";
 import { ContextBridge } from "./components/ContextBridge";
+import { VisualSheet } from "./views/nativeChat/VisualFrame";
 import { ModsHost } from "./components/ModsHost";
 import { CloseAgentGuard } from "./components/CloseAgentGuard";
 import { RunConfirm } from "./components/RunConfirm";
 import { NewSessionDialog } from "./components/NewSessionDialog";
+import { StorageDialog } from "./components/StorageDialog";
 import { StockView } from "./components/mod-root";
 import { Onboarding } from "./components/Onboarding";
 import { MacPermissionSetup } from "./components/MacPermissions";
@@ -227,10 +229,12 @@ export default function App() {
       <MacPermissionSetup enabled={!onboardingOpen} />
       <Navigator open={navigatorOpen} onClose={() => setNavigatorOpen(false)} />
       <NewSessionDialog />
+      <StorageDialog />
       {keybindHelpOpen && <StockView name="keybind-help" props={{ open: true, onClose: () => setKeybindHelpOpen(false) }} />}
       <CloseAgentGuard />
       <RunConfirm />
       <ContextBridge />
+      <VisualSheet />
       <ModsHost />
       {isMobile && (
         <MobileSwitcher open={mobileSwitcherOpen} onClose={() => setMobileSwitcherOpen(false)} onPicked={() => setMobilePane("chat")} />

@@ -155,7 +155,13 @@ fn text_width(args: &HostArguments) -> HostResult {
 }
 
 /// The markup rasterised, `currentColor` drawn in `color`.
-fn image(markup: &str, color: &str, scale: f32, cx: &App) -> Result<Arc<RenderImage>, String> {
+/// `markup` drawn in `color` at window scale `scale` (cached), as `Icon` draws it; the diff's file icons use it too.
+pub(crate) fn image(
+    markup: &str,
+    color: &str,
+    scale: f32,
+    cx: &App,
+) -> Result<Arc<RenderImage>, String> {
     let bytes = paint(markup, color)?;
     let key = (markup.to_string(), color.to_string(), scale.to_bits());
     if let Some(image) = ICONS.with(|icons| icons.borrow().get(&key).cloned()) {
@@ -178,7 +184,11 @@ fn image(markup: &str, color: &str, scale: f32, cx: &App) -> Result<Arc<RenderIm
 /// The scale to rasterise `svg` at for a window at `scale`: that, unless the SVG's own size would
 /// make a side longer than [`MAX_SIDE`].
 fn raster_scale(svg: &[u8], scale: f32) -> Result<f32, String> {
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default())
+    let options = usvg::Options {
+        image_href_resolver: gpui::sealed_image_href_resolver(),
+        ..usvg::Options::default()
+    };
+    let tree = usvg::Tree::from_data(svg, &options)
         .map_err(|e| format!("the markup is not an SVG GPUI can draw: {e}"))?;
     let size = tree.size();
     let side = size.width().max(size.height()) * scale * gpui::SMOOTH_SVG_SCALE_FACTOR;

@@ -1,4 +1,5 @@
 import { placeFloat, resetLayoutState, resizeNode, showStackChild, toggleNode } from "./layoutState";
+import { openVisual } from "./visualTabs";
 import { cloneMod, currentMods, openMod, setLayout } from "./mods";
 import { bindKey, inAgentOrder, runCommand, setKeptTerminalsSource, setPanesSource, setTerminalReader } from "./modApp";
 import { keptTerminals } from "./terminalKeeper";
@@ -14,7 +15,7 @@ import { fileTabKey, useFileTabs } from "./fileTabs";
 import { PROJECT_HOME } from "./projectHome";
 import { isPinned, setPinned, setTerminalOrder } from "./pinnedTerminals";
 import { askAndRun, askRun, confirmRun, runConfirmed, type RunProgram } from "./runs";
-import { usePerchStore } from "./store";
+import { isBotLead, usePerchStore } from "./store";
 import { socket } from "./ws";
 import { orderProjects, writeScope } from "./sidebarOrder";
 import { requestCloseSession } from "./closeGuard";
@@ -257,7 +258,12 @@ const stepProject = (step: number) => () => {
 
 export const TYPED_COMMANDS: Record<string, { description: string; args: string; run: (args: unknown) => void }> = {
   "session.open": { description: "Go to a session", args: "{id}", run: (args) => usePerchStore.getState().switchSession(needsId(args)) },
-  "session.close": { description: "Delete a session", args: "{id}", run: (args) => usePerchStore.getState().deleteSession(needsId(args)) },
+  "session.close": { description: "Delete a session (a bot's stays with its bot)", args: "{id}", run: (args) => {
+    const id = needsId(args);
+    const state = usePerchStore.getState();
+    if (isBotLead(state.sessions.find((session) => session.id === id))) throw new Error("A bot keeps its session: it cannot be closed. Stop in Settings > Bots ends its agent.");
+    state.deleteSession(id);
+  } },
   "project.focus": { description: "Focus a project", args: "{id}", run: (args) => usePerchStore.getState().focusWorkspaceProject(needsId(args)) },
   "layout.toggle": { description: "Hide or show a node of the shown layout", args: "{id, hidden?}", run: toggleNode },
   "layout.float": { description: "Move a floating node to an edge and place along it (no edge puts it back)", args: "{id, edge?, align?}", run: placeFloat },
@@ -271,6 +277,12 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
   "mod.clone": { description: "Copy a mod (or an example) as <name>-copy or `as`", args: "{name, as?}", run: clone(false) },
   "key.bind": { description: "Set the key of a command (keys null: back to its default, \"\": none)", args: "{command, keys}", run: (args) => { const { command, keys } = (args ?? {}) as { command?: unknown; keys?: unknown }; if (typeof command !== "string" || !(keys === null || typeof keys === "string")) throw new Error("key.bind needs {command: <id>, keys: \"cmd+shift+y\" | \"\" | null}."); bindKey(command, keys); } },
   "mod.open": { description: "Show a mod's overlay", args: "{name}", run: (args) => openMod(word(args, "name") ?? needsId(args)) },
+  "visual.open": { description: "Open a page an agent showed in the chat (perch show) beside that chat; on a phone, over the screen", args: "{workspaceId, id, title?, sessionId?}", run: (args) => {
+    const workspaceId = word(args, "workspaceId");
+    const id = word(args, "id");
+    if (!workspaceId || !id) throw new Error("visual.open needs {workspaceId, id}.");
+    openVisual({ workspaceId, id, title: word(args, "title"), sessionId: word(args, "sessionId") });
+  } },
   "app.theme": { description: "Choose a theme by name", args: "{name}", run: (args) => usePerchStore.getState().updateSettings({ theme: word(args, "name") ?? "" }) },
   "app.zoom_in": { description: "Zoom in", args: "{}", run: () => zoomIn() },
   "app.zoom_out": { description: "Zoom out", args: "{}", run: () => zoomOut() },
@@ -463,7 +475,7 @@ export const TYPED_COMMANDS: Record<string, { description: string; args: string;
     if (!workspace.parentWorkspaceId || !project?.repoPath) throw new Error("Only a linked worktree of a git project can be deleted.");
     usePerchStore.getState().requestWorktreeMenu(`${project.hostId}:${project.repoPath}`, { path: workspace.path, branch: workspace.branch || undefined });
   } },
-  ...Object.fromEntries((["cancel", "retry", "dismiss"] as const).map((verb) => [`worktree.${verb}`, { description: { cancel: "Stop making a worktree", retry: "Try a failed worktree again", dismiss: "Forget a failed worktree" }[verb], args: "{id}", run: (args: unknown) => {
+  ...Object.fromEntries((["cancel", "retry", "dismiss"] as const).map((verb) => [`worktree.${verb}`, { description: { cancel: "Stop making a worktree", retry: "Try a failed worktree again", dismiss: "Forget a failed or finished worktree" }[verb], args: "{id}", run: (args: unknown) => {
     const id = needsId(args);
     const state = usePerchStore.getState();
     if (!state.worktreeJobs.some((job) => job.jobId === id)) throw new Error(`There is no worktree job ${id}.`);

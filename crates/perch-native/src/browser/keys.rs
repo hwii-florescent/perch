@@ -10,13 +10,102 @@
 //! The same monitor gives the keyboard to whatever a press lands on: a page, or GPUI's view. AppKit's own
 //! click-to-focus is not relied on (it cannot be proven headless, and GPUI never asks for first responder back).
 //!
+//! While Design mode picks on a page (`design.rs`), the monitor also gives the window every mouse event over that
+//! page (moves, presses, releases, drags, scrolls, and the page's tracking-area events) before AppKit dispatches it,
+//! so the page receives none: the window asks the page script what is under the pointer instead.
+//!
 //! All AppKit focus juggling for pages is here and in `view.rs`; nothing else touches first responder.
+//!
+//! The monitor also stamps the person's own input to a page (a key in it, a press or a scroll wheel on it): an
+//! agent's action waits until the person has been quiet for `perch_core::browser_agent::QUIET` ([`input_at`]).
+//!
+//! A page an agent acted on ([`agent_acted`]) may hold the keyboard only when the person gave it (a press on it, or
+//! picking it) after the window last had it ([`may_hold`]): a scroll or any other use gives nothing. WebKit hands the
+//! keyboard to a page whose own script focuses something, whenever that runs; a key that would then reach such a page is
+//! the window's, the monitor taking the keyboard back before AppKit delivers it, so nothing typed reaches the page.
 
 use crate::keymap::Hit;
 use gpui::{Keystroke, Modifiers};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send, Encode, Encoding};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
+
+thread_local! {
+    /// The person's last input to each page, by its `WKWebView`.
+    static INPUT: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// Pages an agent acted on, by their `WKWebView`.
+    static ACTED: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// When the person last gave each page the keyboard.
+    static GIVEN: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// When each page was last seen without the keyboard (the window took it, or it went elsewhere).
+    static TAKEN: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+}
+
+fn note(
+    map: &'static std::thread::LocalKey<RefCell<HashMap<usize, Instant>>>,
+    page: *mut AnyObject,
+) {
+    map.with(|m| m.borrow_mut().insert(page as usize, Instant::now()));
+}
+
+fn read(
+    map: &'static std::thread::LocalKey<RefCell<HashMap<usize, Instant>>>,
+    page: *mut AnyObject,
+) -> Option<Instant> {
+    map.with(|m| m.borrow().get(&(page as usize)).copied())
+}
+
+/// An agent is about to act on the page `web`.
+pub fn agent_acted(web: *mut AnyObject) {
+    note(&ACTED, web);
+}
+
+/// The person gave the page the keyboard: a press on it, or picking it (`view.rs`).
+pub(super) fn give(page: *mut AnyObject) {
+    note(&GIVEN, page);
+    stamp(page);
+}
+
+/// The page does not have the keyboard (now, or as of this moment).
+pub(super) fn taken(page: *mut AnyObject) {
+    note(&TAKEN, page);
+}
+
+/// Whether a page may hold the keyboard: any page no agent acted on; one an agent did, only when the person gave it the
+/// keyboard since it last went without.
+fn may_hold_at(acted: Option<Instant>, given: Option<Instant>, taken: Option<Instant>) -> bool {
+    acted.is_none() || given.is_some_and(|given| taken.is_none_or(|taken| given > taken))
+}
+
+/// Whether an event of `kind` over a page gives it the keyboard: a press does; a scroll is only use.
+fn gives_keyboard(kind: usize) -> bool {
+    kind == LEFT_MOUSE_DOWN
+}
+
+/// Whether the page `web` may hold the keyboard ([`may_hold_at`]).
+pub fn may_hold(web: *mut AnyObject) -> bool {
+    may_hold_at(read(&ACTED, web), read(&GIVEN, web), read(&TAKEN, web))
+}
+
+/// The person used the page: a key in it, a press or a scroll on it.
+fn stamp(page: *mut AnyObject) {
+    note(&INPUT, page);
+}
+
+/// When the person last pressed a key in, clicked or scrolled the page `web` (its `WKWebView`).
+pub fn input_at(web: *mut AnyObject) -> Option<Instant> {
+    INPUT.with(|input| input.borrow().get(&(web as usize)).copied())
+}
+
+/// The page `web` closed.
+pub fn forget(web: *mut AnyObject) {
+    for map in [&INPUT, &ACTED, &GIVEN, &TAKEN] {
+        map.with(|m| m.borrow_mut().remove(&(web as usize)));
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -30,8 +119,36 @@ unsafe impl Encode for Point {
     const ENCODING: Encoding = Encoding::Struct("CGPoint", &[Encoding::Double, Encoding::Double]);
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    origin: Point,
+    size: Size,
+}
+
+// SAFETY: the layouts of `CGSize` and `CGRect`, as AppKit passes them.
+unsafe impl Encode for Size {
+    const ENCODING: Encoding = Encoding::Struct("CGSize", &[Encoding::Double, Encoding::Double]);
+}
+unsafe impl Encode for Rect {
+    const ENCODING: Encoding = Encoding::Struct("CGRect", &[Point::ENCODING, Size::ENCODING]);
+}
+
 const KEY_DOWN: usize = 10;
 const LEFT_MOUSE_DOWN: usize = 1;
+const SCROLL_WHEEL: usize = 22;
+const MOUSE_MOVED: usize = 5;
+const LEFT_MOUSE_DRAGGED: usize = 6;
+/// The mouse events the picker takes over a page: every button's down, up and drag (1-4, 6, 7, 25-27), moves (5),
+/// tracking-area enter and exit (8, 9), cursor updates (17) and scrolls (22).
+const MOUSE: [usize; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 22, 25, 26, 27];
 const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const OPTION: usize = 1 << 19;
@@ -106,6 +223,25 @@ pub fn window_takes(hit: Option<&Hit>, key: &str) -> bool {
     }
 }
 
+/// A mouse event, as the picker reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mouse {
+    Move,
+    Press,
+    /// Anything else: taken, but nothing to do.
+    Other,
+}
+
+impl Mouse {
+    fn of(kind: usize) -> Self {
+        match kind {
+            LEFT_MOUSE_DOWN => Mouse::Press,
+            MOUSE_MOVED | LEFT_MOUSE_DRAGGED => Mouse::Move,
+            _ => Mouse::Other,
+        }
+    }
+}
+
 /// The installed monitor; removed when dropped.
 pub struct Monitor {
     token: *mut AnyObject,
@@ -137,12 +273,39 @@ unsafe fn page_of(mut view: *mut AnyObject) -> Option<*mut AnyObject> {
     None
 }
 
-/// Watch key-downs and presses for the window whose GPUI view is `parent`. `take` gets each key-down made while
-/// a page has the keyboard and says whether the window takes it (it then runs it later, on its own turn).
+/// What the monitor asks of the window for a key-down on a page: the key, the middle of that page; whether it takes it.
+pub type TakeKey = Rc<dyn Fn(&Keystroke, (f64, f64)) -> bool>;
+
+/// `at`, in `from`'s coordinates (the window's for null), in `parent`'s points with the origin top left.
+///
+/// # Safety
+/// `parent` is a live `NSView`, `from` nil or a view of the same window; main thread.
+unsafe fn in_parent(parent: *mut AnyObject, at: Point, from: *mut AnyObject) -> (f64, f64) {
+    unsafe {
+        let local: Point = msg_send![parent, convertPoint: at, fromView: from];
+        let flipped: Bool = msg_send![parent, isFlipped];
+        let bounds: Rect = msg_send![parent, bounds];
+        let y = if flipped.as_bool() {
+            local.y
+        } else {
+            bounds.size.height - local.y
+        };
+        (local.x, y)
+    }
+}
+
+/// Watch key-downs and mouse events for the window whose GPUI view is `parent`. `take` gets each key-down made while
+/// a page has the keyboard, with the middle of that page (points in the window, origin top left, as `pointer`'s),
+/// and says whether the window takes it (it then runs it later, on its own turn); `pointer` gets each mouse event at
+/// its point in the window and says whether the picker takes it.
 ///
 /// # Safety
 /// `parent` is the live GPUI `NSView` pages are children of, alive until the monitor is dropped; main thread.
-pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> bool>) -> Monitor {
+pub unsafe fn install(
+    parent: *mut AnyObject,
+    take: TakeKey,
+    pointer: Rc<dyn Fn(Mouse, f64, f64) -> bool>,
+) -> Monitor {
     let parent_addr = parent as usize;
     let block = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
         let parent = parent_addr as *mut AnyObject;
@@ -161,27 +324,56 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
             } else {
                 None
             };
-            if kind == LEFT_MOUSE_DOWN {
+            if MOUSE.contains(&kind) {
+                let at: Point = msg_send![event, locationInWindow];
+                let (x, y) = in_parent(parent, at, std::ptr::null_mut());
+                if pointer(Mouse::of(kind), x, y) {
+                    return std::ptr::null_mut();
+                }
+            }
+            if kind == LEFT_MOUSE_DOWN || kind == SCROLL_WHEEL {
                 let content: *mut AnyObject = msg_send![window, contentView];
                 let frame: *mut AnyObject = msg_send![content, superview];
                 let at: Point = msg_send![event, locationInWindow];
                 let local: Point =
                     msg_send![frame, convertPoint: at, fromView: std::ptr::null_mut::<AnyObject>()];
                 let hit: *mut AnyObject = msg_send![frame, hitTest: local];
-                match page_of(hit) {
+                let on_page = page_of(hit);
+                // A scroll is use, not a choice of where keys go: only a press gives a page the keyboard.
+                if !gives_keyboard(kind) {
+                    if let Some(page) = on_page {
+                        stamp(page);
+                    }
+                    return event;
+                }
+                if let Some(page) = on_page {
+                    give(page);
+                }
+                match on_page {
                     Some(page) if in_page != Some(page) => {
+                        if let Some(old) = in_page {
+                            taken(old);
+                        }
                         let _: Bool = msg_send![window, makeFirstResponder: page];
                     }
                     None if in_page.is_some() => {
+                        taken(in_page.unwrap());
                         let _: Bool = msg_send![window, makeFirstResponder: parent];
                     }
                     _ => {}
                 }
                 return event;
             }
-            if kind != KEY_DOWN || in_page.is_none() {
+            let Some(page) = in_page.filter(|_| kind == KEY_DOWN) else {
+                return event;
+            };
+            if !may_hold(page) {
+                // AppKit sends the key to the first responder after the monitor returns: now the window's own view.
+                taken(page);
+                let _: Bool = msg_send![window, makeFirstResponder: parent];
                 return event;
             }
+            stamp(page);
             let has_marked: Bool =
                 msg_send![responder, respondsToSelector: objc2::sel!(hasMarkedText)];
             if has_marked.as_bool() {
@@ -207,16 +399,25 @@ pub unsafe fn install(parent: *mut AnyObject, take: Rc<dyn Fn(&Keystroke) -> boo
                         .into_owned()
                 }
             };
-            if take(&keystroke(&text(base), &text(typed), code, flags)) {
+            let bounds: Rect = msg_send![page, bounds];
+            let middle = Point {
+                x: bounds.origin.x + bounds.size.width / 2.,
+                y: bounds.origin.y + bounds.size.height / 2.,
+            };
+            let at = in_parent(parent, middle, page);
+            if take(&keystroke(&text(base), &text(typed), code, flags), at) {
                 std::ptr::null_mut()
             } else {
                 event
             }
         }
     });
-    // SAFETY: main thread; AppKit copies the block. Mask: key down (1 << 10) and left mouse down (1 << 1).
+    // SAFETY: main thread; AppKit copies the block. Mask: key down (1 << 10) and the mouse events above.
+    let mask = MOUSE
+        .iter()
+        .fold(1u64 << KEY_DOWN, |mask, kind| mask | (1u64 << kind));
     let token: *mut AnyObject = unsafe {
-        msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: (1u64 << 10) | (1u64 << 1), handler: &*block]
+        msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*block]
     };
     Monitor { token }
 }
@@ -243,6 +444,33 @@ mod tests {
         let k = keystroke("a", "A", 0, SHIFT);
         assert_eq!((k.key.as_str(), k.key_char.as_deref()), ("a", Some("A")));
         assert_eq!(keystroke("\u{1b}", "\u{1b}", 53, 0).key, "escape");
+    }
+
+    #[test]
+    fn a_page_an_agent_acted_on_holds_the_keyboard_only_when_the_person_gave_it_since_it_went_without(
+    ) {
+        let now = Instant::now();
+        let at = |ms| now - std::time::Duration::from_millis(ms);
+        assert!(
+            may_hold_at(None, None, Some(at(1))),
+            "no agent acted: as before"
+        );
+        assert!(!may_hold_at(Some(at(100)), None, None), "never given");
+        assert!(
+            may_hold_at(Some(at(100)), Some(at(500)), None),
+            "given before the action and never left"
+        );
+        assert!(
+            !may_hold_at(Some(at(100)), Some(at(500)), Some(at(50))),
+            "the person went back to the terminal: a later focus by the page holds nothing"
+        );
+        assert!(
+            may_hold_at(Some(at(600_000)), Some(at(10)), Some(at(50))),
+            "given again since"
+        );
+        // A scroll stamps the person's use (an action waits) and gives nothing: only a press does. (The WebKit probe
+        // cannot place a scroll: AppKit gives one made in-process the real cursor's position.)
+        assert!(gives_keyboard(LEFT_MOUSE_DOWN) && !gives_keyboard(SCROLL_WHEEL));
     }
 
     #[test]

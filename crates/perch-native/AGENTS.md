@@ -31,7 +31,8 @@ inside `mods/`.
   `Budgets`): a `render()` call gets **50 ms**, an event handler 500 ms, module load 5 s. Past
   it the call is cut off and the screen shows the last good render under an error banner.
   QuickJS has no JIT, so treat these as hard ceilings, not targets: a whole-tree re-describe of
-  a 40-session sidebar costs ~20-50 ms. Consequences:
+  a 40-session sidebar costs ~20-50 ms. Debug test builds stop scripts at twice these, so a green
+  debug run proves 100 ms; `PERCH_BUDGET_STRICT=1` or a release run holds the real ones. Consequences:
   - no work per pointer move in script: hover, drag following and scrolling must be done by the
     Rust side (GPUI hover styles, `tab_drag.rs`, native scroll) with **zero script renders**
     (`tests/mods_responsive.rs` asserts hover). A plain `onScroll` is a script call per wheel step: use it only
@@ -44,6 +45,9 @@ inside `mods/`.
     re-renders**, and their script stays under 4 ms a move with 20 tabs (`tests/tab_order_window.rs`, release);
   - keep props small and stable; memoise rows; never send a whole store to a screen per tick;
   - measure with `tests/screen_engine_measure.rs` before and after anything on a hot path.
+- **Keys in a screen**: Tab, Return and Space are the runtime's default actions (`renderer.mjs` `key`); a stock screen changes
+  them only through its own `preventDefault`. F6 is `focus.region.next` in `keymap.rs`. Settings > Keyboard lists
+  `SETTINGS_ORDER` (the web's commands, in its order) and then a group of every other command; the Tab-order parity gate compares the first and expects the second's stops on native only (`keyboardNativeOnly` and `keyboardNativeOnlyStops` in `fixtures/settings.json`: change them with a new native-only command).
 - The core owns every fact (sessions, their order, state, cwd). Unknown is shown as unknown,
   never as exited; never relaunch or fall back to local execution on uncertainty
   (root `AGENTS.md`).
@@ -72,7 +76,8 @@ npm run build                               # after any stock-ui change, re-expo
   `PERCH_SETTINGS` and `HOME`, strips `perch-native-*.shell/bin` from `PATH`, and unsets
   `PERCH_SESSION`, `PERCH_SHELL`, `PERCH_TOKEN`, `PERCH_USER_ZDOTDIR`, `TERM_PROGRAM`.
 - Never steal focus: no window activation, no posted key or mouse events, no `open -a`.
-  `PERCH_NATIVE_TEST=1` orders a window in without the keyboard (`src/test_mode.rs`).
+  `PERCH_NATIVE_TEST=1` orders a window in without the keyboard (`src/test_mode.rs`), in a debug build or a
+  release build with `--features test-mode`; the shipped app ignores it.
 - Parity gate (look matches the web): `node e2e/native-parity/compare.mjs` after the capture
   tests.
 

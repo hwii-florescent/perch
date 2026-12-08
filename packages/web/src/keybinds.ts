@@ -20,7 +20,7 @@ import { requestCloseSession } from "./closeGuard";
 import { requestAddProject, requestNewSession, requestNewTab, withSidebar } from "./appEvents";
 import { browserOwner, closeBrowserById, useDrawerBrowsers } from "./drawerBrowsers";
 import { fileTabKey } from "./fileTabs";
-import { focusMainResponder, nativeBrowser, noteBrowserFocus } from "./browserNative";
+import { browserPageKeys, focusMainResponder, nativeBrowser, noteBrowserFocus, type PageKey } from "./browserNative";
 import { tauriInvoke } from "./links";
 import { zoomIn, zoomOut, zoomReset } from "./zoom";
 import { openNextAttention } from "./attention";
@@ -559,13 +559,17 @@ export function nativeShortcutModes(mac = IS_MAC): NativeMode[] {
 export type NativeBinding = [id: string, code: string, letter: string | null, mods: number];
 export function nativeShortcutBindings(mac = IS_MAC): NativeBinding[] {
   return SHORTCUTS.flatMap((s) => {
-    if (s.scope && !["outsideTerminal", "pane", "leader", "resize"].includes(s.scope)) return [];
+    // Find in the terminal's key is also Find in a page (`PAGE_KEYS`).
+    if (s.scope && !["outsideTerminal", "pane", "leader", "resize"].includes(s.scope) && !(s.id in PAGE_KEYS)) return [];
     const spec = effectiveSpec(s, mac);
     if (!spec) return [];
     const c = parseCombo(spec, mac);
     return [[s.id, c.code, c.letter ?? null, +c.cmd | (+c.ctrl << 1) | (+c.alt << 2) | (+c.shift << 3)]];
   });
 }
+
+/** Keys a page with the keyboard keeps for itself (`browserPageKeys`): the app's zoom zooms only the page. */
+const PAGE_KEYS: Record<string, PageKey> = { "view.zoomIn": "in", "view.zoomInShift": "in", "view.zoomOut": "out", "view.zoomReset": "reset", "terminal.find": "find" };
 
 /** Universal app-command entry point for DOM keys, native pages and command/menu callers. */
 export function dispatchShortcut(id: string, handlers: LeaderKeyHandlers, pageId?: string, focusPage = false): boolean {
@@ -574,6 +578,11 @@ export function dispatchShortcut(id: string, handlers: LeaderKeyHandlers, pageId
   if (pageId) {
     const owner = browserOwner(pageId);
     if (!owner) return false;
+    const pageKey = PAGE_KEYS[id];
+    if (pageKey) {
+      browserPageKeys.get(pageId)?.(pageKey);
+      return true;
+    }
     if ((shortcut.command ?? id) === "tabs.close") return closeBrowserById(pageId);
     if (focusPage) {
       if (owner.kind === "tab") activateTab({ id: fileTabKey(owner.tab), kind: "resource", tab: owner.tab });

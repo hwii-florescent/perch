@@ -33,6 +33,7 @@
 
 pub mod chat_feed;
 pub mod chat_files;
+pub mod chat_visuals;
 pub mod engines;
 pub mod perch;
 pub mod react_host;
@@ -288,6 +289,16 @@ pub const STOCK: &[(&str, &str)] = &[
         "memory/confirm/main.js",
         include_str!("../mods/memory/confirm/main.js"),
     ),
+    ("storage/main.js", include_str!("../mods/storage/main.js")),
+    ("storage/mod.json", include_str!("../mods/storage/mod.json")),
+    (
+        "storage/storage/main.js",
+        include_str!("../mods/storage/storage/main.js"),
+    ),
+    (
+        "storage/confirm/main.js",
+        include_str!("../mods/storage/confirm/main.js"),
+    ),
     ("worktree/main.js", include_str!("../mods/worktree/main.js")),
     (
         "worktree/mod.json",
@@ -346,6 +357,18 @@ pub const STOCK: &[(&str, &str)] = &[
     (
         "browser-toolbar/browser-toolbar/main.js",
         include_str!("../mods/browser-toolbar/browser-toolbar/main.js"),
+    ),
+    (
+        "browser-notes/main.js",
+        include_str!("../mods/browser-notes/main.js"),
+    ),
+    (
+        "browser-notes/mod.json",
+        include_str!("../mods/browser-notes/mod.json"),
+    ),
+    (
+        "browser-notes/browser-notes/main.js",
+        include_str!("../mods/browser-notes/browser-notes/main.js"),
     ),
     (
         "terminal-suggestions/main.js",
@@ -708,6 +731,23 @@ pub fn init(cx: &mut App) {
     react_host::init(cx);
 }
 
+/// Tab and Shift-Tab belong to the screen that has the keyboard. The shell root binds them to GPUI's own focus
+/// cycling, which runs before a screen's key handler and would take them; a stock screen moves its own focus
+/// (`renderer.mjs`, `handle.key`), as the page does. The shell installs its bindings when its first root is made,
+/// so this is bound after one exists, once (the later binding wins).
+fn tabs_are_the_screens(cx: &mut App) {
+    struct Unbound;
+    impl gpui::Global for Unbound {}
+    if cx.has_global::<Unbound>() {
+        return;
+    }
+    cx.set_global(Unbound);
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some("ShellRoot")),
+        gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("ShellRoot")),
+    ]);
+}
+
 /// The window's mods and the `perch` module they import, kept for whoever places a mod view
 /// (`cx.global::<WindowMods>().host.view(id, window, cx)`).
 pub struct WindowMods {
@@ -779,6 +819,7 @@ fn start_host(
     let engines = host.engines().clone();
     engines.register("editor", editors.clone());
     let diffs = crate::diff::host::Diffs::default();
+    diffs.set_fetch(perch.fetch_source());
     diffs.register(&host);
     engines.register("diff", diffs.clone());
     engines.register("browser", crate::browser::slot::Engine);
@@ -789,14 +830,21 @@ fn start_host(
         engines,
         diffs,
     });
-    // The script heap is collected here, between frames, before QuickJS would mid-render.
+    // The script heap is collected here, between frames, before QuickJS would mid-render: a moment
+    // after script has run (the start-up script's first), at most every POLL. While no script runs
+    // this sleeps: measuring the heap walks all of it (8 ms on a 50 MB heap), which every 250 ms was
+    // an idle window's whole CPU. The watch is armed in the update that collects, so no script runs
+    // between the two unseen.
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(POLL).await;
-        let alive = cx.update(|cx| {
-            cx.try_global::<WindowMods>()
-                .map(|mods| mods.host.collect_between_frames())
+        let ran = cx.update(|cx| {
+            cx.try_global::<WindowMods>().map(|mods| {
+                mods.host.collect_between_frames();
+                mods.host.next_script_call()
+            })
         });
-        if alive.is_none() {
+        let Some(ran) = ran else { break };
+        if !ran.await {
             break;
         }
     })
@@ -949,14 +997,37 @@ impl ModHost {
         self.0.runtime.read_metrics()
     }
 
-    /// The mods' script heap: bytes in use and objects, after a full collection with `collect`.
+    /// The mods' script heap: bytes in use and objects, after a full collection with `collect` (from
+    /// which the collection between frames then measures its trigger).
     pub fn js_heap(&self, collect: bool) -> (i64, i64) {
         self.0.runtime.js_heap(collect)
+    }
+
+    /// Runs `source` as one entry into the mods' script from outside (`ShellRuntime::eval`), for tests.
+    pub fn eval(&self, source: &str) -> anyhow::Result<()> {
+        self.0.runtime.eval(source)
+    }
+
+    /// Resolves `true` once script has run, `false` if the runtime went first or a later call took
+    /// over the wait (`next_script_call`): private, as the collection between frames is its one waiter.
+    fn next_script_call(&self) -> impl std::future::Future<Output = bool> + use<> {
+        self.0.runtime.next_script_call()
     }
 
     /// Collects the script heap if it has grown, when no script runs (`collect_between_frames`).
     pub fn collect_between_frames(&self) {
         self.0.runtime.collect_between_frames()
+    }
+
+    /// The script heap's bytes by the allocator's count and by QuickJS's walk, which agree.
+    pub fn js_heap_counters(&self) -> (usize, usize) {
+        self.0.runtime.js_heap_counters()
+    }
+
+    /// How many times the collection between frames ran, how many of those collected, and the wall time
+    /// of the runs that did not (the check), for tests that bound what it costs a press.
+    pub fn collect_cost(&self) -> (u64, u64, std::time::Duration) {
+        self.0.runtime.collect_cost()
     }
 
     /// Adds a host module mods may import, built for each mod (by id) as it loads. Modules
@@ -1051,6 +1122,7 @@ impl ModHost {
             });
             view
         });
+        tabs_are_the_screens(cx);
         self.0.views.borrow_mut().push(entity.downgrade());
         entity
     }

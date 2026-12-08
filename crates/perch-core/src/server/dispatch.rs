@@ -378,6 +378,70 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             error,
             instance,
         } => super::mods::handle_snapshot(state, request_id, instance, (html, text, error)),
+        ClientMessage::BrowserPages {
+            pages,
+            capabilities,
+        } => super::browser_agent::handle_pages(state, pages, capabilities),
+        ClientMessage::BrowserResult {
+            request_id,
+            ok,
+            value,
+            error,
+        } => super::browser_agent::handle_result(state, request_id, ok, value, error),
+        // Consent is shown and answered only over the consent socket (`agent_consent::listen`): a WebSocket's, a relay's
+        // included, is ignored.
+        ClientMessage::AgentConsentWatch { .. }
+        | ClientMessage::AgentConsentAnswer { .. }
+        | ClientMessage::AgentConsentRevoke { .. } => {}
+        ClientMessage::BrowserNotesList {
+            request_id,
+            workspace_id,
+            page_key,
+        } => super::browser_notes::handle_list(state, request_id, workspace_id, page_key),
+        ClientMessage::BrowserNotesSave {
+            request_id,
+            workspace_id,
+            page_key,
+            id,
+            url,
+            title,
+            element,
+            comment,
+            intent,
+            strokes,
+            picture,
+        } => super::browser_notes::handle_save(
+            state,
+            request_id,
+            workspace_id,
+            super::browser_notes::Save {
+                page_key,
+                id,
+                url,
+                title,
+                element,
+                comment,
+                intent,
+                strokes,
+                picture,
+            },
+        ),
+        ClientMessage::BrowserNotesDelete {
+            request_id,
+            workspace_id,
+            note_ids,
+        } => super::browser_notes::handle_delete(state, request_id, workspace_id, note_ids),
+        ClientMessage::BrowserNotesShare {
+            request_id,
+            workspace_id,
+            note_ids,
+            shared,
+        } => super::browser_notes::handle_share(state, request_id, workspace_id, note_ids, shared),
+        ClientMessage::BrowserNotesPicture {
+            request_id,
+            workspace_id,
+            note_id,
+        } => super::browser_notes::handle_picture(state, request_id, workspace_id, note_id),
         ClientMessage::ModsSet {
             request_id,
             id,
@@ -889,6 +953,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             ignore_whitespace,
             context_lines,
             path,
+            old_path,
         } => git::handle_git_diff(
             state,
             raw_text,
@@ -899,7 +964,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             include_untracked,
             ignore_whitespace,
             context_lines,
-            path,
+            (path, old_path),
         ),
         ClientMessage::GitStage {
             request_id,
@@ -1136,6 +1201,8 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             name,
             start_from,
             parent_workspace_id,
+            run_setup,
+            setup_folder,
         } => workspace::handle_worktree_create(
             state,
             raw_text,
@@ -1150,6 +1217,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
                 start_from,
             },
             parent_workspace_id,
+            workspace::ShownSetup::of(run_setup, setup_folder),
         ),
         ClientMessage::WorktreeRemove {
             request_id,
@@ -1194,6 +1262,8 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             parent_workspace_id,
             // A non-local host never reaches here: the hub relays or refuses it.
             host_id: _,
+            run_setup,
+            setup_folder,
         } => worktree_jobs::handle_start(
             state,
             request_id,
@@ -1206,6 +1276,7 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
                 start_from,
             },
             parent_workspace_id,
+            workspace::ShownSetup::of(run_setup, setup_folder),
         ),
         ClientMessage::WorktreeJobCancel { job_id } => {
             worktree_jobs::handle_cancel(&state.app, &job_id)
@@ -1216,6 +1287,9 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
         ClientMessage::WorktreeJobDismiss { job_id } => {
             worktree_jobs::handle_dismiss(&state.app, &job_id)
         }
+        ClientMessage::StorageScan {} => storage::handle_scan(state),
+        ClientMessage::StorageCancel {} => storage::handle_cancel(&state.app),
+        ClientMessage::StorageClean { ids } => storage::handle_clean(state, ids),
 
         // -------------------------------------------------------------------
         // Durable project/workspace foundation. This first slice is local
@@ -1244,6 +1318,12 @@ pub(super) fn handle_message(state: &Arc<ConnState>, msg: ClientMessage, raw_tex
             project_id,
             commands,
         } => workspace::handle_project_commands(state, request_id, project_id, commands),
+        ClientMessage::ProjectSetup {
+            request_id,
+            project_id,
+            command,
+            for_agents,
+        } => workspace::handle_project_setup(state, request_id, project_id, command, for_agents),
         ClientMessage::ProjectRename {
             request_id,
             project_id,

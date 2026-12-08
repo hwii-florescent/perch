@@ -108,6 +108,19 @@ declare module "perch" {
     projects: StatusProject[];
   }
 
+  /** A saved bot, with a session or without. */
+  export interface SavedBotInfo {
+    id: string;
+    name: string;
+    /** Left out while the core cannot be reached. */
+    state?: "running" | "stopped" | "unknown";
+    sessionId?: string;
+    /** Its live jobs. */
+    subSessions: number;
+    /** The first source that reports a problem, in words, and what it reports. */
+    problem?: { label: string; detail: string };
+  }
+
   export interface Navigation {
     hostId: string;
     reachable: boolean;
@@ -116,6 +129,11 @@ declare module "perch" {
     reorderable: boolean;
     projects: ProjectInfo[];
     quickchat: ProjectInfo | null;
+    /** Each bot's session by the bot's name, followed by its jobs, which are in no list of the Project they run in. */
+    bots: SessionInfo[];
+    /** Every saved bot, on this computer only. `run("bots.start" | "bots.stop", { id })` works only while a screen
+     * handles the person's own click or key. */
+    savedBots?: SavedBotInfo[];
     sessions: SessionInfo[];
     status: StatusGroup[];
     needsYou: number;
@@ -570,11 +588,12 @@ declare module "perch" {
    * `device.pair.cancel` (the paired devices, or the pairing code), `device.revoke` (`{deviceId}`), `phone.access.get`,
    * `machine.hosts`, `machine.probe` and `machine.install` (`{sshHost}`), `agent.models.list`, `agent.manifest.list`
    * and `agent.provider.configure` (`{hostId?, providerId, enabled?, isDefault?}`). The fields are the core's
-   * messages' own.
+   * messages' own. Only the worktree menu's copies (`worktree`, `sidebar`) ask `project.setup` or a create with
+   * `runSetup`: a project's setup command is a program to run, so another mod is refused.
    */
   export function ask(kind: string, args: Record<string, unknown>): Promise<unknown>;
   /** Whether computer `hostId`'s core (default this one) has `capability` (its `server.info`), e.g.
-   * `"memory.off.v1"`. */
+   * `"memory.off.v1"`. `"project.setup.v1"` is false for any copy but the worktree menu's, which alone may run it. */
   export function coreCan(capability: string, hostId?: string): boolean;
   /** Context Bridge: whether Ask agent is offered for a workspace (this computer's core can, the workspace is local). */
   export function contextBridgeAvailable(workspaceId: string): boolean;
@@ -593,12 +612,17 @@ declare module "perch" {
   /** Goes to agent `sessionId`'s tab; false when it is gone. */
   /** The terminal-decisions dialog's click on card `cardId` of terminal tab `tab`: `click` is `{action, suggestionId?, agent?, model?, effort?, worktree?}`. Answers `{outcome, reason, results}` from the core, put on the terminal's own connection (a refusal when this window does not hold its input). */
   export function suggestionAct(tab: string, cardId: string, click: Record<string, unknown>): Promise<{ outcome: string; reason?: string; results?: unknown[] }>;
-  /** The terminal-suggestions chip's press: opens the decisions dialog of terminal tab `tab` (the `terminal-decisions` screen) while a task waits. */
+  /** The terminal-decisions dialog's click on what a bot's session `tab` holds: `click` is `{action, messageId?, postId?, text?}`. Answers `{outcome, reason, count}` from the core, as `suggestionAct`; a stopped bot's posts need no input lease. */
+  export function inboundAct(tab: string, click: Record<string, unknown>): Promise<{ outcome: string; reason?: string; count?: number }>;
+  /** The terminal-suggestions chip's press: opens the decisions dialog of terminal tab `tab` (the `terminal-decisions` screen) while anything waits. */
   export function suggestionsOpen(tab: string): void;
   export function contextOpenAgent(sessionId: string): boolean;
   /** Settings' "Empty workspace opens": the pane a new workspace starts with (`""` for none), null until the core
    * has sent its settings. */
   export function emptyWorkspaceAgent(): string | null;
+  /** The worktree setup command of the project whose repository is `path` on `hostId`: `{command, forAgents}`, null
+   * when it has none. */
+  export function worktreeSetup(hostId: string, path: string): { command: string; forAgents: boolean } | null;
   /** The window's last request for a project's worktree menu (leader W, New workspace, `worktree.remove`), null once
    * taken: the menu of `projectKey` (`host:repoPath`) opens, on its create form with `create`, or asks before removing
    * `remove`. */
@@ -620,6 +644,16 @@ declare module "perch" {
   /** An in-flow screen says one of its own fields has the keyboard (true) or let it go (false): while it holds it,
    * the window types into it and does not move the keyboard to a terminal. */
   export function holdKeyboard(held: boolean): void;
+  /** The window asks this in-flow copy to take the keyboard (F6, or Tab out of the part before it), else null. */
+  export function focusRequest(): { serial: number; edge: "first" | "last" | "restore" } | null;
+  /** This copy took the keyboard the request `serial` asked it to take. */
+  export function focusDone(serial: number): void;
+  /** The keyboard leaves this in-flow copy for the next or previous part of the window, or for the focused pane. */
+  export function leaveKeyboard(dir: "next" | "prev" | "pane"): void;
+  /** Whether this copy's opening is the modal screen on top (true with no window attached). */
+  export function isTopModal(): boolean;
+  /** While tests probe, the screen's focus: `{ active, order, describes }` (`Perch::focus_report`). */
+  export function reportFocus(report: { active: string | null; order: string[]; describes: number }): void;
   /** Whether the screen `id` sits in a region of the window (a sidebar) rather than over all of it. */
   export function inRegion(id: string): boolean;
   /** `useZoom`: the terminals' zoom factor (1 is 100%). */
@@ -630,6 +664,9 @@ declare module "perch" {
     shownId: string | null;
     tabCount: number;
   };
+  /** The Projects whose agents may use local pages until Perch quits, for Settings; the command
+   * `browser.endLocalAccess` with an `id` ends one. */
+  export function localAccess(): { id: string; name: string }[];
   /** A tab drag in flight, for the tab strip to slide its tabs as the web's does (`slideDrag.ts`): the dragged
    * tab, whether the pointer is over the strip, and each tab's offset along it (`slideOffsets`); null when no tab
    * is dragged. */
@@ -642,9 +679,13 @@ declare module "perch" {
   export function paneLook(): PaneLook;
   /** The core's settings as it last sent them (`PerchSettings` in `@perch/sdk`), null until it has. */
   export function settings(): Record<string, unknown> | null;
+  /** This computer's storage scan as the core last broadcast it (`storage.state`, `StorageState` in `@perch/sdk`), null
+   * before the first. */
+  export function storageScan(): Record<string, unknown> | null;
   /** A change to the core: `settings.update` with its `patch` (only the fields that change), `hosts.upsert` with a
-   * `host`, `hosts.delete` with an `id`, `browser.history.clear`. Throws when the arguments are not what the core takes. The core answers
-   * with its broadcast, which `settings()` and `hostEntries()` then show. */
+   * `host`, `hosts.delete` with an `id`, `browser.history.clear`, `storage.scan`, `storage.cancel`, `storage.clean` with
+   * `ids` (of the latest scan). Throws when the arguments are not what the core takes. The core answers with its
+   * broadcast, which `settings()`, `hostEntries()` and `storageScan()` then show. */
   export function send(kind: string, args: Record<string, unknown>): void;
   /** Settings > SSH hosts: the configured computers and each one's connection by id. */
   export function hostEntries(): { hosts: Record<string, unknown>[]; hostStates: Record<string, { state: string; error?: string }> };

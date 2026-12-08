@@ -82,6 +82,17 @@ impl ScreenFixture {
         self
     }
 
+    /// Adds state `id`, a copy of state `from` with `fields` set on it (`steps`, `props`, ...).
+    pub fn with(mut self, from: &str, id: &str, fields: Value) -> Self {
+        let mut state = self.state(from).clone();
+        state["id"] = json!(id);
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            state[key.as_str()] = value.clone();
+        }
+        self.raw["states"].as_array_mut().unwrap().push(state);
+        self
+    }
+
     pub fn states(&self) -> Vec<String> {
         self.raw["states"]
             .as_array()
@@ -216,6 +227,12 @@ pub fn model_from(data: &Value) -> Model {
     }
     fed["workspaceCapabilities"] = json!(capabilities);
     let mut state = parity::state_from(&fed);
+    // This computer's storage scan, as the core broadcast it.
+    if data["storage"].is_object() {
+        let mut scan = data["storage"].clone();
+        scan["type"] = json!("storage.state");
+        state.apply(&message(scan));
+    }
     if data["status"].is_object() {
         let mut update = data["status"].clone();
         update["type"] = json!("status.update");
@@ -301,26 +318,47 @@ pub fn window_from(data: &Value, model: &Model) -> WindowState {
         .iter()
         .filter_map(|s| s["id"].as_str().map(str::to_string))
         .collect();
-    // The web's file tabs follow its sessions (a review or a browser tab is not a file's).
-    let files: Vec<&Value> = data["fileTabs"]["tabs"]
+    // The web's resource tabs follow its sessions, in the order it opened them: files, the review and browser pages.
+    let resources: Vec<&Value> = data["fileTabs"]["tabs"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|t| t["kind"].as_str().unwrap_or("file") == "file")
         .collect();
-    let file_id = |t: &Value| {
-        format!(
-            "{}\n{}",
+    let tab_id = |t: &Value| {
+        let (workspace, path) = (
             t["workspaceId"].as_str().unwrap_or(""),
-            t["path"].as_str().unwrap_or("")
-        )
+            t["path"].as_str().unwrap_or(""),
+        );
+        match t["kind"].as_str().unwrap_or("file") {
+            "review" => perch_native::workspace::review_tab_id(workspace),
+            "browser" => format!("{workspace}\n\0browser\n{path}"),
+            _ => format!("{workspace}\n{path}"),
+        }
     };
-    strip.extend(files.iter().map(|t| file_id(t)));
-    let previews: Vec<String> = files
+    strip.extend(resources.iter().map(|t| tab_id(t)));
+    let previews: Vec<String> = resources
         .iter()
         .filter(|t| t["preview"] == true)
-        .map(|t| file_id(t))
+        .map(|t| tab_id(t))
         .collect();
+    // A browser tab's entry of `useWorkspaceTabs`: its page's title is the fixture's `browserPages`.
+    let browser_tabs: serde_json::Map<String, Value> = resources
+        .iter()
+        .filter(|t| t["kind"] == "browser")
+        .map(|t| {
+            let id = tab_id(t);
+            let path = t["path"].as_str().unwrap_or("");
+            let title = data["browserPages"][id.as_str()]["title"]
+                .as_str()
+                .unwrap_or(path);
+            let entry = json!({
+                "id": id, "kind": "browser", "label": title, "title": path, "dirty": false, "preview": false,
+                "path": path, "workspaceId": t["workspaceId"], "url": path, "icon": "", "blank": false,
+            });
+            (id, entry)
+        })
+        .collect();
+
     // A focused file tab has the keyboard and the pane, as on the web.
     let file_focus = data["fileTabs"]["active"]
         .as_str()
@@ -401,6 +439,7 @@ pub fn window_from(data: &Value, model: &Model) -> WindowState {
         notifications,
         new_tab: 0,
         terminals: Default::default(),
+        browser_tabs: Value::Object(browser_tabs),
         ..WindowState::default()
     }
 }
@@ -631,6 +670,7 @@ struct Stage {
 
 impl Render for Stage {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        keep_frame();
         let stage = div().size_full();
         match self.backdrop {
             Some(backdrop) => stage.bg(backdrop),
@@ -726,6 +766,39 @@ fn draw(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
 
 /// Frames drawn for a screen to settle (`draw`).
 const SETTLE_FRAMES: usize = 4;
+
+thread_local! {
+    /// Every frame GPUI draws of the stage, as the probe recorded it, while a test collects them
+    /// (`collect_frames`): what a popup looked like on each frame, not only once settled.
+    static FRAMES: std::cell::RefCell<Option<Vec<std::collections::BTreeMap<gpui::SharedString, ProbeRecord>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Starts keeping each frame's probe records (`take_frames` hands them over).
+pub fn collect_frames() {
+    FRAMES.with(|frames| *frames.borrow_mut() = Some(Vec::new()));
+}
+
+/// The frames kept since `collect_frames`, oldest first; stops keeping them.
+pub fn take_frames() -> Vec<std::collections::BTreeMap<gpui::SharedString, ProbeRecord>> {
+    keep_frame();
+    FRAMES.with(|frames| frames.borrow_mut().take().unwrap_or_default())
+}
+
+/// Keeps what the probe recorded of the frame drawn last and clears it for the next. Called as
+/// each frame starts (`Stage::render`): GPUI draws a test window whenever it is dirty, not only
+/// in `draw`.
+fn keep_frame() {
+    FRAMES.with(|frames| {
+        if let Some(frames) = frames.borrow_mut().as_mut() {
+            let records = probe::records();
+            if !records.is_empty() {
+                frames.push(records);
+            }
+            probe::clear();
+        }
+    });
+}
 
 /// One wheel turn over the middle of the element the probe recorded as `name`, `y` pixels down.
 fn scroll_over(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, name: &str, y: f32) {
@@ -854,6 +927,16 @@ fn run_steps(
             );
         } else if let Some(selector) = step.get("click").and_then(Value::as_str) {
             click(cx, window, &named(screen, selector));
+        } else if let Some(test_id) = step.get("clickTestId").and_then(Value::as_str) {
+            // An element the parity table does not name, by the test id the probe records it under
+            // (`name:test-id` when it is keyed by a name of the table).
+            draw(cx, window);
+            let suffix = format!(":{test_id}");
+            let name = probe::records()
+                .into_keys()
+                .find(|n| n.as_ref() == test_id || n.ends_with(&suffix))
+                .unwrap_or_else(|| panic!("{test_id} is drawn"));
+            click(cx, window, &name);
         } else if let Some(scroll) = step.get("scroll") {
             scroll_over(
                 cx,
@@ -1397,6 +1480,17 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
                 );
             }
         }
+        "storage" => {
+            // The window reads the scan from the core's broadcast: the state's `state` is that.
+            perch.hold_clock(FIXTURE_NOW_MS);
+            let mut data = fixture.data(capture.state);
+            data["serverInfo"]["capabilities"] = json!(["storage.v1"]);
+            data["storage"] = fixture
+                .props(capture.state)
+                .map(|p| p["state"].clone())
+                .unwrap_or_default();
+            perch.set_model(model_from(&data));
+        }
         "memory" => {
             perch.set_asker(fixture_answers(fixture, capture.state));
             // The memory page's clock is held at this instant (a file's "5m ago").
@@ -1547,8 +1641,16 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
     let error = cx.update(|cx| stage.read(cx).view.read(cx).error(cx));
     assert_eq!(error, None, "the {screen_id} mod draws");
 
+    // The Tab walk comes after the capture: the baseline image and elements never show a ring.
+    let tab_order = parity::walks_tab_order(screen_id, capture.theme).then(|| {
+        let view = window
+            .entity(&*cx)
+            .unwrap()
+            .read_with(cx, |stage, _| stage.view.clone());
+        parity::tab_order(cx, handle, &perch, &view, &key, !floating)
+    });
     let sized = text_sized_names(screen.id);
-    let report = json!({
+    let mut report = json!({
         "schema": parity::SCHEMA,
         "screen": screen_id,
         "state": capture.state,
@@ -1561,6 +1663,9 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &ScreenCapture) -> Shot {
         "elements": parity::elements(records, &tokens, &|n| sized.iter().any(|s| s == n)),
         "hiddenCounts": {},
     });
+    if let Some(order) = tab_order {
+        report["tabOrder"] = json!(order);
+    }
     std::fs::create_dir_all(capture.out).expect("the output folder");
     let stem = format!("{screen_id}.{}.{}", capture.state, capture.theme.word());
     let png = capture.out.join(format!("{stem}.png"));
@@ -1599,7 +1704,7 @@ fn review_from(value: &Value) -> perch_native::git::store::WorkspaceReview {
         status_state: state(&value["statusState"]),
         diff: serde_json::from_value(value["diff"].clone())
             .ok()
-            .map(std::rc::Rc::new),
+            .map(Arc::new),
         diff_state: state(&value["diffState"]),
         comments: std::rc::Rc::new(
             serde_json::from_value(value["comments"].clone()).expect("the fixture's comments"),

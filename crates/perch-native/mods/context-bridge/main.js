@@ -3,7 +3,7 @@
 // `context-bridge` screen over the whole window, with the terminal selection's menu (a right-click on selected output)
 // or the dialog on what is asked about (the menu's Ask agent, the Files entry menu's "Ask agent about file…", the
 // editor's Ask agent). Its props are the web's `ContextBridgeScreenProps` without the actions (`perch.props()`: `menu`,
-// `capture`, `connected`, `sendState`), and the actions are the window's (docs/CONTEXT-BRIDGE.md): Preview asks the core
+// `capture`, `connected`, `sendState`, and a browser source's `pictures` as files), and the actions are the window's (docs/CONTEXT-BRIDGE.md): Preview asks the core
 // for the packet, Send is the window's one send of this capture (one operation id, refused a second time, never
 // retried), and `sendState` says how far it got. Cancel, Escape (not while sending) and a press outside close it.
 //
@@ -45,6 +45,7 @@ function props(raw) {
   sending = !!sendState.sending;
   return {
     menu, capture, connected: !!raw.connected, sendState,
+    pictures: Array.isArray(raw.pictures) ? raw.pictures.filter((p) => typeof p === "string") : undefined,
     actions: actionsFor(capture ? `capture:${capture.id}` : `menu:${menu?.x}:${menu?.y}`),
   };
 }

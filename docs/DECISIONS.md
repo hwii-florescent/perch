@@ -7,6 +7,327 @@ contracts live in [ARCHITECTURE](ARCHITECTURE.md), remaining work in
 [UI-UX-DIRECTION](UI-UX-DIRECTION.md) supplies interaction proposals and shared
 conventions, not automatic approval. AGENTS is only a brief contributor entry point.
 
+## 2026-12-03 — One top row in the sidebar, and the empty Bots heading's + (owner)
+
+- New session and Search sessions share one row: New session with its label on the left, and Search sessions as a
+  magnifier button at the row's end, named and with its shortcut in its tooltip. Amends 2026-11's Search sessions row.
+- While there are no bots, the Bots heading's + is always shown, not only on hover. With bots it is a hover + again,
+  as on every heading.
+
+## 2026-12-03 — Keyboard navigation in the native app's screens (owner)
+
+The owner approved the seven decisions of `plans/261202-1818-native-tab-navigation/plan.md` as recommended.
+
+- Always on: it does not follow macOS's Keyboard navigation setting.
+- The focus ring is the web's own: the 2px accent outline and each control's `focus-visible:` styles.
+- Tab carries on from an in-flow screen to the next part of the window, in the web's order; modal screens (Settings,
+  dialogs, menus) wrap. A terminal, editor or browser page with the keyboard keeps Tab.
+- F6 and Shift-F6 move the keyboard between the parts of the window, rebindable in Settings > Keyboard. Terminal
+  programs no longer get F6 unless it is rebound.
+- Escape in an in-flow screen with nothing to cancel gives the keyboard back to the focused pane (native only).
+- The pane header, status bar, agent control, Start and Project Home join the Tab order; notifications stay out.
+- VoiceOver comes in a separate plan after this one ships.
+- Settings > Keyboard lists the commands the web lists, in the web's order, all on one page (the lead's call when the
+  Tab order was gated; the owner has not seen it). The 15 commands only the native app has, among them F6 and
+  Shift-F6, are a last group of their own, "Only in this app", so F6 stays rebindable there (decision 4); the gate
+  expects that group's Tab stops on the native side only.
+
+## 2026-12-02 — Bots in the sidebar (owner)
+
+The owner approved the six decisions of `plans/261202-0000-bots-sidebar/plan.md`, and added one.
+
+- A bot's row says what it needs (job cards, held replies, replies or messages that failed) and counts in Needs you.
+  Source problems, refused senders and failed scheduled runs do not count. Amends 2026-11-03.
+- Closing a bot's tab, or its agent ending, keeps its session. After a closed tab the bot runs on; Stop is explicit.
+  Amends 2026-11-20 and the close guard (2026-11-18, and 2026-11-30's `a09bf607`, which has no entry here).
+- Every saved bot has a row; one not running reads Stopped and opens Settings > Bots at that bot.
+- A bot's jobs show under the bot with their Project's name, not under the Project; their tabs stay in the Project's
+  strip. Amends 2026-11-26's one row per bot and 2026-11-18's one order.
+- The Bots group sits above Projects. In the desktop app it is always drawn: with no bots it is its heading and +, so
+  the first bot can be made from the sidebar (owner, 2026-12-03). The web client, which has no list of saved bots,
+  draws it only when there are bots' sessions.
+- Start, Stop… and a new bot (+) are in the sidebar; editing and Delete stay in Settings.
+- **Every top-level section folds**: Bots, Projects and Quickchat each fold from their header and keep that state, so
+  a long list of Projects and bots stays manageable.
+- The native mobile app starts and stops bots as the desktop app does: the saved-bot list, Stopped rows, Start, Stop
+  and +. The web client does not, including the phone's web client used until the native mobile app exists. Nothing
+  is built for this now.
+
+## 2026-12-02 — The phone answers consent cards fully (owner)
+
+The phone may give every answer the Mac app can: Allow, Deny and Stop, for the browser and for computer use. This
+settles the browser plan's D4 and the computer-use plan's question 11. It narrows 2026-12-01's "consent answers only
+from the signed app" to this: answers come from the signed Mac app or from a phone the person paired, and the build
+must show that an agent on the Mac cannot answer as either (it cannot read or make a paired phone's credentials, and
+it cannot pair a phone without the person).
+
+## 2026-12-02 — Perch's browser in place of Playwright for agents (owner)
+
+The owner approved every recommendation of `plans/261130-2054-browser-agent-integration/research-replace-playwright.md`.
+They change two earlier rules, as noted.
+
+- **An agent's page may work as a background tab nobody looks at**: a normal tab in the strip with the agent's mark,
+  never an invisible page. This replaces "no hidden panes" for agents' pages only.
+- **One Allow may cover a Project's local pages until Perch quits**, as a third answer on the consent card. This widens
+  the grant-per-run rule for local pages only; other sites keep one grant per run.
+- **The browser verbs take the five computer-use points first**: a short, marked first read (no refusal past 256 KiB),
+  act and wait in one call, one error shape, checking a reference before acting, then `do`, built with
+  `perch computer do`.
+- **Perch records the method and status of a local page's own requests**, never their headers or bodies.
+- **No `eval` yet**: `style <ref>` and request status come first.
+- **`open --fresh`** gives a page a fresh, empty store beside the shared Agent profile, which stays the default.
+- **Up to four pages per run** once background pages exist, if memory allows.
+
+## 2026-12-01 — Links, the Agent profile and computer use for agents (owner)
+
+- **Links open in Perch.** A click on a web link opens it in Perch's browser; Cmd-click opens it in the system's
+  browser, in terminals, chat and every screen alike. This is the default of Settings > General > Browser. In a
+  terminal a click that does not drag opens the link on release, and a drag still selects text. When the program in the
+  terminal has turned on mouse reporting (vim, tmux, htop), a plain click goes to the program as before and Cmd-click
+  still opens the link in the system's browser.
+- **Every agent's page shares one Agent profile** (macOS 14 and later), which keeps its logins between launches. The
+  person's Default profile is never an agent's, and each action still needs the person's Allow for its site.
+- **Computer use takes what agent tools do well** (`plans/261130-2136-computer-use/research-ai-use.md`): a small
+  first read that shows controls first and says what it left out; an action that waits for its result in the same
+  call; several known steps in one call (`perch computer do`); one shape for every failure (was anything sent, is a
+  retry safe, the next read-only command); and a check that a reference still names the same control before acting.
+- A snapshot of a very large window shows a short, marked part instead of refusing. `do` and `menu` (a menu-bar
+  command by name) join the verbs. Plain keys that pass a test first (Return, Tab, the arrows and similar) may go
+  to a background app under Look and act; other keys keep the foreground card. If typing cannot choose from a
+  standard pop-up, `choose` may open its menu under the foreground card.
+
+## 2026-12-01 — Two apps: native desktop and native mobile (owner)
+
+Perch will end up as two apps: the native desktop app (`crates/perch-native`) and a native mobile app. The Tauri
+desktop app (`crates/perch-desktop`) is removed first; the browser web client goes last, right after it. New work does
+not target the Tauri app. Until the mobile app exists, the phone uses the web client as it does now.
+
+- A gap that only WebKit web clients have (Safari, the phone's web client, the Tauri app) may be accepted and
+  documented where native is sealed. The first case is an HTML visual's script-built connection hint (`preconnect`):
+  WebKit there resolves the host a page names and opens a connection to it, sending nothing on it. Native keeps
+  connection hints and DNS prefetching off.
+- HTML visuals ship Mermaid's `tiny` build (no mindmap or architecture diagrams, no math in diagram labels), which
+  brings a page with Mermaid within the +100 MB budget. Diagrams and math in chat are unaffected: perch-core draws them.
+
+## 2026-12-01 — The Git view: large comparisons, menus, notes bar and binary files (owner)
+
+The owner approved these fixes to the review, the same on the web and native.
+
+- **A large comparison never fails whole.** Past the core's output bound, the review lists the changed files (from
+  `--name-status` and `--numstat`) and reads each file's patch as it comes into view. Only a file past the bound on
+  its own shows one line, "Too large to show"; one whose own read fails shows "Could not be read". Git's own error
+  text never reaches the person; a failed comparison says so in plain words.
+- **Checkable menu rows put the check at the right end**, as the Select does, through one shared `MenuCheckItem`:
+  the review's … menu and the sidebar's Organize menu.
+- **Compare explains each choice** in one short line under its name (`SelectOption.description`).
+- **The notes bar shows only with notes.** It reads "Send N notes to [session]", the picker names each session by
+  its agent first (Claude, Codex, …), and Preview still comes before any send (Context Bridge's explicit send).
+- **Pictures show before and after.** PNG, JPEG, GIF, WebP and SVG (SVG only through the sealed path) show both
+  sides side by side, small, with their sizes, read from the core's `git-blob` route with the workspace-file sandbox
+  headers. Other binary files are one line at the end of the list: name, path, "binary" and old → new size.
+
+## 2026-12-01 — Consent, pictures, diagrams and math, HTML visuals, the phone and everyday browsing (owner)
+
+The owner approved every recommendation in the lead's 2026-12-01 summary.
+
+- **Who may answer a consent card.** Only the signed Perch app. The core checks the code signature of the process that
+  connected before it shows a card or accepts an answer (Allow, Not now, Stop): the core's own signer, the app's
+  identifier and the build the core started from; nothing missing loosens that. The token in `core.json` alone is not
+  enough. `core.json`, `~/.perch` and the app bundle belong to the user, so an agent can point the window at a core of
+  its own or replace Perch. The window therefore checks too: it talks consent only to the bundle's own core, runs only
+  the page scripts it ships, and acts on a page, or reads or pictures a site that is not local, only on an Allow the
+  person gave in that window. Such a core can raise cards and can't act on a page without the person's click. This
+  stops an agent that has the token and can run ordinary commands. It cannot stop one that rebuilds or re-signs Perch
+  itself (agents may reinstall the app), or one that clicks the card through macOS Accessibility. After notarization, a per-launch secret in the login Keychain that only Perch can read
+  is added on top as defence in depth; it rests on the same signing requirement, so it does not close those gaps.
+- **No keyboard shortcuts for consent cards.** The card's own buttons, and the person's own key for Stop, answer it.
+- **The browser consent card and the agent bar are host-owned** (the browser plan's D5): the same card computer use
+  shows, never a stock screen a mod can clone.
+- **Pictures of pages Perch cannot fully check.** A picture or PDF of a page that is not local, with a part Perch's
+  script cannot look inside (a closed shadow root), is refused by default. The consent card can allow pictures of
+  that one site anyway, saying that Perch cannot check everything on it. Local pages are unchanged.
+- **The phone** (the browser plan's D4) gets a read-only "browsing" card (which agent uses which page, with its
+  latest picture), and can answer consent cards. Browser tabs stay off the phone (2026-11-18 holds).
+- **Everyday browsing** (D7): popups, load failures, find and zoom, and downloads are built in the browser plan's
+  phase 8. The passkey phases stay in their own plan.
+- **Diagrams and math are built into perch-core.** Mermaid diagrams and display math (`$$…$$` and fenced `math`)
+  are turned into safe, path-only pictures by the core (merman, latex-rust and a usvg rewrite, as the 2026-11-30
+  spike measured), so every client draws them the same way. This adds about 19 MB to perch-core. Diagram labels use one
+  pinned OFL font. Inline `$…$` math waits.
+- **GPUI's SVG drawing reads no local file.** A `PERCH:` patch to `vendor/gpui-pre` makes GPUI's own SVG renderer
+  (mod icons, text views) refuse file and remote references, as `files::media::sealed_svg` already does.
+- **HTML visuals** (the visuals plan's phase 3, amending 2026-11-15 and 2026-11-28): an agent's HTML page shows as a
+  card in its chat, and Open shows it beside the chat (a WebKit view on native, released when it closes; a sandboxed
+  iframe on the web and the phone). The page has no network at all: Perch ships the chart, diagram and math libraries
+  it may use. Its own scripts may run, only inside an opaque-origin sandbox with no network and no access to Perch,
+  files or logins; scripts only, no forms or popups.
+- **HTML visuals, two follow-ups (owner, later the same day).**
+  - WebKit's connection hints are accepted on the WebKit web clients. A `rel=preconnect` link a page's script builds
+    still makes Safari, the phone and the Tauri app's WKWebView look up a host and open a connection to it (WebKit's
+    link loader asks no page policy; nothing is sent on it). The Tauri app is to be removed, and Perch will end up as
+    one native desktop app and one native mobile app, so the WebKit web clients are not where this has to be sealed.
+    Native stays fully sealed: its views have peer connections, connection hints and DNS prefetching off, and a
+    WebKit that will not turn them off gets no page.
+  - Pages get Mermaid's tiny build (`@mermaid-js/tiny`): no mindmap or architecture diagrams and no math in labels,
+    which keeps a page that uses it within the +100 MB memory budget. The agent guide says so where it lists the
+    libraries a page may name.
+- **Unchanged.** Program-written HTML opened from a terminal link still opens as a file, not a browser tab
+  (2026-11-28). Browser panes keep the person's own storage; agent-opened pages keep their own.
+
+## 2026-11-30 — A project's worktree setup command runs in a Run terminal; agents' checkouts need a per-Project switch (owner)
+
+- **The command is the person's.** A project's setup command is written in the worktree menu's "Setup command…" view
+  and kept in Perch's project settings, never read from the repository. It runs through Run's own terminal and
+  one-shot admission (ARCHITECTURE "Run, and a project's worktree setup command"); it is local only and never retried.
+- **A person's create.** The create form shows the command ticked, with the computer and the new folder; it runs
+  only when the form still has it ticked, the command is the one shown and the checkout is in the folder shown.
+- **Once per checkout.** A retried create or spawn that reuses its checkout finds the setup already started there and
+  never runs it again.
+- **Agents' checkouts (`perch spawn --worktree`).** A standing approval the Run contract did not have before: it runs
+  only when the project's "Also for worktrees agents create" switch is on, and the switch is off by default.
+- **The sub-session starts at once.** Setup runs beside it and its task says so in one line; waiting for setup needs
+  a confirmed exit and a failure path, and can come later.
+- **After it finishes** the setup tab stays like any Run tab so its output can be read: once the command ends, the
+  tab keeps a login shell in the checkout (it is not marked Exited), and the person closes it.
+- **Unchanged.** No installed skill: outside Perch every agent command refuses without a session token. Tasks and
+  decision gates stay out (2026-11-06, ROADMAP). Plan: `plans/261130-2054-agent-skills-and-hooks/`.
+
+## 2026-11-30 — `perch show`: an agent puts a picture into the chat (owner)
+
+- **What.** `perch show <path> [--title <text>]` puts a PNG, JPEG, GIF, WebP or SVG an agent made into its own
+  session's conversation. The file must be in the session's Workspace or its run's notes folder. Perch keeps a copy, so
+  changing the file later changes nothing shown. The Chat view draws it bounded with its title beneath, a press
+  opens it full size, and "Open file" opens the Workspace file it came from. The plan is `plans/261130-2054-rich-visuals-in-chat/`; ARCHITECTURE "Chat visuals" holds the
+  contract.
+- **Safety.** The core reads the file by walking down from the Workspace or notes folder with no link followed, and
+  reads the type from the bytes, not the name, so renamed HTML is refused. An SVG must be a whole SVG document and
+  may name only `#`, `data:` or http(s); a picture has at most 16 megapixels and must be whole (one still being
+  written is refused). Neither client fetches what an SVG
+  names: the web draws the copy as an `<img>` behind the workspace-file sandbox headers, and the native client draws
+  SVG with usvg set to read no file or URL (`files::media::sealed_svg`, also used by the Files viewer), one picture
+  at a time, off the UI thread, at display size. GPUI's own SVG renderer is sealed the same way by a `PERCH:` patch
+  (approved 2026-12-01). Only a person's token reads a
+  visual; an agent's token shows one only into its own session.
+- **Defaults for the plan's open questions.**
+  - Placement: after the block that was live when the picture was shown (the running Run, else the last block). The
+    core waits up to 1.5 s for the observer to see the step that ran `perch show`. One shown with no chat open is
+    placed, at the first snapshot that holds it, after the run that showed it, and stays there; until then (or when a
+    script ran `perch show`) it is drawn at the end.
+  - Retention: 100 visuals or 200 MiB per session, whichever comes first. Past that, `perch show` is refused. Deleting
+    the session deletes its visuals; nothing else expires them.
+  - Surfaces: chat only. The terminal view and remote Workspaces get nothing (`perch show` refuses a remote
+    Workspace, and the hub leaves a remote core's visuals out of the snapshots it passes on), and remote sessions are
+    follow-on work.
+  - Remote images: the web did load a reply's remote images, so they are now text placeholders, as the file preview
+    and the native chat already made them. A reply keeps no styles (CSS escapes can spell any fetching function), and
+    SVG paint keeps only `url(#id)`.
+- **Deviation.** The plan sends `visuals` only to clients that advertise `chat.visuals.v1`. Clients do not advertise
+  capabilities to the core, so it goes to every viewer as an optional field; older clients ignore it. The core
+  advertises the capability, and a client draws only the kinds it knows: any other kind is a quiet "This app cannot
+  show this visual." row, so a later kind needs no second capability.
+
+## 2026-11-30 — Agents use the browser and the desktop: browser verbs, Design mode and computer use are goals (owner)
+
+- **Goals now, at least on par with Orca.** Agents act on the browser tab the person sees (`perch browser` verbs),
+  browser Design mode sends a person's notes and drawings on page elements through Context Bridge, and agents may
+  operate desktop apps (computer use). This replaces "computer use/design mode" in ROADMAP "Not the goal" and the
+  same items in ORCA-PARITY "Not parity tasks". Plans: `plans/261130-2054-browser-agent-integration/` and
+  `plans/261130-2136-computer-use/`.
+- **One Perch script in a page.** A browser page may run one Perch-owned script in an isolated WebKit content world,
+  with no message handler the page can reach. This amends `crates/perch-native/src/browser/view.rs`, whose page
+  otherwise still gets no IPC handler and no custom protocol. For agents' console reads (phase 3) a local page also runs a
+  page-world console hook from document start that wraps `console.error`, `console.warn` and `console.log` and hands
+  bounded, rate-limited text to Perch's isolated world, whose listener only appends it to the page's ring buffer and
+  never answers the page.
+- **Context Bridge direct send beyond Claude.** Codex, Pi and OMP get direct send through the per-provider transports
+  agent mail already uses (ARCHITECTURE "Messages"), each only after a probe proves an unsubmitted draft survives.
+  OpenCode, other CLIs and plain shells keep Copy context until a transport is proven for them.
+- **Computer use, decided the same day.**
+  - It runs in its own helper app, `Perch Computer Use.app`, so the person grants Accessibility to the helper, not to Perch and every program in its terminals.
+  - Its consent card, the in-window bar, Settings > Computer use and its floating indicator are host-owned.
+  - The browser and computer use share one consent system: one message family, one card and one untrusted envelope.
+  - Keys and clicks use public APIs only: an app comes to the front only after the person's consent, then the person's app is restored. Orca's private SkyLight calls for background input are revisited only with measured need.
+  - System Settings is refused entirely, along with Perch, its helper, password stores, security prompts, the login window and lock screen, and secure fields.
+  - Plan: `plans/261130-2136-computer-use/`.
+- **Browser D5 follows from those answers (lead's reading, 2026-11-30; the owner may overrule).** The browser and
+  computer use share one consent system and one card, and computer use's card and bar are host-owned, so the
+  browser's consent card and the page's agent bar with Stop are host-owned too: drawn by the host itself (native
+  `workspace/browser_consent.rs`, web `BrowserConsent.tsx` and `BrowserAgentBar.tsx`), never a cloneable stock
+  screen, so no copy of a screen can approve for the person. The one message family is `agent.consent.*`
+  (capability `agent.consent.v1`), not `browser.consent.*`, and computer use's phase 3 reuses it.
+- **Unchanged.** Sends stay explicit (CONTEXT-BRIDGE). Page content reaching an agent is labelled untrusted. Anything
+  that takes focus on the person's computer or acts in another app needs the person's consent first (AGENTS).
+
+## 2026-11-30 — Storage: a popup that finds coding leftovers and deletes only what a person ticks (owner)
+
+- **What it lists.** Five categories, by fixed rules only: build output across the whole home folder (a Rust
+  `target/` must carry cargo's `CACHEDIR.TAG`; other build folders count only when Git ignores them); the copies
+  apps leave behind (`*.code_sign_clone`, Chrome's above all); Xcode and simulators; package caches (npm, Yarn,
+  pnpm, Cargo, pip, uv, Homebrew, older Playwright browsers); Perch's own leftovers (replaced app copies, worktree folders with no `.git` entry that no session uses,
+  `perch-*` temp folders older than a day, and the daemon's logs of sessions the core no longer lists, removed
+  through perchd's own Remove). Not a disk explorer: no user-added paths, no remote hosts, no non-coding apps, no
+  scheduled cleaning.
+- **Deleting.** Items are deleted outright, not moved to the Trash. Nothing goes without the person ticking it and
+  answering a question that lists every path. Anything in use (cargo building in it, a program running from it, the
+  app or tool running, a booted simulator, an open file) shows why in place of its tick box.
+- **A running session warns, it does not lock (owner, 2026-11-30).** Running Perch sessions inside an item's project
+  may or may not use the folder, and only the person can tell: the row keeps its tick box and says "N running Perch
+  sessions work in this project. Their agents may be using this folder.", the question repeats that under the path,
+  and the clean goes ahead if they confirm. A worktree folder a session is registered to is still never offered.
+- **Where.** One popup (`stock:storage`, the same on the web and native), from the app menu (the native client:
+  under Settings…; the desktop app: under About) and from Settings > General's Storage row. Not on a phone: a
+  phone does not clean the computer.
+- **Protected folders.** Desktop, Documents, Downloads, iCloud Drive, Pictures, Movies and Music are scanned only
+  when Full Disk Access is already granted, otherwise listed as not scanned with a Full Disk Access… button. A
+  scan never asks for consent.
+
+## 2026-11-30 — Review and sidebar after OpenCode (Rune) (owner)
+
+The owner compared Perch's review, Files and sidebar with OpenCode (Rune) (`anomalyco/opencode-rune@6ec2a993`, MIT;
+layout, measurements and behaviour are copied, no code) and chose what to take. **This work is for the native app
+only**: the review, Files and sidebar are stock screens, so their source in `packages/web/src/stock-ui/` changes, but
+the Tauri/web client is neither built nor verified for it, and the native parity gate records the states that now
+differ from the web reference on purpose.
+
+- **One scroll stays, with file arrows.** Every file of the diff stays in one scroll (2026-11-18). The toolbar gains
+  ← → that jump to the previous or next file in the rail's tree order, wrapping at both ends, and a "2/7" position
+  while the rail is shut. Amends 2026-11-18.
+- **The changed-files rail is on the start (left) edge.** Its toggle is pinned at the review's top-left and stays
+  there when the rail is shut; the Compare picker (title-style, no box) and the summed `+N −M` sit in the rail's
+  header; the filter is borderless and Enter reveals the first match in tree order. Narrow (a drawer under 700 px)
+  is unchanged.
+- **Unchanged lines are two states.** Hide unchanged lines (3 lines of context) and Show all lines replace the
+  ±0/±3/±8 select; ±0 and ±8 go. The diff draws "N unmodified lines" rows between hunks.
+- **The sidebar is quieter.** 28 px rows; titles faint at rest; "Whisper" section headers (sentence case, no box or
+  rule) in place of uppercase PROJECTS and QUICKCHAT; keycaps only on hover or focus; the "…" button takes the state
+  word's place on hover instead of adding width. The "Needs you" and "Done" words stay. Amends 2026-11-08 (row height,
+  headers) and 2026-11-15/16 (where "…" sits).
+- **Three sidebar behaviours are added:** a Search sessions row that opens the Navigator, a peek that slides a hidden
+  sidebar out while the pointer rests at the window's start edge, and multi-select (⌘-click, ⇧-click) with bulk
+  Close. Named sections (⌘G), tab groups, Customize, Recent, a pinned area, archive, external "Open in" apps and the
+  source's one-file-at-a-time diff are not taken.
+- Kept: Perch's Git letters in the tree, staging and commit, comments and Context Bridge, the project tree, the system
+  UI font and 22 px Files rows (2026-10-25).
+- **Second pass the same day: closer to OpenCode's structure.**
+  - **Toolbar.** The toolbar is one row. ← → and the position are at its start. At its end are Open file, a … menu and
+    the two segmented controls. The … menu holds Untracked files, Wrap lines, Ignore whitespace and the viewed count.
+  - **Pickers.** The turn picker shows only for Last agent turn. The file picker shows only with the rail shut, because
+    with the rail open its tree picks the file.
+  - **Rail.** The rail is quiet. Its count and select-all sit in the staging bar, not at its top. Row checkboxes show on
+    hover or once one is ticked. Rows carry no `+N −M`.
+  - **File headers.** File headers are flat: the letter, the icon, the name, the dimmed folder and `+N −M`, then quiet
+    icons for Ask agent, Open file and Viewed. Pressing the name folds the file.
+  - **Gutter.** The number column fits each file's own numbers. The comment ＋ stands in for the number on hover.
+  - **Branch row.** After a comparison with Codex (`plans/reports/xia-261130-1352-codex-changes-view.md`), the header
+    is the branch name alone. Its commit, ahead/behind and upstream are in its tooltip. The Dirty and Clean pill is
+    gone, and the pill shows only Updating… or Status unavailable. The "To" session picker moves to the notes bar,
+    beside Preview packet.
+  - **Branch comparison.** Compare offers Branch (`main → current`). It diffs the working tree with where HEAD left
+    the default branch (`origin/HEAD`'s branch, else `main` or `master`). On the default branch itself, it uses
+    where HEAD left its upstream, which shows what is not pushed yet. The core reports that point in Git status
+    (`branchBase`), and the preset follows it as the branch moves.
+  - Amends 2026-10-25 (staging checkboxes always shown).
+
 ## 2026-11-28 — Program-printed file links, mod-run programs and the iOS spike (owner delegated)
 
 The owner delegated these, with Orca as the reference (and VS Code as a second), and the safer choice where neither
@@ -67,6 +388,8 @@ Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and 
   before homes gets one at its next Start; its old lead stays where it was, as a session.
 - **Bots get their own "Bots" group in the sidebar** (owner, 2026-11-26): one row per bot, its lead, which opens its
   chat. The Bots Project never appears in Project lists, pickers, the Projects sidebar section or `perch projects`.
+  **Amended 2026-12-02 (owner):** the group sits above Projects, every saved bot has a row, and a bot's jobs show under
+  its row; see "Bots in the sidebar".
 - **A deleted bot's home is never inherited** (owner, 2026-11-26): it stays on disk with its soul and memory (the
   person's data is never silently deleted), and a new bot with the same name gets a home of its own (`<slug>-2`).
 - **A bot may work in every Project.** Each job names its Project (`perch spawn --project <name|id>`), and
@@ -144,7 +467,8 @@ Amends 2026-11-22 "Perch bots" (a bot had one Project, an instructions file and 
     treat the person's own account as trusted, as 2026-11-22's known limit does.
   - **Deferred:** a saved bot without a lead keeps no row in the Bots group. Orca lists every bot there
     (`src/renderer/src/components/bots/SidebarBotsSection.tsx` `useBots()`), but the approved row is "its lead, which
-    opens its chat"; what a lead-less row opens is the owner's choice.
+    opens its chat"; what a lead-less row opens is the owner's choice. **Decided 2026-12-02 (owner):** it has a row,
+    which reads Stopped and opens Settings > Bots at that bot.
 - **Amended 2026-11-29, decided from the references** (owner, 2026-11-28, delegated to the lead; counsel:
   [report](../plans/reports/counsel-261129-bots-home-convergence.md), round-5 review:
   [report](../plans/reports/adversarial-review-261129-bots-home-round-5.md)). Same Orca and OpenMausBot revisions as above.
@@ -286,6 +610,10 @@ are unchanged"). Built once in `stock-ui/chat`, which both clients run.
 
 - Tabs share the strip's width and shrink evenly (at most 16rem each). A name too long for its tab is cut short;
   below about 7rem a tab shows its icon alone. The focused tab keeps its ×; another tab shows its × on hover.
+  **Amended 2026-12-01 (owner):** icon-only came too early (a dozen tabs hid every name with room to spare). A narrow
+  tab now drops its quiet × before its name, as a browser drops an inactive tab's ×, and shows its icon alone only
+  below about 4rem. The focused tab stops shrinking at about 5.4rem, room for its icon, its name's first letters and
+  its ×; the other tabs share the rest evenly.
 - A tab's tooltip has its whole name and, for a session, its folder, host and agent state.
 - Only when tabs at their least width (3.5rem) still do not fit does the strip scroll. Each edge it hides tabs past
   fades into the strip's background and has a chevron; a press on the chevron scrolls about a strip's width that
@@ -355,6 +683,8 @@ bottom of the pane), which the owner found confusing, hard to use and too tall.
   `PersistentAgentTerminal` already did), so a dropped connection or an unknown state is never an exit. A
   hibernated agent is not an exit either: it keeps its tab and its "sleeping" banner with Resume agent. Retry CLI
   stays for an agent that could not start.
+  **Amended 2026-12-02 (owner):** a bot's session does not end with its agent. Its tab closes as above, and the session
+  stays the bot's for its next Start.
 - **A tab is what runs in it, now.** An agent that exits back to its shell leaves a plain terminal tab, and a
   shell that starts an agent becomes an agent tab. The core looks at the foreground job within about 150 ms of a
   line being entered or a process ending, instead of waiting for its next one-second look.
@@ -392,6 +722,8 @@ children by itself):
 - Closing a lead that has sub-sessions always asks, in Perch's close guard (`stock:close-guard`, both apps),
   even with "Warn before closing an agent" off: **Keep them as sessions** (the default button, Enter) or
   **Close all sub-sessions** (stop them, as before). Cancel keeps everything.
+- **Amended 2026-12-02 (owner):** closing a bot's tab asks nothing and ends nothing. The bot and its jobs run on, and
+  Stop, in the bot's menu or in Settings > Bots, is what asks about its jobs.
 - Kept children are detached: they become top-level sessions, keep running and take the lead's place in the
   order. Their sub-session records go, so `perch list` and reports no longer route to the lead.
 - A lead that exits on its own promotes its children the same way, without asking.
@@ -409,6 +741,11 @@ Amends the shared-tabs entry below (the strip's session order) and the sub-sessi
   nothing), each sub-session right after its lead. The strip shows its session and terminal tabs in exactly
   that order, in the web and the native app. A drag in the strip writes the chat order as a sidebar drag
   does; a sidebar drag moves the strip's tabs at once. A device's own drag order no longer reorders sessions.
+- **Amended 2026-12-01 (owner):** Quickchat has the same one order. Its sidebar section lists the strip's order
+  (oldest first, each sub-session right after its lead) instead of mirroring it newest first, so a lead's stack
+  reads the same in the sidebar and the strip. By status and In one list stay newest first.
+- **Amended 2026-12-02 (owner):** a bot's jobs are the exception. The sidebar shows them under their bot, with their
+  Project's name, and their tabs stay in that Project's strip.
 - Files, review and browser tabs keep the place a person gave them, after the session tab they followed
   (shared through `workspace.tabs`, whose session ids are now only those anchors); one opened since stays last.
 - A lead and its sub-sessions are a stack in the strip, Vivaldi-style. Folded: one tab (the lead, or the
@@ -424,6 +761,7 @@ Amends the shared-tabs entry below (the strip's session order) and the sub-sessi
 ## 2026-11-18 — Sub-sessions sit with their lead everywhere; the status bar follows the tab (owner)
 
 Replaces the separate worktree row for sub-sessions started with `perch spawn --worktree`.
+**Amended 2026-12-02 (owner):** a bot's job sits with its bot in the sidebar only; its tab is in its Project's strip.
 
 - Every sub-session nests under its lead in the sidebar and sits right after it (and its earlier
   sub-sessions) in the tab strip, whatever checkout it runs in (in its lead's stack: see "One order" above).
@@ -1671,7 +2009,8 @@ drifts from the desktop's protocol and the web code stays the one phone UI.
 ## 2026-11-03 — By status replaces Needs You; the core owns sidebar order (owner)
 
 - **By status** is the sidebar's default Organize view, shown as Needs you, Done,
-  Working and Idle with counts. A chat being read stays in Done until you leave
+  Working and Idle with counts. (**Amended 2026-12-02, owner:** a bot with something for the person to settle is in
+  Needs you too; see "Bots in the sidebar".) A chat being read stays in Done until you leave
   it. While the active host is disconnected its chats appear under "Offline: last
   known". By project and In one list remain; a saved choice is respected.
 - **The Needs You button and panel are removed**, on desktop and phone. So are
@@ -1689,6 +2028,7 @@ drifts from the desktop's protocol and the web code stays the one phone UI.
   move writes only the workspaces it touches, so other tab strips do not change.
   Unlisted chats default to their strip order (oldest first). Tab strips stay
   oldest first; Quickchat and By status show that order mirrored, newest first
+  (**amended 2026-12-01, owner:** Quickchat no longer mirrors it; see "One order")
   (like Orca's sidebar), and a move is mirrored back into strip order before it
   is written, so a first drag cannot flip the strips. In one list stays strictly
   newest first, with no drag. Nest order is not reorderable.

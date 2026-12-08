@@ -239,6 +239,45 @@ fn main() {
         &HostArguments::new([HostValue::Str("no.such.command".into())]),
     );
     assert!(refused.is_err_and(|e| e.message().contains("no.such.command")));
+    // Outside the person's own click or key in that screen, a mod loads no address in their browser pages (an agent
+    // can write a user mod; these pages hold the person's logins).
+    let page = |extra: Vec<(String, HostValue)>| {
+        let mut args = vec![(
+            "key".to_string(),
+            HostValue::Str("w1\n\0browser\nhttps://bank.test/".into()),
+        )];
+        args.extend(extra);
+        HostValue::Object(args)
+    };
+    for (command, args) in [
+        (
+            "browser.open",
+            page(vec![(
+                "url".into(),
+                HostValue::Str("https://evil.test/".into()),
+            )]),
+        ),
+        (
+            "browser.addressKey",
+            page(vec![("name".into(), HostValue::Str("Enter".into()))]),
+        ),
+        (
+            "browser.choose",
+            page(vec![(
+                "url".into(),
+                HostValue::Str("https://evil.test/".into()),
+            )]),
+        ),
+    ] {
+        let refused = perch.module("runner").begin(
+            "run",
+            &HostArguments::new([HostValue::Str(command.into()), args]),
+        );
+        assert!(
+            refused.is_err_and(|e| e.message().contains("click or key")),
+            "{command} without the person's input"
+        );
+    }
 
     // Outside the person's paste, drop or pick, a screen reads no clipboard, is handed no file by path and opens no
     // picker; its upload takes only a handle the window gave it, never a path (`ChatGrants`).

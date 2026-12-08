@@ -159,6 +159,15 @@ export function leaveSplit(sets: SplitSet[], id: string): SplitSet[] {
   return settle(sets.flatMap((set) => leaveSet(set, id) ?? []));
 }
 
+/** Put `next` in the pane `old` holds, sizes kept (`next` leaves any other set first); `old` stays a tab, in no set.
+ * Unchanged when `old` is in no set, or the two are one tab or already together. */
+export function replacePane(sets: SplitSet[], old: string, next: string): SplitSet[] {
+  const home = sets.find((set) => set.ids.includes(old));
+  if (!home || old === next || home.ids.includes(next)) return sets;
+  const rename = (node: SplitNode): SplitNode => (isLeaf(node) ? (node === old ? next : node) : { ...node, kids: node.kids.map(rename) });
+  return leaveSplit(sets, next).map((set) => (set.ids.includes(old) ? { ...set, ids: set.ids.map((id) => (id === old ? next : id)), ...(set.tree ? { tree: rename(set.tree) } : {}) } : set));
+}
+
 /** Swap two panes' places in a nested set's layout. */
 export function swapPanes(sets: SplitSet[], a: string, b: string): SplitSet[] {
   const swap = (node: SplitNode): SplitNode => isLeaf(node) ? (node === a ? b : node === b ? a : node) : { ...node, kids: node.kids.map(swap) };
@@ -294,6 +303,8 @@ interface SplitSetsState {
   unsplit: (id: string) => void;
   untile: (id: string) => void;
   swap: (a: string, b: string) => void;
+  /** `next` takes the pane `old` holds (`replacePane`). */
+  replace: (old: string, next: string) => void;
   /** Temporary zoom: keeps the split for the zoom/restore shortcut. */
   zoomedId: string | null;
   zoom: (id: string | null) => void;
@@ -311,6 +322,7 @@ export const useSplitSets = create<SplitSetsState>((set) => ({
   unsplit: (id) => set((state) => ({ sets: leaveSplit(state.sets, id) })),
   untile: (id) => set((state) => ({ sets: state.sets.filter((group) => !group.ids.includes(id)), zoomedId: null })),
   swap: (a, b) => set((state) => ({ sets: swapPanes(state.sets, a, b) })),
+  replace: (old, next) => set((state) => ({ sets: replacePane(state.sets, old, next), zoomedId: null })),
   zoomedId: null,
   zoom: (id) => set({ zoomedId: id }),
   resize: (ids, sizes, path) => set((state) => ({ sets: storeSizes(state.sets, ids, sizes, path) })),

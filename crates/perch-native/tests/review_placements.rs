@@ -1,5 +1,5 @@
 //! The Git review screen in every placement it has (the drawer at 300, 420 and 600 px, a review tab at 900, 1400 and
-//! 2000 px), a long agent name, both themes: its header and toolbar never overlap and never run past the screen's edge,
+//! 2000 px), a long agent name and a note to send, both themes: its header and toolbar never overlap and never run past the screen's edge,
 //! the send target's chip is cut at 12rem and draws nothing beyond it, and the toolbar's tools wrap under the pickers
 //! only where the diff's column is narrower than the toolbar needs. The boxes are the ones GPUI laid out (the window's
 //! probe), by test id, so a control the web reference does not gate is checked too.
@@ -65,7 +65,6 @@ fn main() {
             // Every control is inside the screen; the header's and the toolbar's do not overlap each other.
             let header = [
                 "git-branch",
-                "git-session-picker",
                 "git-status-pill",
                 "git-rail-toggle",
                 "git-open-tab",
@@ -75,8 +74,7 @@ fn main() {
                 "git-diff-target",
                 "git-turn-session",
                 "git-diff-file-select",
-                "git-viewed-count",
-                "git-tools",
+                "git-more",
             ];
             for group in [&header[..], &toolbar[..]] {
                 let present: Vec<(&str, Bounds<Pixels>)> = group
@@ -115,9 +113,10 @@ fn main() {
                 f(chip.right()) <= f(picker.right()) + 0.5,
                 "{label}: the chip {chip:?} leaves its label {picker:?}"
             );
-            let next = at("git-status-pill")
-                .filter(|pill| f(pill.left()) > f(chip.right()))
-                .map(|pill| f(pill.left()))
+            // The send target sits in the notes bar, before Preview packet.
+            let next = at("git-review-preview")
+                .filter(|button| f(button.left()) > f(chip.right()))
+                .map(|button| f(button.left()))
                 .unwrap_or(f(root.right()) - 11.);
             let scale = shot.report["size"]["scale"].as_f64().unwrap() as f32;
             let image = image::open(&shot.png).expect("the capture").to_rgba8();
@@ -136,22 +135,13 @@ fn main() {
                 }
             }
 
-            // The tools sit beside the pickers when the diff's column is wide enough, under them when it is not.
-            if let (Some(target), Some(tools)) = (at("git-diff-target"), at("git-tools")) {
-                let column = width
-                    - if state.starts_with("drawer-") {
-                        0.
-                    } else {
-                        272.
-                    };
-                let beside = (f(tools.top()) - f(target.top())).abs() < 6.;
-                let narrow = width <= 700.;
-                if !narrow {
-                    assert_eq!(
-                        beside,
-                        column >= 660.,
-                        "{label}: the tools are {} the pickers in a column of {column} px",
-                        if beside { "beside" } else { "under" }
+            // Beside the diff, the toolbar is one row: the file arrows at its start, the line and layout controls at
+            // its end.
+            if let (Some(arrows), Some(tools)) = (at("git-file-next"), at("git-context-lines")) {
+                if width > 700. {
+                    assert!(
+                        (f(tools.top()) - f(arrows.top())).abs() < 6.,
+                        "{label}: the toolbar's controls share one row ({arrows:?}, {tools:?})"
                     );
                 }
             }

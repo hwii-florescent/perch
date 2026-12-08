@@ -178,6 +178,9 @@ impl Workspace {
         });
         self.bridge.menu = None;
         self.bridge.send = SendState::default();
+        if let Some(capture) = self.bridge.capture.as_ref().map(|c| c.source.clone()) {
+            self.bridge_fetch_pictures(workspace_id, &capture, true, cx);
+        }
         self.show_bridge(cx);
         Ok(())
     }
@@ -229,12 +232,17 @@ impl Workspace {
             .capture
             .as_ref()
             .map(|c| json!({ "id": c.id, "workspaceId": c.workspace_id, "source": c.source }));
+        let pictures = bridge
+            .capture
+            .as_ref()
+            .and_then(|c| self.bridge_pictures(&c.source));
         json!({
             "menu": menu,
             "capture": capture,
             "connected": self.sidebar.read(cx).model().connected,
             "sendState": bridge.send.to_json(),
             "busy": bridge.send.sending,
+            "pictures": pictures,
         })
     }
 
@@ -265,9 +273,16 @@ impl Workspace {
         if self.screens.is_open(SCREEN) {
             let props = self.bridge_props(cx);
             if self.screens.props(SCREEN).is_none_or(|old| {
-                ["menu", "capture", "connected", "sendState", "busy"]
-                    .iter()
-                    .any(|k| old.get(*k) != props.get(*k))
+                [
+                    "menu",
+                    "capture",
+                    "connected",
+                    "sendState",
+                    "busy",
+                    "pictures",
+                ]
+                .iter()
+                .any(|k| old.get(*k) != props.get(*k))
             }) {
                 self.update_screen(SCREEN, props, cx);
             }
@@ -290,8 +305,11 @@ impl Workspace {
             return settled(Err("Nothing is being asked about.".into()));
         };
         let workspace_id = capture.workspace_id.clone();
+        let source = capture.source.clone();
+        // A picture whose fetch failed is asked for again with each preview (a refresh, a reconnect): Send waits for it.
+        self.bridge_fetch_pictures(&workspace_id, &source, false, cx);
         let frame = json!({
-            "type": "context.preview", "workspaceId": workspace_id, "source": capture.source,
+            "type": "context.preview", "workspaceId": workspace_id, "source": source,
             "instruction": instruction,
         });
         let answer = self.ask(frame, cx);

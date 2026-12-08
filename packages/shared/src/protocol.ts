@@ -15,7 +15,9 @@ export type ContextSource =
   | { kind: "file"; path: string }
   | { kind: "editor"; path: string; text: string; startLine: number; endLine: number; dirty: boolean }
   | { kind: "diff"; path: string; text: string; revision: string; comparison: string }
-  | { kind: "terminal"; sessionId: string; text: string };
+  | { kind: "terminal"; sessionId: string; text: string }
+  /** Notes the person wrote on one browser page (capability `context.bridge.browser.v1`); the core reads them. */
+  | { kind: "browser"; pageId: string; noteIds: string[] };
 
 export interface ContextPacket {
   workspaceId: string;
@@ -109,6 +111,23 @@ export interface NativeUiTranscript {
   turnDiffs?: NativeUiTurnDiff[];
   /** The subagents each spawning turn started, one roster per turn, drawn after the block named in `after`. */
   subagents?: NativeUiSubagentGroup[];
+  /** Pictures an agent put into this conversation (`perch show`; capability `chat.visuals.v1`), drawn after `after`. */
+  visuals?: NativeUiVisual[];
+}
+/** A picture or page an agent showed in the chat (`perch show`). Its bytes are the core's copy, at `{base}visual?id=<id>`. */
+export interface NativeUiVisual {
+  id: string;
+  /** The block it is drawn after; empty: after the last block. */
+  after: string;
+  /** "picture", "svg" or "html" (a page: a card that opens it in a sandboxed frame); a client draws any other kind as
+   * a quiet row. */
+  kind: string;
+  /** Plain text, at most 120 characters. */
+  title: string;
+  width?: number;
+  height?: number;
+  /** The Workspace-relative path it was shown from, when it was in the Workspace. */
+  path?: string;
 }
 /** One spawning turn's roster (`native_ui/subagents.rs`). */
 export interface NativeUiSubagentGroup {
@@ -450,6 +469,10 @@ export interface CommandEntry {
 // ---------------------------------------------------------------------------
 
 export type BrowserSearchEngine = "google" | "duckduckgo" | "bing" | "brave";
+/** Where a web link from a terminal, chat or Markdown opens: the system's browser or a browser tab of the workspace. */
+export type BrowserLinks = "system" | "perch";
+/** A browser profile the person made: its own cookies, logins and site data. `id` names its store in every client. */
+export interface BrowserProfile { id: string; name: string }
 
 /** `off`: every mod is off (same as starting Perch with PERCH_MODS=off). */
 export interface ModsPolicy {
@@ -528,6 +551,12 @@ export interface SettingsData {
   browserSearchEngine?: BrowserSearchEngine;
   /** Address-bar suggestions from the search engine (what is typed is sent to it). Absent = off. */
   browserSearchSuggestions?: boolean;
+  /** Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). Absent = off. */
+  browserWebInspector?: boolean;
+  /** Where web links from terminals, chat and Markdown open; Cmd or Ctrl with the click opens the system browser, Shift the other place. Absent = perch. */
+  browserLinks?: BrowserLinks;
+  /** The browser profiles the person made (capability `browser.profiles.v1`). Absent = none. */
+  browserProfiles?: BrowserProfile[];
   /** Plan-usage alert threshold in percent; 0 = off. Absent = 80. */
   usageLimitAlert?: number;
   /** Daily API-equivalent spend alert in dollars; 0 or absent = off. */
@@ -596,6 +625,10 @@ export interface SettingsPatch {
   permissionsSetupDismissed?: boolean;
   browserSearchEngine?: BrowserSearchEngine;
   browserSearchSuggestions?: boolean;
+  browserWebInspector?: boolean;
+  browserLinks?: BrowserLinks;
+  /** The whole list; one with an empty or no id is new and gets one. */
+  browserProfiles?: { id?: string; name: string }[];
   usageLimitAlert?: number;
   usageDailyBudgetUsd?: number;
   reporterEnabled?: boolean;
@@ -937,20 +970,73 @@ export interface WorktreePreservedBranch {
 /** One background worktree create (`worktree.job.start`), as broadcast in
  * `worktree.jobs`. Mirrors `WorktreeJob` in `protocol.rs`. A job leaves the
  * list when it succeeds or once a cancel has cleaned up; a failed job stays,
- * with `error`, until retried or dismissed. */
+ * with `error`, until retried or dismissed. A job started with `runSetup`
+ * (`project.setup.v1`) stays once it succeeded, as `done` with its `setup`,
+ * until dismissed. */
 export interface WorktreeJob {
   jobId: string;
   repoPath: string;
   branch: string;
   /** Where the checkout is being created. */
   path: string;
-  status: "running" | "cancelling" | "failed";
+  status: "running" | "cancelling" | "failed" | "done";
   /** Human-readable step, e.g. "Checking out". */
   phase: string;
   error?: string;
   startedAt: number;
   /** Set by a hub on a job relayed from that host (`jobId` is then qualified). */
   hostId?: string;
+  /** A `done` job's setup command: what came of it. */
+  setup?: WorktreeSetupOutcome;
+}
+
+/** What came of a new checkout's setup command (`project.setup.v1`). Mirrors `WorktreeSetupOutcome` in
+ * `protocol.rs`: `started` in a new Run terminal (`sessionId`), `skipped` with nothing run (`reason`), or
+ * `unknown`: admitted and its start not confirmed (`reason`, the kept `sessionId`); never retried. */
+export interface WorktreeSetupOutcome {
+  state: "started" | "skipped" | "unknown";
+  sessionId?: string;
+  reason?: string;
+}
+
+/** One leftover a storage scan found (`storage.state`, capability `storage.v1`). Mirrors
+ * `StorageItem` in `protocol.rs`. `path` is for showing only: a clean names items by `id`, from
+ * the latest scan, never by path. `lock` says why it cannot be cleaned now. */
+export interface StorageItem {
+  id: string;
+  category: "build" | "apps" | "xcode" | "caches" | "perch";
+  label: string;
+  path: string;
+  /** On-disk size, as `du` counts it. */
+  bytes: number;
+  /** The newest change inside it, in ms since the epoch; 0 when unknown. */
+  modifiedMs: number;
+  lock?: string;
+  /** Why deleting it may disturb work (running Perch sessions in its project). It can still be
+   * ticked: the person decides. */
+  warning?: string;
+  /** How many folders or files it is: a group of copies counts each. */
+  parts: number;
+}
+
+/** A place a storage scan did not read, and why ("Needs Full Disk Access"). */
+export interface StorageNote {
+  path: string;
+  reason: string;
+}
+
+/** Where a running storage scan is: step `done` of `total`, in `root`. */
+export interface StorageProgress {
+  root: string;
+  done: number;
+  total?: number;
+}
+
+/** What the latest clean did with one item. */
+export interface StorageResult {
+  id: string;
+  ok: boolean;
+  error?: string;
 }
 
 /** Git status state for one server-authorized workspace path. */
@@ -985,6 +1071,14 @@ export interface GitStatus {
   ahead?: number;
   behind?: number;
   entries: GitStatusEntry[];
+  /** Where HEAD left the default branch (on it, its upstream); absent when neither is known, and from older cores. */
+  branchBase?: GitBranchBase;
+}
+
+/** The branch the review's Branch comparison is against (`main`, `origin/main`), and its merge base with HEAD. */
+export interface GitBranchBase {
+  name: string;
+  commit: string;
 }
 
 export interface GitBranchRef {
@@ -1034,6 +1128,14 @@ export interface GitDiffFile {
   status: GitDiffFileStatus;
   hunks: GitDiffHunk[];
   isBinary: boolean;
+  /** Listed without its patch (the whole comparison was past the core's bound): ask `git.diff` with its `path`
+   * (and `oldPath`) when it is shown. */
+  deferred?: boolean;
+  /** This one file's patch is past the bound: listed, never shown. */
+  tooLarge?: boolean;
+  /** Bytes of each side of a binary or image file. */
+  oldSize?: number;
+  newSize?: number;
 }
 
 export interface GitActionReceipt {
@@ -1553,6 +1655,59 @@ export interface BrowserSuggestMessage {
   query: string;
 }
 
+/** The notes of a workspace's page (`pageKey`, the window's key for it; none: every page of the workspace)
+ * (capability `browser.notes.v1`). Answered with `browser.notes.result`. */
+export interface BrowserNotesListMessage {
+  type: "browser.notes.list";
+  requestId: string;
+  workspaceId: string;
+  pageKey?: string;
+}
+
+/** Save a note: without `id`, a new one on the element the page script described (`element`, checked by the core)
+ * with its `picture` (base64 PNG); with `id`, the person's changes (`comment`, `intent`, `strokes`). The core draws
+ * the strokes on the picture. Answered with `browser.notes.result` for the page. */
+export interface BrowserNotesSaveMessage {
+  type: "browser.notes.save";
+  requestId: string;
+  workspaceId: string;
+  pageKey: string;
+  id?: string;
+  url?: string;
+  title?: string;
+  element?: unknown;
+  comment?: string;
+  intent?: string;
+  strokes?: BrowserNoteStroke[];
+  picture?: string;
+}
+
+/** Delete notes and their pictures. Answered with `browser.notes.result`. */
+export interface BrowserNotesDeleteMessage {
+  type: "browser.notes.delete";
+  requestId: string;
+  workspaceId: string;
+  noteIds: string[];
+}
+
+/** Share notes with the agents of their workspace (`perch browser notes`), or stop. Answered with
+ * `browser.notes.result`. */
+export interface BrowserNotesShareMessage {
+  type: "browser.notes.share";
+  requestId: string;
+  workspaceId: string;
+  noteIds: string[];
+  shared: boolean;
+}
+
+/** A note's pictures. Answered with `browser.notes.picture.result`. */
+export interface BrowserNotesPictureMessage {
+  type: "browser.notes.picture";
+  requestId: string;
+  workspaceId: string;
+  noteId: string;
+}
+
 /** The family of a session: the other members of its run and what each is doing (capability
  * `crew.v1`). Answered with `crew.state`; a session outside any run gets no rows. */
 export interface CrewGetMessage {
@@ -1588,7 +1743,8 @@ export interface SuggestionActMessage {
   action: string;
   cardId: string;
   suggestionId?: string;
-  generation: number;
+  /** None from a view that holds no lease: `dismiss` for a stopped bot's session needs none. */
+  generation?: number;
   agent?: string;
   model?: string;
   /** The reasoning effort chosen in Options; empty means the agent's own default. */
@@ -1734,6 +1890,9 @@ export interface InboundStateMessage {
   held: HeldMessage[];
   error?: string;
   posts?: BotPost[];
+  /** The session leads a bot that is stopped: its posts are answered and its suggested tasks dismissed without the
+   * input lease, which no view can hold then. */
+  stopped?: boolean;
 }
 
 /** Reply to `inbound.act`. `outcome`: `done` or `refused` (nothing changed; `reason` says why); `count` is
@@ -2685,6 +2844,8 @@ export interface GitDiffMessage {
   ignoreWhitespace?: boolean;
   contextLines?: number;
   path?: string;
+  /** With `path`: a renamed file's old path, so it reads as one rename. */
+  oldPath?: string;
 }
 
 export interface GitStageMessage {
@@ -2843,6 +3004,11 @@ export interface WorktreeCreateMessage {
   startFrom?: string;
   /** Nest the new workspace under this one (capability `workspace.nest`). */
   parentWorkspaceId?: string;
+  /** Run the project's setup command in the new checkout (`project.setup.v1`): the command exactly as the form
+   * showed it. A saved command that differs runs nothing. */
+  runSetup?: string;
+  /** With `runSetup`: the folder the form showed it running in. A checkout made anywhere else runs nothing. */
+  setupFolder?: string;
 }
 
 /** Remove the worktree checked out at `path`. Refused with
@@ -2887,6 +3053,10 @@ export interface WorktreeJobStartMessage {
   parentWorkspaceId?: string;
   /** A remote host's job: routed there by the hub, never run here. */
   hostId?: string;
+  /** As `worktree.create`'s: the setup command the form showed (`project.setup.v1`). */
+  runSetup?: string;
+  /** As `worktree.create`'s: the folder the form showed setup running in. */
+  setupFolder?: string;
 }
 
 /** Cancel a running job: git is killed and anything the job created is removed. */
@@ -2905,6 +3075,25 @@ export interface WorktreeJobRetryMessage {
 export interface WorktreeJobDismissMessage {
   type: "worktree.job.dismiss";
   jobId: string;
+}
+
+/** Scan this computer for leftovers (capability `storage.v1`, a person's own computer only).
+ * Starts a scan, or a new one after one finished; ignored while one runs. Progress and the result
+ * arrive as `storage.state`. */
+export interface StorageScanMessage {
+  type: "storage.scan";
+}
+
+/** Stop a running scan. The last finished scan stays. */
+export interface StorageCancelMessage {
+  type: "storage.cancel";
+}
+
+/** Delete these items of the latest scan, each checked again just before. Ids only, never paths;
+ * an id the latest scan does not have is refused. */
+export interface StorageCleanMessage {
+  type: "storage.clean";
+  ids: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -2971,6 +3160,17 @@ export interface ProjectCommandsMessage {
   requestId: string;
   projectId: string;
   commands: string[];
+}
+
+/** Set the project's worktree setup command (`project.setup.v1`), kept in its `settings.worktreeSetup`
+ * (`{command, forAgents}`); no `command` clears it. Runs nothing. A new checkout runs it when its create form showed
+ * it, and, with `forAgents`, for `perch spawn --worktree`. Replies with `project.updated`. */
+export interface ProjectSetupMessage {
+  type: "project.setup";
+  requestId: string;
+  projectId: string;
+  command?: string | null;
+  forAgents?: boolean;
 }
 
 export interface ProjectRenameMessage {
@@ -3079,11 +3279,21 @@ export type ClientMessage =
   | BrowserHistoryRecordMessage
   | BrowserHistorySearchMessage
   | BrowserSuggestMessage
+  | BrowserNotesListMessage
+  | BrowserNotesSaveMessage
+  | BrowserNotesDeleteMessage
+  | BrowserNotesShareMessage
+  | BrowserNotesPictureMessage
   | InstructionsGetMessage
   | ModsListMessage
   | ModsSetMessage
   | ModsReportMessage
   | ModsSnapshotMessage
+  | BrowserPagesMessage
+  | BrowserResultMessage
+  | AgentConsentWatchMessage
+  | AgentConsentAnswerMessage
+  | AgentConsentRevokeMessage
   | MemoryListMessage
   | MemoryGetMessage
   | CrewGetMessage
@@ -3203,9 +3413,13 @@ export type ClientMessage =
   | WorktreeJobCancelMessage
   | WorktreeJobRetryMessage
   | WorktreeJobDismissMessage
+  | StorageScanMessage
+  | StorageCancelMessage
+  | StorageCleanMessage
   | ProjectListMessage
   | ProjectCreateMessage
   | ProjectCommandsMessage
+  | ProjectSetupMessage
   | ProjectRenameMessage
   | ProjectRemoveMessage
   | ProjectFocusMessage
@@ -3342,7 +3556,8 @@ export interface SessionUpdatedMessage {
 
 /** One durable attention event (`server/attention.rs`). `kind`: `question`
  * (Needs You until answered), `failed` (Needs You until the next turn),
- * `finished` / `exited` (Recent updates). `certainty`: `verified`,
+ * `finished` / `exited` (Recent updates), `bot` (Needs You while anything waits for the person at a bot;
+ * `summary` says what, and it is never stored). `certainty`: `verified`,
  * `heuristic` (title/output guess) or `unconfirmed` (evidence predates a
  * restart). Read is not resolved. */
 export interface AttentionEvent {
@@ -3370,11 +3585,88 @@ export interface BrowserHistoryEntry {
   title: string;
 }
 
+/** A note the person wrote on one element of a browser page in Design mode (capability `browser.notes.v1`).
+ * `comment`, `intent` and `strokes` are the person's; `url`, `title`, `origin` and `element` came from the page
+ * and are untrusted. An agent sees a note only once the person sent or shared it. */
+export interface BrowserNote {
+  id: string;
+  workspaceId: string;
+  /** The page's id, as agents know it. */
+  pageId: string;
+  /** The page's address when picked, redacted. */
+  url: string;
+  title: string;
+  origin: string;
+  element: BrowserNoteElement;
+  comment: string;
+  intent: "fix" | "change" | "question";
+  strokes: BrowserNoteStroke[];
+  /** Likely source files, from a workspace search: a guess. */
+  hints: BrowserNoteHint[];
+  hasPicture: boolean;
+  hasDrawing: boolean;
+  /** Readable by `perch browser notes` in this workspace. */
+  shared: boolean;
+  /** Sent to an agent through Context Bridge. */
+  sent: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** The element a note points at, as the core checked it. */
+export interface BrowserNoteElement {
+  tag: string;
+  role: string;
+  name: string;
+  selector: string;
+  text: string;
+  html: string;
+  styles: Record<string, string>;
+  attributes: Record<string, string>;
+  /** `[x, y, width, height]` in the page's CSS pixels. */
+  box: [number, number, number, number];
+  /** A password, card or one-time-code field: no name, text or HTML is kept. */
+  secret: boolean;
+}
+
+/** One stroke on a note's picture: `pen` through `points`, `arrow` or `box` from the first point to the second;
+ * points are `[x, y]` between 0 and 1 of the picture's size. */
+export interface BrowserNoteStroke {
+  tool: "pen" | "arrow" | "box";
+  points: [number, number][];
+}
+
+/** A likely source file of a note's element: a guess, never used to edit. */
+export interface BrowserNoteHint {
+  path: string;
+  line: number;
+}
+
 /** Reply to `browser.suggest`: the engine's completions, best first. */
 export interface BrowserSuggestResultMessage {
   type: "browser.suggest.result";
   requestId: string;
   suggestions: string[];
+}
+
+/** Reply to `browser.notes.list`, `.save`, `.delete` and `.share`: the notes of the page asked about (`pageId`),
+ * or of the whole workspace, oldest first. `saved` names the note a save made or changed. */
+export interface BrowserNotesResultMessage {
+  type: "browser.notes.result";
+  requestId: string;
+  workspaceId: string;
+  pageId?: string;
+  notes: BrowserNote[];
+  saved?: string;
+}
+
+/** Reply to `browser.notes.picture`: the note's picture and drawing as base64 PNG, when it has them. */
+export interface BrowserNotesPictureResultMessage {
+  type: "browser.notes.picture.result";
+  requestId: string;
+  noteId: string;
+  picture?: string;
+  drawing?: string;
 }
 
 /** A mod: a folder with a `main.js` that Perch's own page runs with the person's full access. */
@@ -3567,6 +3859,180 @@ export interface ModsSnapshotMessage {
   text?: string;
   error?: string | null;
   instance?: string;
+}
+
+/** One browser page a window holds (`browser.pages`, capability `browser.agent.v1`). Only pages with an address are
+ * reported; whether one has a live view is the window's to say when a command comes (`page_not_shown`). */
+export interface BrowserPageReport {
+  /** The window's key for the page: a browser tab's id or `drawer\n<id>`. Agents never see it; the core derives the
+   * page id they use from it. */
+  key: string;
+  workspaceId: string;
+  url?: string;
+  title?: string;
+  onScreen?: boolean;
+  /** When the page last came on screen in this window, in milliseconds since the epoch. */
+  focusedAt?: number;
+  /** The engine that runs the page script (`webkit`); absent where none can. */
+  engine?: string;
+  /** The page has a live view, on screen or not: it can be read and acted on. An older window never says so. */
+  live?: boolean;
+}
+
+/** The window's browser pages, whole on every change (capability `browser.agent.v1`: sent only to a core that
+ * advertises it). Sending it also subscribes the connection to `browser.activity`. */
+export interface BrowserPagesMessage {
+  type: "browser.pages";
+  pages?: BrowserPageReport[];
+  /** What the window does beyond reading: `browser.capture.v1` (it records its pages' console and requests and makes
+   * PDFs) and `browser.act.v1` (it carries out agents' actions with their safeguards). An older window says none and
+   * is sent no `console`, `network`, `pdf` or action. `browser.background.v1`: it keeps the pages agents open live out
+   * of sight, gives a fresh one a store of its own, and is asked before one is closed. */
+  capabilities?: string[];
+}
+
+/** The window's answer to `browser.command`: the page script's answer (`value`) or a refusal code (`error`). */
+export interface BrowserResultMessage {
+  type: "browser.result";
+  requestId: string;
+  ok?: boolean;
+  value?: unknown;
+  error?: string | null;
+}
+
+/** One agent command for one page, sent only to the connection that reported it (capability `browser.agent.v1`).
+ * The window runs `script` in the page's isolated content world `perch-agent` and answers `browser.result`; it never
+ * makes a view for it (`page_not_shown`). A window that runs only the page script it ships
+ * (`browser.own-scripts.v1`) is sent the script's JSON call as `args.call` and no `script`. */
+export interface BrowserCommandMessage {
+  type: "browser.command";
+  requestId: string;
+  pageId: string;
+  /** The window's own key for the page, as its `browser.pages` named it. */
+  key: string;
+  verb: string;
+  args: unknown;
+  script?: string;
+  /** The agent's session it is for: a window that saw that session stopped runs nothing of it (`stopped`). */
+  sessionId?: string;
+}
+
+/** The core took a Stop of `sessionId`'s runs (every run's, without one), told to each window that acts behind every
+ * `browser.command` it sent that window before: a window that holds the session's commands since its own Stop lets
+ * later ones run, which the core sent only once the person allowed the run again. */
+export interface BrowserStoppedMessage {
+  type: "browser.stopped";
+  sessionId?: string;
+}
+
+/** What an agent did in a page, for windows that sent `browser.pages`. */
+export interface BrowserActivityMessage {
+  type: "browser.activity";
+  pageId: string;
+  sessionId: string;
+  agent: string;
+  verb: string;
+  summary: string;
+  at: number;
+}
+
+/** What a consent card asks about (`agent.consent.v1`): `local_pages` (every loopback page of the workspace),
+ * `origin` (one site), `pictures` (one site's pictures and PDFs, which Perch cannot fully check), or
+ * `upload` (one file to one site, asked every time). */
+export interface ConsentTarget {
+  kind: string;
+  origin?: string;
+  file?: string;
+}
+
+/** One grant a run holds until it ends or the person presses Stop. */
+export interface ConsentGrant {
+  sessionId: string;
+  agent: string;
+  workspaceId: string;
+  target: ConsentTarget;
+  since: number;
+}
+
+/** A Project, as a consent card and Settings name it. */
+export interface ConsentProject {
+  id: string;
+  name: string;
+}
+
+/** This connection shows consent cards and agent bars: it is sent the waiting cards and the grants, then every change.
+ * A phone is not (capability `agent.consent.v1`). */
+export interface AgentConsentWatchMessage {
+  type: "agent.consent.watch";
+  /** `agent.consent.project.v1`: it offers a local page's card's third answer (`allow_project`) and keeps it. A viewer
+   * without it is told of no Project. */
+  capabilities?: string[];
+}
+
+/** The person answered a card: `allow`, `not_now` or, where the card names a `project`, `allow_project` (local pages
+ * for every run of that Project until this viewer goes, Stop or Settings ends it). The first answer from any window
+ * wins. */
+export interface AgentConsentAnswerMessage {
+  type: "agent.consent.answer";
+  requestId: string;
+  answer: string;
+}
+
+/** Stop on an agent bar: the session's grants (every session's, without one) end at once, and so does its Project's
+ * answer. With `projectId` (Settings) only that Project's answer ends, with what it gave. */
+export interface AgentConsentRevokeMessage {
+  type: "agent.consent.revoke";
+  sessionId?: string | null;
+  projectId?: string;
+}
+
+/** A card waits on the person: the host draws it (never a page or a stock screen) and it never takes focus. */
+export interface AgentConsentRequestMessage {
+  type: "agent.consent.request";
+  requestId: string;
+  sessionId: string;
+  agent: string;
+  workspaceId: string;
+  target: ConsentTarget;
+  /** `observe`, `act`, `upload` or `pictures`. */
+  class: string;
+  title: string;
+  detail: string;
+  allowLabel: string;
+  /** When the card stops waiting (`not_answered`), in milliseconds since the epoch. */
+  expiresAt: number;
+  /** The card may be answered `allow_project`, for this Project: a local page's card, told only to a viewer with
+   * `agent.consent.project.v1`. */
+  project?: ConsentProject;
+}
+
+/** A card ended: `allowed`, `not_now`, `not_answered` or `stopped`. */
+export interface AgentConsentClosedMessage {
+  type: "agent.consent.closed";
+  requestId: string;
+  outcome: string;
+}
+
+/** Every grant held now, whole on every change. */
+export interface AgentConsentGrantsMessage {
+  type: "agent.consent.grants";
+  grants?: ConsentGrant[];
+  /** The Projects whose runs may use local pages without a card, for a viewer with `agent.consent.project.v1`. */
+  projects?: ConsentProject[];
+}
+
+/** An agent opened a page (`perch browser open`): the window makes the page with `key` at `url`, in a data store of
+ * its own, when the shared tabs add it. For windows that sent `browser.pages` with `browser.act.v1` (and again to one that
+ * first sends it later). */
+export interface BrowserAgentOpenMessage {
+  type: "browser.agent.open";
+  key: string;
+  workspaceId: string;
+  sessionId: string;
+  url: string;
+  /** The window answers `browser.result` under it: ok when it makes the page, else why not. Absent for a window
+   * told later. */
+  requestId?: string;
 }
 
 /** Broadcast when an agent's `perch open` asks the window to show a file of its Workspace (`path`, at
@@ -4098,6 +4564,8 @@ export interface WorktreeDoneMessage {
   workspace?: WorkspaceSummary;
   /** Remove with `deleteBranch`: the branch git would not delete. */
   preservedBranch?: WorktreePreservedBranch;
+  /** A create sent with `runSetup`: what came of the setup command. */
+  setup?: WorktreeSetupOutcome;
 }
 
 /** Failure reply to any `worktree.*` request. `dirty` is true only when the
@@ -4126,6 +4594,23 @@ export interface WorktreeJobsMessage {
   jobs: WorktreeJob[];
   /** Set by a hub on a list relayed from that host; one list per host. */
   hostId?: string;
+}
+
+/** This computer's storage scan, whole: sent on connect once there is one, and after every change
+ * (at most every 250 ms while scanning). `results` and `freedBytes` are the latest clean's. Never
+ * relayed to another computer's hub. */
+export interface StorageStateMessage {
+  type: "storage.state";
+  scanning: boolean;
+  cleaning: boolean;
+  progress?: StorageProgress;
+  items: StorageItem[];
+  notScanned: StorageNote[];
+  freedBytes: number;
+  results: StorageResult[];
+  /** When the items were found, ms since the epoch. */
+  scannedAt?: number;
+  error?: string;
 }
 
 /** A local workspace's shared tabs: sent on connect for each workspace that
@@ -4223,6 +4708,8 @@ export type ServerMessage =
   | AttentionSnapshotMessage
   | BrowserHistoryResultMessage
   | BrowserSuggestResultMessage
+  | BrowserNotesResultMessage
+  | BrowserNotesPictureResultMessage
   | InstructionsStateMessage
   | MemoryStateMessage
   | ModsStateMessage
@@ -4230,6 +4717,13 @@ export type ServerMessage =
   | ModsOpenMessage
   | OpenRequestMessage
   | ModsSnapshotRequestMessage
+  | BrowserCommandMessage
+  | BrowserStoppedMessage
+  | BrowserActivityMessage
+  | BrowserAgentOpenMessage
+  | AgentConsentRequestMessage
+  | AgentConsentClosedMessage
+  | AgentConsentGrantsMessage
   | MemoryFileMessage
   | CrewStateMessage
   | ProjectOverviewMessage
@@ -4317,6 +4811,7 @@ export type ServerMessage =
   | WorktreeErrorMessage
   | WorktreeJobStartedMessage
   | WorktreeJobsMessage
+  | StorageStateMessage
   | WorkspaceOrderMessage
   | WorkspaceTabsMessage
   | ProjectListResponseMessage

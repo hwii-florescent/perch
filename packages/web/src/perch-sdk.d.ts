@@ -24,7 +24,7 @@ declare module "@perch/sdk" {
    * session and the phone-size notice (their props types); 1.10 the phone's own screens (`stock:mobile-*`), the shell
    * toolbar, the agent terminal's controls, the dock's tab and group actions and the browser toolbar (their props
    * types), and `glassClass`, `tapButtonClass`, `GearIcon`, `PlusIcon`, `EllipsisIcon`; 1.11 `Submenu`; 1.12 the
-   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath` and `useHome`.
+   * review's diff (`DiffView`); 1.13 `tip`; 1.14 `formatPath` and `useHome`; 1.19 `MenuCheckItem` and `SelectOption.description`.
    */
   export const version: string;
 
@@ -267,13 +267,14 @@ declare module "@perch/sdk" {
   /** One tab of the shown workspace's strip. `id` is what the `tab.*` and `pane.*` commands take. */
   export interface TabInfo {
     id: string;
-    kind: "session" | "file" | "review" | "browser" | "mod";
+    /** `visual`: a page an agent showed in the chat (`perch show`), opened beside it; this window's only. */
+    kind: "session" | "file" | "review" | "browser" | "mod" | "visual";
     /** The name the strip shows. */
     label: string;
     /** A session's own title; a file's path. */
     title: string;
     state: TabState;
-    /** A session's agent (`claude`, `codex`, `terminal`, …), for `AgentIcon`. */
+    /** A session's agent (`claude`, `codex`, `terminal`, …), for `AgentIcon`; on a browser tab, the agent that opened it. */
     provider?: string;
     /** A session's agent state. */
     activity?: AgentState;
@@ -383,13 +384,16 @@ declare module "@perch/sdk" {
   // listed, what needs you, the chat kept in Done while it is read, Quickchat). How to arrange, group further, fold,
   // drag or style it is the screen's. Actions are typed commands (`runCommand`) that name their target; the ones a
   // navigation screen uses: `session.open {id}`, `session.request_close {id}` (as its ×: the close guard),
-  // `session.close {id}` (ends it at once), `session.move {id, target, after, siblings}`, `project.move {id, target,
+  // `session.close {id}` (ends it at once; a bot's is refused), `session.move {id, target, after, siblings}`, `project.move {id, target,
   // after}`, `project.rename {id, name}`, `project.close {id, confirmed: true}`, `workspace.open {id}`,
   // `workspace.focus {id}`, `workspace.rename {id, name}`, `workspace.pin {id, pinned}`, `workspace.hide {id, hidden}`,
   // `workspace.restore {id}`, `workspace.files {id}`, `workspace.git {id}`, `worktree.remove {id}`, `worktree.cancel
   // {id}`, `worktree.retry {id}`, `worktree.dismiss {id}`, `host.select {id}`, `host.enable {id, enabled}`,
   // `host.refresh {id}`, `folder.select {cwd, host?}`, `quickchat.new`, `sessions.new`, `global.needsYou`,
-  // `app.settings`. A missing target throws; a command never acts on another one.
+  // `app.settings`. A missing target throws; a command never acts on another one. In the desktop window, where `savedBots`
+  // lists the bots, also `app.settings {page?, bot?}` (Settings at a section, at a bot by its id, or at New bot: `"new"`),
+  // `bots.start {id}` and `bots.stop {id}`. These two work only while the screen handles the person's own click or key;
+  // Stop asks what becomes of the bot's jobs itself, and what the core refuses is the window's notice.
 
   /** A host's connection: `disabled` is a host turned off in Settings. */
   export type HostState = "connected" | "connecting" | "error" | "disabled";
@@ -471,11 +475,16 @@ declare module "@perch/sdk" {
     id: string;
     branch: string;
     path: string;
-    status: "running" | "cancelling" | "failed";
+    /** `done`: made, with its setup command's outcome (a create whose form ran setup), until dismissed. */
+    status: "running" | "cancelling" | "failed" | "done";
     /** The step it is at (`Checking out`). */
     phase: string;
     error?: string;
+    setup?: WorktreeSetupOutcome;
   }
+  /** What came of a new checkout's setup command: `started` in a new Run terminal (`sessionId`, `session.open` opens
+   * it), `skipped` with nothing run (`reason`), or `unknown` (`reason`; never retried). */
+  export interface WorktreeSetupOutcome { state: "started" | "skipped" | "unknown"; sessionId?: string; reason?: string }
   /** A checkout of a project: its main folder, or a git worktree of it. */
   export interface WorkspaceInfo {
     id: string;
@@ -535,6 +544,19 @@ declare module "@perch/sdk" {
     sessions: SessionInfo[];
     projects: { id: string; name: string; project: ProjectInfo | null; sessions: SessionInfo[] }[];
   }
+  /** A saved bot, as `Navigation.savedBots` lists it. */
+  export interface SavedBotInfo {
+    id: string;
+    name: string;
+    /** Left out while the core cannot be reached: nothing is claimed. */
+    state?: "running" | "stopped" | "unknown";
+    /** Its session, when it has one. */
+    sessionId?: string;
+    /** Its live jobs: with some, Stop asks first. */
+    subSessions: number;
+    /** The first source that reports a problem, in words ("Slack has a problem"), and what it reports. */
+    problem?: { label: string; detail: string };
+  }
   export interface Navigation {
     hostId: string;
     /** The host is connected, so states are known; otherwise say nothing about them. */
@@ -547,9 +569,13 @@ declare module "@perch/sdk" {
     /** The projects, favourites first, then the order the core keeps (or by attention, when asked). Not Quickchat. */
     projects: ProjectInfo[];
     quickchat: ProjectInfo | null;
-    /** The host's bots, one row each: its lead session, by the bot's name (`SessionInfo.bot`). Their homes' Project is
-     * not one of `projects`. Absent from clients before bots had homes. */
+    /** The host's bots by name: each one's lead session (`SessionInfo.bot`) followed by its jobs, its sub-sessions, which
+     * are in no list of the Project they run in (`nestSessions` puts them under the lead). The bots' homes' Project is not
+     * one of `projects`. Absent from clients before bots had homes. */
     bots?: SessionInfo[];
+    /** Every saved bot on this computer by name, with a session or without. Absent on a remote host, from a core without
+     * `bots.v1`, until listed, and in the web client. */
+    savedBots?: SavedBotInfo[];
     /** Every listed session of the host, newest first. */
     sessions: SessionInfo[];
     /** The listed sessions by status, newest first in each, empty sections left out. */
@@ -649,7 +675,8 @@ declare module "@perch/sdk" {
     onSendHere?(task: string): Promise<{ ok: boolean; reason?: string }>;
   }
   /** The Pending decisions dialog (`stock:terminal-decisions`): each waiting task with Approve and Cancel, its details,
-   * Approve all and Cancel all, and with `inbound` a "Messages waiting for you" section (Deliver, Discard, Deliver all).
+   * Approve all and Cancel all, and with `inbound` a "Messages waiting for you" section (Deliver, Discard, Deliver all) and
+   * a bot's posts that wait for the person (Post, Edit, Discard; Retry, Deliver again, Dismiss).
    * The core decides what each click does; it closes itself when nothing waits (1.15). */
   export function DecisionsDialog(props: DecisionsDialogProps): ReactElement;
   /** A confirmation before something that cannot be undone. `busy`: it is running and can no longer be cancelled. */
@@ -705,7 +732,8 @@ declare module "@perch/sdk" {
    * (`perch mod use stock:confirm <id>`): every confirmation in Perch and in packages opens the same one (1.6). */
   export function ConfirmDialog(props: ConfirmProps): ReactElement;
   /** One choice of a `Select`. `text` is the plain text type-ahead matches (default: a string label, else the value). */
-  export interface SelectOption { value: string; label: ReactNode; text?: string; disabled?: boolean }
+  /** `description`: one short plain line under the label in the open list (not on the trigger). */
+  export interface SelectOption { value: string; label: ReactNode; text?: string; disabled?: boolean; description?: string }
   export interface SelectProps {
     value: string;
     onChange(value: string): void;
@@ -756,6 +784,8 @@ declare module "@perch/sdk" {
   export function beginReorderDrag(event: import("react").PointerEvent, options: ReorderDragOptions): void;
   /** A menu row's classes (`danger` red). */
   export function menuItemClass(options?: { danger?: boolean }): string;
+  /** A menu row that is on or off (`menuitemcheckbox`): the label on the left, a check at the right end when on. */
+  export function MenuCheckItem(props: { checked: boolean; onSelect: () => void; children: import("react").ReactNode; testId?: string; className?: string }): import("react").ReactElement;
   /** A menu row that opens a list of choices beside the menu, as a native menu's submenu: on hover, a click, Right
    * arrow, Enter or Space; Up and Down move in it, Left arrow or Escape close it. `side` is where it opens (the
    * caller knows where its menu sits), `up` opens it upward from the row, `maxHeight` makes it scroll. */
@@ -803,7 +833,9 @@ declare module "@perch/sdk" {
     | { kind: "file"; path: string }
     | { kind: "editor"; path: string; text: string; startLine: number; endLine: number; dirty: boolean }
     | { kind: "diff"; path: string; text: string; revision: string; comparison: string }
-    | { kind: "terminal"; sessionId: string; text: string };
+    | { kind: "terminal"; sessionId: string; text: string }
+    /** Design mode notes on one browser page (1.18): `pageId` as agents know it, the notes in the order sent. */
+    | { kind: "browser"; pageId: string; noteIds: string[] };
 
   // The Git and review models are the core's own (Rust `git.rs`, `review.rs`); a screen shows them, never derives
   // paths, line numbers, revisions or anchors of its own.
@@ -818,6 +850,8 @@ declare module "@perch/sdk" {
     ahead?: number;
     behind?: number;
     entries: GitStatusEntry[];
+    /** Where HEAD left the default branch (on it, its upstream): the branch's name and the merge base. */
+    branchBase?: { name: string; commit: string };
     dirty: boolean;
     conflicted: boolean;
   }
@@ -827,7 +861,13 @@ declare module "@perch/sdk" {
   export interface GitDiffHunk { oldStart: number; oldCount: number; newStart: number; newCount: number; header: string; lines: GitDiffLine[] }
   /** `additions` and `deletions`: the native client's counts of the file's added and removed lines, given so a screen
    * need not read every file's `hunks` (which the native client loads per file, when first read). */
-  export interface GitDiffFile { oldPath?: string; newPath?: string; status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "binary"; hunks: GitDiffHunk[]; isBinary: boolean; additions?: number; deletions?: number }
+  export interface GitDiffFile { oldPath?: string; newPath?: string; status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "binary"; hunks: GitDiffHunk[]; isBinary: boolean; additions?: number; deletions?: number;
+    /** Listed without its patch (the comparison was too large to read whole): `DiffView` loads it when shown. */
+    deferred?: boolean;
+    /** This one file's patch is too large to show. */
+    tooLarge?: boolean;
+    /** Bytes of each side of a binary or image file. */
+    oldSize?: number; newSize?: number }
   export interface GitDiffSnapshot {
     workspaceId: string;
     target: GitDiffTarget;
@@ -837,6 +877,8 @@ declare module "@perch/sdk" {
     /** The core's revision of what was diffed: a comment's anchor is checked against exactly these bytes. */
     sourceRevision?: string;
     sourceRevisions?: Record<string, string>;
+    /** Files listed without their patch whose own read failed. */
+    unreadable?: string[];
   }
   /** A discard or commit the core prepared and will run only with this `previewId`, before it expires. */
   export interface GitPreviewReceipt { previewId: string; operation: string; workspaceId: string; paths: string[]; status: Omit<GitStatusSnapshot, "dirty" | "conflicted">; message?: string; expiresAt: number }
@@ -874,6 +916,8 @@ declare module "@perch/sdk" {
     refreshStatus(): string | null;
     selectAgentSession(sessionId?: string): void;
     loadDiff(target: GitDiffTarget, path?: string, options?: { includeUntracked: boolean; ignoreWhitespace: boolean; contextLines: number }): string | null;
+    /** Reads one file the comparison listed without its patch (`deferred`), once; it merges into the diff. */
+    loadDiffFile(path: string): string | null;
     stage(paths: string[]): void;
     unstage(paths: string[]): void;
     /** Discard and commit run in two steps: the preview, then the action named by its `previewId`. */
@@ -959,6 +1003,14 @@ declare module "@perch/sdk" {
     onAddComment(path: string, side: ReviewSide, line: number): void;
     /** A file header's Ask agent; the button is shown only when this is given. */
     onAskAgent?(path: string): void;
+    /** A file header's Open file (not offered for a deleted file); the button is shown only when this is given. The
+     * native client's diff offers it; the web's does not yet. */
+    onOpenFile?(path: string): void;
+    /** A press on an "N unmodified lines" row between hunks: the screen shows every line. The native client's diff
+     * draws those rows; without this they only say how many lines are left out. */
+    onShowAllLines?(): void;
+    /** The file at the top of the diff changed as the reader scrolled (not after a `reveal`). Native only for now. */
+    onTopFile?(path: string): void;
     onEditComment(comment: ReviewComment): void;
     onEditBody(text: string): void;
     onSaveEdit(comment: ReviewComment): void;
@@ -1459,6 +1511,20 @@ declare module "@perch/sdk" {
     turnDiffs?: NativeUiTurnDiff[];
     /** The subagents each spawning turn started, one roster per turn, drawn after the block named in `after`. */
     subagents?: NativeUiSubagentGroup[];
+    /** Pictures an agent put into this conversation (`perch show`), drawn after the block named in `after` (empty:
+     * after the last block). Draw each with `ChatVisual`. */
+    visuals?: NativeUiVisual[];
+  }
+  /** A picture an agent showed in the chat (`perch show`): the core keeps a copy; `kind` is "picture" or "svg" (draw
+   * any other kind as a quiet row: a later kind needs no new capability). `title` is plain text. */
+  export interface NativeUiVisual {
+    id: string;
+    after: string;
+    kind: string;
+    title: string;
+    width?: number;
+    height?: number;
+    path?: string;
   }
   export interface NativeUiSnapshot {
     version: number;
@@ -1663,15 +1729,16 @@ declare module "@perch/sdk" {
   export type InboundModeName = "accept" | "hold" | "refuse";
   /** One post of a bot (a reply, a job's report or the note a stranger was sent) with its receipt, for the bot's chat
    * (`bots.v1`). `state`: `held` (in the outbox: Post, Edit, Discard), `queued`, `posting`, `posted`, `failed`,
-   * `unconfirmed` (may have been posted; Retry), `discarded` or `empty`. `kind` `delivery`: a message Perch cannot
+   * `unconfirmed` (may have been posted; Retry or Dismiss, as for `failed`), `dismissed`, `discarded` or `empty`. `kind` `delivery`: a message Perch cannot
    * show reached the bot, `unresolved` until the person answers it (Deliver again, Dismiss). `mailId`: the message it answers. */
   export interface BotPost { id: string; source: string; threadId: string; senderName: string; senderId?: string; kind: string; text: string; file?: string; state: string; reason?: string; mailId?: string; at: number }
-  /** What a session holds for its person; a bot's lead also has its bot's latest posts. */
-  export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[] }
+  /** What a session holds for its person; a bot's lead also has its bot's latest posts. `stopped`: that bot is stopped, so
+   * its posts are answered and its tasks dismissed without the input lease, which no view can hold then. */
+  export interface InboundState { mode: InboundModeName; held: HeldMessage[]; posts?: BotPost[]; stopped?: boolean }
   export interface InboundOutcome { outcome: string; reason?: string; count?: number }
   export type InboundClick = { action: "set_mode"; mode: InboundModeName } | { action: "deliver" | "discard"; messageId: string } | { action: "deliver_all" | "discard_all" }
     | { action: "post"; postId: string; text?: string } | { action: "discard_post" | "retry_post" | "deliver_again" | "dismiss_post"; postId: string };
-  export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation: number; agent?: string; model?: string; effort?: string; worktree?: boolean }
+  export interface SuggestionAction { sessionId: string; cardId: string; action: "start" | "start_all" | "handed" | "dismiss"; suggestionId?: string; generation?: number; agent?: string; model?: string; effort?: string; worktree?: boolean }
   export interface SuggestionOutcome { outcome: string; reason?: string; results?: SuggestionResult[] }
 
   /** One chat as Perch runs it. Actions that type into the CLI need this view to hold its input (`controlling`). */
@@ -1756,6 +1823,12 @@ declare module "@perch/sdk" {
   export function Markdown(props: { text: string; streaming?: boolean; fileLinks?: { workspaceId: string; hostId: string } }): ReactElement;
   /** A button that copies `text` to the clipboard and says so. */
   export function CopyButton(props: { text: string; className?: string; label?: string; testId?: string }): ReactElement;
+  /**
+   * A picture an agent showed in the chat (`NativeUiVisual`, kinds "picture" and "svg"), filling the box it is put in
+   * (give the box its size): the core's copy, decoded by the client, never a script and never what an SVG names.
+   * `alt` is the title. `full`: the enlarged view, fitted to its box. Fixed: a package cannot replace how it is drawn.
+   */
+  export function ChatVisual(props: { visual: NativeUiVisual; full?: boolean }): ReactElement | null;
 
   // -------------------------------------------------------------------------------------------------------------
   // 1.7: the app's dialogs and menus as screens. Perch opens each where it always did and gives it the props below:
@@ -1821,6 +1894,39 @@ declare module "@perch/sdk" {
     setEnabled?(enabled: boolean): Promise<MemoryState | null>;
     /** Edit this one file alone (a bot's `SOUL.md`): it opens at once, with no file list, New, Delete or switch. */
     only?: string;
+  }
+
+  /** `stock:storage` (1.13): the coding leftovers on this computer that can be rebuilt, as the core's latest scan found
+   * them (`storage.state`). `path` is for showing only: a clean names items by `id`. `lock`: why it cannot be deleted
+   * now; it has no tick box. `warning`: why deleting it may disturb work (running Perch sessions in its project); it can
+   * still be ticked, and the person decides. */
+  export interface StorageItem { id: string; category: "build" | "apps" | "xcode" | "caches" | "perch"; label: string; path: string; bytes: number; modifiedMs: number; lock?: string; warning?: string; parts: number }
+  export interface StorageState {
+    scanning: boolean;
+    cleaning: boolean;
+    progress?: { root: string; done: number; total?: number };
+    items: StorageItem[];
+    /** Places the scan did not read, and why ("Needs Full Disk Access"). */
+    notScanned: { path: string; reason: string }[];
+    /** What the latest clean freed, and what it did with each item. */
+    freedBytes: number;
+    results: { id: string; ok: boolean; error?: string }[];
+    scannedAt?: number;
+    error?: string;
+  }
+  export interface StorageScreenProps {
+    /** The latest scan; null before the first. */
+    state: StorageState | null;
+    /** This computer's core can scan and clean (and is connected). */
+    available: boolean;
+    onClose(): void;
+    /** Starts a scan; its progress and result arrive in `state`. */
+    scan(): void;
+    cancel(): void;
+    /** Deletes these items of the latest scan, each checked again first. Ask the person before calling it. */
+    clean(ids: string[]): void;
+    /** Opens Settings > Permissions; absent where there is none. */
+    openPermissions?(): void;
   }
 
   /** `stock:close-guard`: closing an agent's tab stops it for everyone. */
@@ -2036,11 +2142,22 @@ declare module "@perch/sdk" {
     parentChoices: { id: string; name: string; path: string }[];
     /** Settings' "Empty workspace opens". */
     emptyAgent?: string;
+    /** The project's worktree setup command can be set and run here (this computer's core says `project.setup.v1`). */
+    setupSupported?: boolean;
+    /** The project's saved setup command, null when it has none. */
+    setup?: { command: string; forAgents: boolean } | null;
     /** Perch asks this menu to open (a key): on the create form, or on a removal's question. Take it once. */
     request: { create?: boolean; remove?: { path: string; branch?: string } } | null;
     actions: {
       list(): Promise<{ error?: string }>;
-      create(options: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string }): Promise<{ error?: string; background?: boolean }>;
+      /** `runSetup`: the setup command exactly as the form showed it, and `setupFolder` the folder it showed it running in;
+       * the core runs nothing when the saved command differs or the checkout is elsewhere. A create that is not in the
+       * background answers with what came of it (`setup`). */
+      create(options: { branch: string; newBranch: boolean; path?: string; extra?: { name?: string; startFrom?: string; parentWorkspaceId?: string }; agent?: string; runSetup?: string; setupFolder?: string }): Promise<{ error?: string; background?: boolean; setup?: WorktreeSetupOutcome }>;
+      /** Sets (null clears) the project's setup command and whether worktrees agents create run it too; runs nothing. */
+      saveSetup?(command: string | null, forAgents: boolean): Promise<{ error?: string }>;
+      /** Opens a session (the setup terminal). */
+      openSession?(id: string): void;
       /** Without `force` a dirty checkout comes back `dirty` with git's message: ask again before forcing. */
       remove(path: string, force: boolean): Promise<{ error?: string; dirty?: boolean; preservedBranch?: WorktreePreservedBranch }>;
       deleteBranch(branch: string, head: string): Promise<{ error?: string }>;
@@ -2065,6 +2182,9 @@ declare module "@perch/sdk" {
     connected: boolean;
     /** This capture's send, as Perch has it: `sent` holds what was sent (a copy shown later shows it). */
     sendState: { attempted: boolean; sending: boolean; delivered: boolean; error?: string; sent?: { instruction: string; preview: ContextPreview; targetSessionId: string } };
+    /** A browser source's pictures (each note's drawing, else its picture) as `<img>` sources, shown before Send: the
+     * packet names their files, which the agent can open (1.18). `null` while they load: Send waits for them. */
+    pictures?: string[] | null;
     actions: {
       /** From the menu: open the dialog on the selection. */
       ask(): void;
@@ -2117,6 +2237,13 @@ declare module "@perch/sdk" {
     emptyWorkspaceAgent?: string;
     browserSearchEngine?: string;
     browserSearchSuggestions?: boolean;
+    /** Safari's Web Inspector may attach to browser pages (macOS 13.3 and later). */
+    browserWebInspector?: boolean;
+    /** Where web links from terminals, chat and Markdown open; Cmd or Ctrl with the click opens the system browser, Shift the other place. Absent: perch. */
+    browserLinks?: "system" | "perch";
+    /** (capability `browser.profiles.v1`) The browser profiles the person made; Default and Agent are not listed. A change
+     * sends the whole list; one with an empty id is new and gets one. */
+    browserProfiles?: { id: string; name: string }[];
     /** null: no default (the server's folder). */
     defaultCwd?: string | null;
     tabShape?: "square" | "round";
@@ -2157,6 +2284,9 @@ declare module "@perch/sdk" {
     /** The agents a click on an empty workspace can start. */
     agentChoices: { id: string; label: string }[];
     searchEngines: { id: string; label: string }[];
+    /** The Projects whose agents may use local pages until Perch quits (the desktop app, whose window keeps them); absent
+     * or empty where there are none. */
+    localAccess?: { id: string; name: string }[];
     /** Show the active agent on the chat pane's tab (kept on this device). */
     paneLabels: boolean;
     /** What Enter does while the agent works (kept on this device). */
@@ -2166,6 +2296,10 @@ declare module "@perch/sdk" {
       setPaneLabels(on: boolean): void;
       setSendWhileWorking(mode: "steer" | "queue"): void;
       clearBrowsingHistory(): void;
+      /** Ends one of `localAccess`: its agents ask again. */
+      endLocalAccess?(projectId: string): void;
+      /** Opens Storage (1.13); absent where there is none (a phone, a browser on another computer). */
+      openStorage?(): void;
     };
   }
 
@@ -2223,7 +2357,7 @@ declare module "@perch/sdk" {
       refresh(): void;
       setEnabled(agentId: string, enabled: boolean): void;
       setDefault(agentId: string): void;
-      /** Opens an https link outside Perch. */
+      /** Opens an http(s) link outside Perch. */
       openExternal(url: string): void;
     };
   }
@@ -2449,6 +2583,8 @@ declare module "@perch/sdk" {
     efforts?: Record<string, string[]>;
     /** Why the last change was refused, in the core's words. */
     error: string | null;
+    /** Open at this bot (its id) or at New bot (`"new"`). A kept draft of another is never replaced. */
+    open?: string;
     actions: {
       /** Saves a bot; resolves with its id, or why it was refused (with its id too when the bot was kept all the same). */
       save(bot: SettingsBotDraft): Promise<{ id?: string; error?: string }>;
@@ -2825,5 +2961,121 @@ declare module "@perch/sdk" {
     onForward(): void;
     onReload(): void;
     onOpenExternal(): void;
+    /** Design mode (1.18), where this Perch has it for the page: `on` while its notes tray is open. */
+    design?: { on: boolean; onToggle(): void };
+    /** The page's last load failed: its address and the engine's reason, until another load starts. Retry loads the
+     * address again as a plain request (a form is never sent again). */
+    failure?: { url: string; reason: string; onRetry(): void } | null;
+    /** Find in page, while open: what is looked for and whether the page has it (null: not answered yet). */
+    find?: {
+      query: string;
+      found: boolean | null;
+      /** Counts each time Find was asked for: when it changes, the field takes the keyboard and selects its text. */
+      asked?: number;
+      onChange(query: string): void;
+      onNext(): void;
+      onPrevious(): void;
+      onClose(): void;
+    } | null;
+    /** The page's own zoom (1 is 100%), on top of the app's, and its reset. */
+    zoom?: { level: number; onReset(): void };
+    /** The workspace's downloads, newest first: Cancel an active one, Show in Finder a finished one (never opened),
+     * Clear the finished ones. */
+    downloads?: { items: BrowserDownload[]; onCancel(id: number): void; onReveal(id: number): void; onClear(): void };
+    /** The page's profile, where the core keeps profiles: `current` ("" Default, `agent`, or a made profile's id), the
+     * `options` it may move to (Default first), `locked` for an agent's page (it stays on Agent), `named` false where
+     * the system has no named stores (before macOS 14: Default only), `canClear` false where its data may not be
+     * cleared here. `open`: its row shows. `onClear` runs after the row's own confirm. */
+    profile?: {
+      current: string;
+      open: boolean;
+      options: { id: string; name: string }[];
+      locked: boolean;
+      named: boolean;
+      canClear?: boolean;
+      onToggle(): void;
+      onPick(id: string): void;
+      onClear(): void;
+    };
+    /** The page's viewport, where Perch has it: its size in CSS pixels (no width: it fills its pane), drawn centred and
+     * scaled down to fit (`scale`, 1 when it fits), and its appearance. `open`: its row shows under the toolbar.
+     * `onToggle` opens the row, or closes it and the page fills its pane in the system's appearance again. */
+    viewport?: {
+      open: boolean;
+      width: number | null;
+      height: number | null;
+      appearance: "light" | "dark" | "system";
+      scale: number;
+      onToggle(): void;
+      onSet(next: { width: number | null; height: number | null; appearance: "light" | "dark" | "system" }): void;
+    };
+  }
+  /** A download on a browser page's shelf. `total` is -1 while unknown; `quarantined`: the system checks the file the
+   * first time it is opened. */
+  export interface BrowserDownload {
+    id: number;
+    name: string;
+    received: number;
+    total: number;
+    state: "active" | "done" | "failed" | "cancelled";
+    reason: string;
+    quarantined: boolean;
+  }
+
+  export type BrowserNoteIntent = "fix" | "change" | "question";
+  /** One stroke on a note's picture: `pen` through `points`, `arrow` or `box` from the first point to the second;
+   * points are `[x, y]` between 0 and 1 of the picture's size. */
+  export interface BrowserNoteStroke {
+    tool: "pen" | "arrow" | "box";
+    points: [number, number][];
+  }
+  /** A note the person wrote on one element of a browser page (the core's, `browser.notes.v1`). `comment`, `intent`
+   * and `strokes` are the person's; `url`, `title` and `element` came from the page. */
+  export interface BrowserNote {
+    id: string;
+    /** The page's id, as agents know it. */
+    pageId: string;
+    /** The page's address when picked, redacted. */
+    url: string;
+    title: string;
+    element: { tag: string; role: string; name: string; selector: string; text: string; box: [number, number, number, number]; secret: boolean };
+    comment: string;
+    intent: BrowserNoteIntent;
+    strokes: BrowserNoteStroke[];
+    /** Likely source files, from a workspace search: a guess. */
+    hints: { path: string; line: number }[];
+    hasPicture: boolean;
+    hasDrawing: boolean;
+    /** Readable by the workspace's agents (`perch browser notes`). */
+    shared: boolean;
+    /** Sent to an agent through Ask agent. */
+    sent: boolean;
+  }
+  /** `stock:browser-notes` (1.18): Design mode's notes on one browser page, beside it (docs/CONTEXT-BRIDGE.md). The notes
+   * and every action are Perch's; nothing reaches an agent but by Ask agent's Send (`actions.send` opens it) or by
+   * `actions.share`. */
+  export interface BrowserNotesProps {
+    /** The page's notes, oldest first. */
+    notes: BrowserNote[];
+    /** The window is picking an element (the desktop app): Esc stops, Tab and Shift-Tab walk, Enter picks. */
+    picking: boolean;
+    /** The note a pick just made, to open for its comment, or null. */
+    picked: string | null;
+    /** Notes' pictures as `<img>` sources, once `actions.loadPictures` brought them (null: none). */
+    pictures: Record<string, { picture: string | null; drawing: string | null }>;
+    /** Why the last action failed, or "". */
+    error: string;
+    actions: {
+      loadPictures(noteId: string): void;
+      /** Keeps the person's part of a note; the core draws the strokes on its picture. */
+      save(note: { id: string; comment: string; intent: BrowserNoteIntent; strokes: BrowserNoteStroke[] }): void;
+      delete(noteIds: string[]): void;
+      share(noteIds: string[], shared: boolean): void;
+      /** Ask agent about these notes (one page's): the dialog shows the packet and pictures before its Send. */
+      send(noteIds: string[]): void;
+      /** Pick an element (`false`: stop picking); null where this Perch has no picker (the web). */
+      pick: ((on?: boolean) => void) | null;
+      close(): void;
+    };
   }
 }

@@ -281,9 +281,48 @@ impl Rig {
     }
 
     fn click(&mut self, suffix: &str, what: &str) {
-        let records = self.settle(what);
+        let mut records = self.settle(what);
+        if suffix.starts_with("files-entry:") {
+            records = self.row_in_view(records, suffix, what);
+        }
         let at = self.find(&records, suffix, what).bounds.center();
         self.press(at);
+    }
+
+    /// Wheels the drawer's tree until the row named `suffix` is drawn wholly inside it: the tree lists this checkout's
+    /// own top-level entries, untracked ones too, and a few more of them put a document's row below the drawer, where a
+    /// press reaches nothing. Fails, with a screenshot, when the row is still not on screen.
+    fn row_in_view(
+        &mut self,
+        mut records: Vec<ProbeRecord>,
+        suffix: &str,
+        what: &str,
+    ) -> Vec<ProbeRecord> {
+        let mut from_top = false;
+        for _ in 0..40 {
+            let tree = self.find(&records, "files-tree", what).bounds;
+            // A row out of view is not drawn at all until the tree scrolls near it: back to the top once, then down.
+            let row = records
+                .iter()
+                .find(|r| r.name.ends_with(suffix))
+                .map(|r| r.bounds);
+            let lines = match row {
+                Some(row) if row.top() >= tree.top() && row.bottom() <= tree.bottom() => {
+                    return records
+                }
+                Some(row) if row.top() < tree.top() => -3.,
+                Some(_) => 3.,
+                None if !from_top => {
+                    from_top = true;
+                    -1000.
+                }
+                None => 5.,
+            };
+            self.wheel(tree.center(), lines);
+            records = self.settle(what);
+        }
+        self.shot(what);
+        panic!("{what}: {suffix} is not on screen in the drawer's tree after 40 turns of the wheel")
     }
 
     /// Clicks Source (`false`) or Preview (`true`): the halves of the toggle.
@@ -306,10 +345,16 @@ fn steps(rig: &mut Rig, file: &str) {
     let source = std::fs::read_to_string(rig.repo.join(file)).unwrap();
 
     // The document's folder opens (unless it is open), then the document.
-    let records = rig.settle("drawer");
+    let mut records = rig.settle("drawer");
     let row = format!("files-entry:{file}");
-    if !dir.is_empty() && !records.iter().any(|r| r.name.ends_with(&row)) {
-        rig.click(&format!("files-entry:{dir}"), "folder");
+    if !dir.is_empty() {
+        // Open unless open: the folder's row in view, then whether its entries are drawn below it.
+        let folder = format!("files-entry:{dir}");
+        records = rig.row_in_view(records, &folder, "folder");
+        let inside = format!("{folder}/");
+        if !records.iter().any(|r| r.name.contains(&inside)) {
+            rig.click(&folder, "folder");
+        }
     }
     rig.click(&row, "open");
     let records = rig.settle("opened");

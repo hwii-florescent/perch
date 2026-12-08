@@ -22,7 +22,6 @@ use gpui_shell::probe::{self, ProbeRecord};
 use perch_native::client::follow;
 use perch_native::sidebar::LOCAL;
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 const FOLDERS: usize = 30;
@@ -32,7 +31,7 @@ const FILES: usize = 60;
 const ROUNDING: f32 = 1.;
 
 fn git(repo: &Path, args: &[&str]) {
-    let status = Command::new("git")
+    let status = perch_core::source_control::git_command()
         .args([
             "-c",
             "user.name=Perch Test",
@@ -402,15 +401,18 @@ fn scenario(rig: &mut Rig) {
         .bounds;
     let edge = (f32::from(root.left()) - 4., f32::from(root.center().y));
     drag(&mut h, edge, (edge.0 + 260., edge.1));
-    h.wait("the narrow Git layout", |h| {
-        records(h)
-            .iter()
-            .any(|r| r.name == "review-root" && r.bounds.size.width < px(700.))
-            && records(h).iter().any(|r| r.name == "git-rail-toggle")
-    });
-    if !records(&mut h).iter().any(|r| r.name == "git-changes") {
-        click(&mut h, "git-rail-toggle");
-    }
+    // The review reads its own width on a timer, so the narrow layout follows the box a moment
+    // later: it is there when the diff shows in place of the rail (the toggle is in both layouts).
+    h.wait(
+        "the narrow Git layout, its diff in place of the rail",
+        |h| {
+            let all = records(h);
+            all.iter()
+                .any(|r| r.name == "review-root" && r.bounds.size.width < px(700.))
+                && !all.iter().any(|r| r.name == "git-changes")
+        },
+    );
+    click(&mut h, "git-rail-toggle");
     h.wait("the rail in the narrow drawer", |h| {
         records(h).iter().any(|r| r.name == "git-changes")
     });

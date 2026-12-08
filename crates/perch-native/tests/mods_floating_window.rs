@@ -1059,6 +1059,77 @@ fn confirm(rig: &mut Rig) {
     println!("confirm: ok");
 }
 
+/// The latest focus report of screen `key` (`{ active, order, describes }`, kept while the test probes).
+fn focus_of(rig: &mut Rig, key: &str) -> Value {
+    rig.cx.update(|cx| {
+        mods::screens::mods(cx)
+            .expect("mods are running")
+            .1
+            .focus_report(key)
+            .unwrap_or(Value::Null)
+    })
+}
+
+/// A modal screen takes the keyboard as it opens, though its source focuses nothing (Settings), so Tab reaches its
+/// first control; a confirmation opened over it keeps the keyboard, and Settings does not take it back from it.
+fn modal_entry(rig: &mut Rig) {
+    // Settings and a confirmation over it, opened in one turn: Settings's entry timer finds another modal on top.
+    rig.ws(|ws, window, cx| ws.run_command("global.settings", None, window, cx))
+        .unwrap();
+    close_tab(rig);
+    assert_eq!(rig.open_screens(), ["settings", "confirm"]);
+    rig.draw();
+    assert_eq!(
+        focus_of(rig, "confirm")["active"],
+        json!("confirm-accept"),
+        "the confirmation has the keyboard"
+    );
+    assert_eq!(
+        focus_of(rig, "settings")["active"],
+        Value::Null,
+        "Settings did not take it from the confirmation"
+    );
+    // Tab in the confirmation stays inside it: Cancel's Shift-Tab, then back round.
+    rig.press("shift-tab");
+    assert_eq!(focus_of(rig, "confirm")["active"], json!("confirm-cancel"));
+    // Escape cancels it; the window looks at Settings again and it takes the keyboard.
+    rig.press("escape");
+    assert_eq!(rig.open_screens(), ["settings"]);
+    rig.draw();
+    assert!(!rig.terminal_focused(), "Settings has the keyboard");
+    rig.press("tab");
+    let report = focus_of(rig, "settings");
+    let order = report["order"].as_array().expect("an order").clone();
+    assert!(order.len() > 3, "Settings has controls to visit: {order:?}");
+    assert_eq!(
+        report["active"], order[0],
+        "the first Tab reaches Settings's first control: {report}"
+    );
+    rig.press("tab");
+    assert_eq!(focus_of(rig, "settings")["active"], order[1]);
+    rig.press("shift-tab");
+    rig.press("shift-tab");
+    assert_eq!(
+        focus_of(rig, "settings")["active"],
+        *order.last().unwrap(),
+        "Shift-Tab wraps inside the dialog"
+    );
+    rig.press("escape");
+    assert!(rig.open_screens().is_empty(), "Escape closed Settings");
+    assert!(rig.terminal_focused());
+    // A confirmation replaced before its entry timer ran: the replacement has the keyboard.
+    close_tab(rig);
+    close_tab(rig);
+    rig.draw();
+    assert_eq!(rig.open_screens(), ["confirm"]);
+    rig.press("shift-tab");
+    assert_eq!(focus_of(rig, "confirm")["active"], json!("confirm-cancel"));
+    rig.press("escape");
+    assert!(rig.open_screens().is_empty());
+    assert!(rig.terminal_focused());
+    println!("modal_entry: ok");
+}
+
 /// What each Stop asked of the core: `Some(stop_sub_sessions)` per stop.
 fn kills(rx: &mut UnboundedReceiver<ToCore>) -> Vec<bool> {
     std::iter::from_fn(|| rx.try_recv().ok())
@@ -1679,6 +1750,7 @@ fn main() {
     dialog(&mut rig);
     toast(&mut rig);
     daemon_health(&mut rig);
+    modal_entry(&mut rig);
     confirm(&mut rig);
     stop_lead(&mut rig);
     readback(&mut rig, &scratch.join("native-mods"));

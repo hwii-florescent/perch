@@ -8,18 +8,30 @@ import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-run
 //! workspace's key (`useResourceState`), so every copy of this screen for one workspace shares it. Only
 //! transient UI (an open confirmation, a busy flag of a request this copy is awaiting) is the copy's own.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { cn, DiffView, FileIcon, GitMarker, newId, Select, useResourceState, } from "@perch/sdk";
+import { createPortal } from "react-dom";
+import { anchoredPopoverStyle, cn, DiffView, EllipsisIcon, FileIcon, GitMarker, MenuCheckItem, menuPanel, newId, runCommand, segmentClass, Select, useDismissOnOutsideClick, useResourceState, } from "@perch/sdk";
 /** The narrow layout applies at or under this width of the review itself. */
 const NARROW_WIDTH = 700;
-/** The width of the changes rail beside the diff (`w-[17rem]`). */
+/** The width of the changes rail beside the diff, at most 60% of the review and never under `RAIL_MIN`. */
 const RAIL_WIDTH = 272;
-/** The diff's column holds the toolbar in one row at or over this width (the pickers, then the tools). */
-const TOOLBAR_ROOM = 660;
+const RAIL_MIN = 200;
+/** The rail's header and the toolbar are this tall, so the toggle pinned at the review's top-left sits centred on both. */
+const HEAD_ROW = "min-h-12";
+/** Where the toolbar starts while the rail is shut: past the pinned toggle. */
+const TOGGLE_INSET = 46;
+/** Context lines that show a whole file: the core's cap. Fewer (3) hides unchanged lines. */
+const ALL_LINES = 1000;
+const HIDE_CONTEXT = 3;
+/** The native diff lays a change out side by side from this width when its layout is `auto` (`SPLIT_WIDTH`). */
+const SPLIT_WIDTH = 1000;
+/** A two-part control of icon segments. */
+const SEGMENTS = "flex shrink-0 items-center overflow-hidden rounded-ui bg-surface-0";
 /** A hidden rail: laid out over the diff's area, but neither drawn nor reached by the pointer. */
 const RAIL_HIDDEN = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, visibility: "hidden" };
+/** The Compare picker in the rail's header: a title with a chevron, no box. */
+const TITLE_PICKER = "min-w-0 max-w-full bg-transparent p-0 text-[0.8rem] font-semibold text-fg";
 const EYEBROW = "text-accent text-[0.63rem] font-bold tracking-[0.09em] uppercase";
 const CONNECTION = "rounded-[999px] bg-surface-1 px-[0.42rem] py-[0.18rem] text-[0.7rem] whitespace-nowrap";
-const CONNECTION_READY = "text-green";
 const CONNECTION_ERROR = "text-red";
 const CONNECTION_IDLE = "text-subtext-0";
 const BRANCH_DETAIL = "block overflow-hidden text-[0.7rem] text-ellipsis whitespace-nowrap text-subtext-0";
@@ -42,7 +54,32 @@ const ICONS = {
     commit: "M15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0|M3 12h6|M15 12h6",
     clear: "M18 6L6 18|M6 6l12 12",
     openTab: "M15 3h6v6|M10 14L21 3|M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+    search: "M11 18a7 7 0 1 0 0-14a7 7 0 0 0 0 14|M20 20l-4-4",
+    previous: "M15 18l-6-6 6-6",
+    next: "M9 18l6-6-6-6",
+    unified: "M4 5h16|M4 10h16|M4 15h16|M4 20h16",
+    split: "M3 4h18v16H3z|M12 4v16",
+    // Chevrons pulled apart (every line) and pushed together (only the changes).
+    allLines: "M7 9l5-5 5 5|M7 15l5 5 5-5",
+    changedLines: "M7 4l5 5 5-5|M7 20l5-5 5 5",
+    // A file with a plus and a minus: the review's empty states.
+    review: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z|M14 2v6h6|M12 10v6|M9 13h6|M9 19h6",
 };
+function Glyph({ icon, size = 14, className }) {
+    return (_jsx("svg", {
+        className: className,
+        width: size,
+        height: size,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: "2",
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": "true",
+        children: ICONS[icon].split("|").map((d) => _jsx("path", { d: d }, d))
+    }));
+}
 const ICON_BTN = "inline-flex shrink-0 items-center justify-center rounded-ui p-[0.35rem] disabled:cursor-not-allowed! disabled:opacity-[0.45] [&:hover:not(:disabled)]:bg-surface-1";
 const ICON_TONE = {
     default: "bg-transparent text-subtext-0 [&:hover:not(:disabled)]:text-fg",
@@ -63,18 +100,86 @@ function IconButton({ icon, label, pressed, tone = "default", disabled, onClick,
         "data-testid": testId,
         disabled: disabled,
         onClick: onClick,
-        children: _jsx("svg", {
-            width: 14,
-            height: 14,
-            viewBox: "0 0 24 24",
-            fill: "none",
-            stroke: "currentColor",
-            strokeWidth: "2",
-            strokeLinecap: "round",
-            strokeLinejoin: "round",
-            "aria-hidden": "true",
-            children: ICONS[icon].split("|").map((d) => _jsx("path", { d: d }, d))
+        children: _jsx(Glyph, { icon: icon })
+    }));
+}
+/** The toolbar's ← → (36 × 28, a 16 px arrow), faint and inert without files. */
+function ArrowButton({ icon, label, disabled, onClick, testId }) {
+    return (_jsx("button", {
+        type: "button",
+        className: "inline-flex h-7 w-9 shrink-0 items-center justify-center rounded-ui bg-transparent text-subtext-0 disabled:cursor-not-allowed! disabled:opacity-40 [&:hover:not(:disabled)]:bg-surface-1 [&:hover:not(:disabled)]:text-fg",
+        "aria-label": label,
+        title: label,
+        disabled: disabled,
+        onClick: onClick,
+        "data-testid": testId,
+        children: _jsx(Glyph, {
+            icon: icon,
+            size: 16
         })
+    }));
+}
+/** The toolbar's … menu: how many files are viewed, and the diff's view toggles. */
+function MoreMenu({ viewed, total, toggles }) {
+    const [open, setOpen] = useState(false);
+    const [style, setStyle] = useState();
+    const anchor = useRef(null);
+    const popover = useRef(null);
+    useDismissOnOutsideClick(open, setOpen, anchor, popover);
+    return (_jsxs(_Fragment, { children: [_jsx("button", {
+                ref: anchor,
+                type: "button",
+                className: cn(ICON_BTN, ICON_TONE[open ? "on" : "default"]),
+                "aria-label": "View options",
+                title: "View options",
+                "aria-haspopup": "menu",
+                "aria-expanded": open,
+                "data-testid": "git-more",
+                onClick: () => { if (!open && anchor.current)
+                    setStyle(anchoredPopoverStyle(anchor.current, { minWidth: 200, align: "right" })); setOpen(!open); },
+                children: _jsx(EllipsisIcon, { size: 14 })
+            }), open && createPortal(_jsxs("div", {
+                ref: popover,
+                role: "menu",
+                "aria-label": "View options",
+                "data-testid": "git-tools",
+                className: cn(menuPanel, "fixed z-[3100] p-1 text-fg"),
+                style: style,
+                children: [
+                    total > 0 && _jsxs("div", {
+                        className: "px-2 pt-1 pb-1.5 text-[0.68rem] text-subtext-0",
+                        "data-testid": "git-viewed-count",
+                        children: [
+                            viewed,
+                            "/",
+                            total,
+                            " viewed"
+                        ]
+                    }),
+                    toggles.map((toggle) => (_jsx(MenuCheckItem, {
+                        checked: toggle.on,
+                        onSelect: () => toggle.set(!toggle.on),
+                        children: toggle.label
+                    }, toggle.label)))
+                ]
+            }), document.body)] }));
+}
+/** A segmented control of icons: one segment is on. */
+function Segmented({ value, options, onChange, label, testId }) {
+    return (_jsx("div", {
+        className: SEGMENTS,
+        role: "group",
+        "aria-label": label,
+        "data-testid": testId,
+        children: options.map((option) => (_jsx("button", {
+            type: "button",
+            className: cn(segmentClass({ active: option.value === value }), "h-7 w-8 justify-center"),
+            "aria-label": option.label,
+            title: option.label,
+            "aria-pressed": option.value === value,
+            onClick: () => onChange(option.value),
+            children: _jsx(Glyph, { icon: option.icon })
+        }, option.value)))
     }));
 }
 const TB_GROUP = "flex max-w-full min-w-0 flex-wrap items-center gap-[0.45rem]";
@@ -97,8 +202,6 @@ const COMMENT_ACTIONS = "flex items-center justify-end gap-[0.3rem]";
 const SUMMARY = "text-[0.7rem] text-subtext-0";
 const EMPTY_BASE = "flex min-h-[10rem] flex-col items-center justify-center gap-[0.35rem] p-6 text-center";
 const EMPTY = `${EMPTY_BASE} text-subtext-0 [&_strong]:text-fg`;
-// The original `.empty--error` only turned the text red; a later selector edit had wrongly boxed it like a banner.
-const EMPTY_ERROR = `${EMPTY_BASE} text-red`;
 const BOXED_NOTE = "mx-[0.7rem] my-[0.55rem] rounded-ui bg-surface-0 px-2 py-[0.4rem] text-[0.7rem]";
 const BANNER_INFO = `${BOXED_NOTE} text-accent`;
 const BANNER_WARNING = `${BOXED_NOTE} text-yellow`;
@@ -150,11 +253,11 @@ function splitPath(path) {
     const cut = path.lastIndexOf("/") + 1;
     return [path.slice(0, cut), path.slice(cut)];
 }
-/** Names in reading order: a run of digits compares as a number, so `module_2` comes before `module_10`.
- * (`localeCompare`'s numeric option is not honoured by every script runtime the stock screens run on.) */
-export function naturalCompare(a, b) {
-    const x = a.match(/\d+|\D+/g) ?? [];
-    const y = b.match(/\d+|\D+/g) ?? [];
+/** A name's runs of digits and non-digits: what `naturalCompare` compares. */
+function naturalKey(name) {
+    return name.match(/\d+|\D+/g) ?? [];
+}
+function compareKeys(x, y, a, b) {
     for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
         const numbers = /^\d/.test(x[i]) && /^\d/.test(y[i]);
         const order = numbers ? Number(x[i]) - Number(y[i]) : x[i].localeCompare(y[i]);
@@ -162,6 +265,23 @@ export function naturalCompare(a, b) {
             return order;
     }
     return x.length - y.length || a.localeCompare(b);
+}
+/** Names in reading order: a run of digits compares as a number, so `module_2` comes before `module_10`.
+ * (`localeCompare`'s numeric option is not honoured by every script runtime the stock screens run on.) */
+export function naturalCompare(a, b) {
+    return compareKeys(naturalKey(a), naturalKey(b), a, b);
+}
+/** `items` in reading order of `name`, each name split once rather than on every comparison (a 300-file tree's sort
+ * otherwise ran most of a render's budget). */
+function naturalSort(items, name) {
+    return items
+        .map((item) => ({ item, name: name(item), key: naturalKey(name(item)) }))
+        .sort((a, b) => compareKeys(a.key, b.key, a.name, b.name))
+        .map(({ item }) => item);
+}
+/** The paths of `entries` in the rail's tree order (folders before files, each by name). */
+function treeOrder(entries) {
+    return treeRows(entries, new Set(), "").flatMap((row) => (row.kind === "file" ? [row.entry.path] : []));
 }
 /** The changed paths as a tree, folders before files, each sorted by name (naturally). A folder in `collapsed` hides
  * its contents, unless a filter is typed: then every folder holding a match stays open. */
@@ -182,7 +302,7 @@ export function treeRows(entries, collapsed, query) {
     }
     const rows = [];
     const walk = (node, prefix, depth) => {
-        for (const [name, child] of [...node.dirs].sort(([a], [b]) => naturalCompare(a, b))) {
+        for (const [name, child] of naturalSort([...node.dirs], ([dir]) => dir)) {
             const key = `${prefix}${name}/`;
             const open = needle !== "" || !collapsed.has(key);
             rows.push({ kind: "dir", key, depth, name, open });
@@ -190,7 +310,7 @@ export function treeRows(entries, collapsed, query) {
                 walk(child, key, depth + 1);
         }
         const named = node.files.map((entry) => ({ entry, name: entry.path.slice(entry.path.lastIndexOf("/") + 1) }));
-        for (const { entry, name } of named.sort((a, b) => naturalCompare(a.name, b.name)))
+        for (const { entry, name } of naturalSort(named, (file) => file.name))
             rows.push({ kind: "file", key: entry.path, depth, name, entry });
     };
     walk(root, "", 0);
@@ -217,14 +337,19 @@ export function treeWindow(count, top, shown, chunk) {
 export function isAgentSession(session) {
     return !!session.agent && session.agent !== "terminal";
 }
-/** A session's name in a picker: its title, and its agent unless the title already says it. */
 /** The header's tooltip: the workspace's name and the session review comments go to, never a raw id. */
 export function headerTitle(workspaceName, session) {
     return [workspaceName || "Workspace", session && sessionLabel(session)].filter(Boolean).join(" · ");
 }
+const AGENT_NAME = { claude: "Claude", codex: "Codex", pi: "Pi", omp: "OMP", opencode: "OpenCode" };
+/** A session's name in a picker: its agent first (Claude, Codex, …), then its title unless that is only the agent. */
 export function sessionLabel(session) {
-    const agent = session.agent ?? "";
-    return !agent || session.title.toLowerCase().includes(agent.toLowerCase()) ? session.title : `${session.title} · ${agent}`;
+    const id = session.agent && session.agent !== "terminal" ? session.agent : "";
+    const agent = AGENT_NAME[id] ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : "");
+    const title = session.title.trim();
+    if (!agent)
+        return title;
+    return !title || title.toLowerCase() === agent.toLowerCase() || title.toLowerCase() === id ? agent : `${agent} · ${title}`;
 }
 /** The file filter's "all" entry. The rail lists every changed path, but the working tree's diff leaves out a path
  * changed only in the index and the staged diff one changed only in the working tree, so their counts say how many of
@@ -233,9 +358,42 @@ export function allFilesLabel(shown, changed, kind) {
     const partial = (kind === "workingTree" || kind === "staged") && shown < changed;
     return `All files · ${shown}${partial ? ` of ${changed}` : ""}`;
 }
+/** The first changed file of the filtered tree, in the tree's order: what Enter in the filter reveals. */
+export function firstMatch(rows) {
+    const row = rows.find((candidate) => candidate.kind === "file");
+    return row?.kind === "file" ? row.entry.path : undefined;
+}
+/** The lines added and removed over every file the comparison shows (the rail header's `+N −M`). */
+export function diffTotals(counts) {
+    let added = 0;
+    let removed = 0;
+    for (const count of counts.values()) {
+        added += count.added;
+        removed += count.removed;
+    }
+    return { added, removed };
+}
+/** Whether Git refused the workspace's folder as no repository (the core passes git's own words on).
+ * ponytail: matches git's English message; a structured error code from the core would remove the text match. */
+export function isNotRepository(error) {
+    return !!error && /not a git repository/i.test(error);
+}
+/** The path `by` files after `active` in `order` (the rail's tree order), wrapping at both ends, and its 1-based
+ * position; from no file (or one not in `order`) the first or the last. Nothing without files. */
+export function stepFile(order, active, by) {
+    if (order.length === 0)
+        return undefined;
+    const at = active === undefined ? -1 : order.indexOf(active);
+    const next = at < 0 ? (by > 0 ? 0 : order.length - 1) : (at + by + order.length) % order.length;
+    return { path: order[next], position: next + 1 };
+}
+/** The rail's width in a review this wide: 272 px, at most 60% of the review, never under 200 px. */
+export function railWidthFor(width) {
+    return Math.max(RAIL_MIN, Math.min(RAIL_WIDTH, width * 0.6));
+}
 /** The changed paths, drawn only around the view (a script render of every row of a long change list ran past the
  * native client's render budget): the chunks in view sit between two spacers that hold the rest's height. */
-function ChangesTree({ rows, active, selected, lineCounts, scroller, onScroll, act, shown }) {
+function ChangesTree({ rows, active, selected, scroller, onScroll, act, shown }) {
     const listRef = useRef(null);
     // Until measured, a short drawer's worth: each row drawn costs the native client's render budget about half a
     // millisecond, so the first draw must not guess tall.
@@ -267,23 +425,36 @@ function ChangesTree({ rows, active, selected, lineCounts, scroller, onScroll, a
         return sum;
     };
     const { start, end } = treeWindow(rows.length, view.top, view.shown, TREE_CHUNK);
-    onScroll.current = () => {
+    /** Places the window over the view, measuring the drawn rows first when `remeasure`. */
+    /** Whether the rail had a box to place the rows in. */
+    const place = (remeasure) => {
         if (!shown)
-            return;
-        const remeasured = measure();
+            return false;
+        const remeasured = remeasure && measure();
         const area = scroller.current?.getBoundingClientRect();
         const list = listRef.current?.getBoundingClientRect();
         // No box yet (the native client has not laid the rail out): keep the first draw.
         if (!area || !list || area.height <= 0)
-            return;
+            return false;
         const height = heights.current.file || rowHeight.file;
         const now = { top: Math.max(0, (area.top - list.top) / height), shown: Math.ceil(area.height / height) };
         const next = treeWindow(rows.length, now.top, now.shown, TREE_CHUNK);
         if (remeasured || next.start !== start || next.end !== end)
             setView(now);
+        return true;
     };
-    // Measured once drawn, and again when the rows change (a filter, a folded folder) or the rail is shown again.
-    useEffect(() => onScroll.current?.(), [rows, shown]);
+    onScroll.current = () => { place(true); };
+    // Measured once drawn and again when the rows change (a filter, a folded folder). Shown again, the rail is only placed:
+    // its rows were not laid out while hidden, so the heights stand, and a mean taken over other drawn rows would move the
+    // spacers by its rounding and the rows with them.
+    const placedRows = useRef(null);
+    useEffect(() => {
+        if (!shown)
+            return;
+        // Rows that changed while hidden are measured once there is a box to measure them in.
+        if (place(placedRows.current !== rows || !heights.current.file))
+            placedRows.current = rows;
+    }, [rows, shown]);
     const chunks = [];
     for (let first = start; first < end; first += TREE_CHUNK)
         chunks.push(first);
@@ -306,7 +477,7 @@ function ChangesTree({ rows, active, selected, lineCounts, scroller, onScroll, a
                         row: row,
                         active: active === row.entry.path,
                         checked: selected.has(row.entry.path),
-                        counts: lineCounts.get(row.entry.path),
+                        selecting: selected.size > 0,
                         act: act
                     }, `file:${row.key}`))
             }, first))),
@@ -341,15 +512,17 @@ const DirRow = memo(function DirRow({ row, act }) {
         ]
     }));
 });
-const FileRow = memo(function FileRow({ row, active, checked, counts, act }) {
+// A row's checkbox shows on hover or focus, and on every row once one is ticked; touch screens always show it.
+const QUIET_CHECK = "opacity-0 group-hover/frow:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100";
+const FileRow = memo(function FileRow({ row, active, checked, selecting, act }) {
     const path = row.entry.path;
     return (_jsxs("div", {
-        className: "flex min-w-0 items-center gap-[0.3rem]",
+        className: "group/frow flex min-w-0 items-center gap-[0.3rem]",
         role: "treeitem",
         "data-change-row": true,
         children: [
             _jsx("input", {
-                className: "shrink-0",
+                className: cn("shrink-0", !selecting && QUIET_CHECK),
                 type: "checkbox",
                 checked: checked,
                 onChange: () => act.current.selectPath(path),
@@ -368,25 +541,6 @@ const FileRow = memo(function FileRow({ row, active, checked, counts, act }) {
                         "data-overflow-title": row.name,
                         children: row.name
                     }),
-                    counts && (_jsxs("span", {
-                        className: "shrink-0 whitespace-nowrap text-[0.66rem] [font-family:var(--font-mono)]",
-                        children: [
-                            counts.added > 0 && _jsxs("span", {
-                                className: "text-green",
-                                children: [
-                                    "+",
-                                    counts.added
-                                ]
-                            }),
-                            counts.removed > 0 && _jsxs("span", {
-                                className: "ml-[0.3rem] text-red",
-                                children: [
-                                    "\u2212",
-                                    counts.removed
-                                ]
-                            })
-                        ]
-                    })),
                     _jsx(GitMarker, { decoration: { entry: row.entry } })
                 ]
             })
@@ -409,6 +563,15 @@ function PathLabel({ path, className }) {
             })
         ]
     }));
+}
+/** The branch's tooltip: its commit, how far it is from its upstream, and which upstream. */
+function branchTitle(status) {
+    return [
+        status.head && shortHash(status.head),
+        status.ahead ? `${status.ahead} ahead` : "",
+        status.behind ? `${status.behind} behind` : "",
+        status.upstream ? `tracks ${status.upstream}` : "no upstream",
+    ].filter(Boolean).join(" · ");
 }
 function shortHash(value) {
     return value ? value.slice(0, 8) : "—";
@@ -500,6 +663,9 @@ function placementLabel(comment, diff) {
         return `Different target · ${targetLabel(comment.base)}`;
     if (!anchorMatchesComment(comment))
         return "Anchor metadata needs review";
+    // A file listed without its patch has no revision of its own until it is read.
+    if (diff.files.some((file) => file.deferred && filePathForSide(file, comment.side) === comment.path))
+        return "Shown when its file is read";
     const revision = sourceRevisionFor(diff, comment.path, comment.side);
     if (!revision)
         return "Source revision unavailable";
@@ -516,25 +682,57 @@ function ReviewStatusPill({ comment }) {
         ]
     }));
 }
-function EmptyDiffState({ state, error }) {
+/** What the diff's area shows without a diff: loading, no repository, a failed read with Retry, or no changes. */
+function EmptyDiffState({ state, error, notRepository, onRetry }) {
     if (state === "loading")
         return _jsx("div", {
             className: EMPTY,
             role: "status",
             children: "Loading workspace diff\u2026"
         });
+    const icon = _jsx(Glyph, {
+        icon: "review",
+        size: 28,
+        className: "mb-[0.35rem] text-subtext-0"
+    });
+    if (notRepository)
+        return (_jsxs("div", {
+            className: EMPTY,
+            "data-testid": "git-diff-no-repo",
+            children: [
+                icon,
+                _jsx("strong", { children: "Not a Git repository" }),
+                _jsx("span", { children: "This workspace's folder has no Git repository, so there are no changes to review." })
+            ]
+        }));
     if (state === "error")
-        return _jsx("div", {
-            className: EMPTY_ERROR,
+        return (_jsxs("div", {
+            className: EMPTY,
             role: "alert",
-            children: error || "Diff could not be loaded."
-        });
+            "data-testid": "git-diff-error",
+            children: [
+                icon,
+                _jsx("strong", { children: "The changes could not be read" }),
+                _jsx("span", {
+                    className: "text-red",
+                    children: error || "Diff could not be loaded."
+                }),
+                _jsx("button", {
+                    type: "button",
+                    className: cn(BTN_DEFAULT, "mt-[0.35rem]"),
+                    onClick: onRetry,
+                    "data-testid": "git-retry",
+                    children: "Retry"
+                })
+            ]
+        }));
     return (_jsxs("div", {
         className: EMPTY,
         "data-testid": "git-diff-empty",
         children: [
-            _jsx("strong", { children: "No changes in this comparison" }),
-            _jsx("span", { children: "Choose another base or make a workspace edit to review it here." })
+            icon,
+            _jsx("strong", { children: "No file changes yet" }),
+            _jsx("span", { children: "Project changes will appear here" })
         ]
     }));
 }
@@ -567,7 +765,10 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     const [viewedFiles, setViewedFiles] = useResourceState(`review:${workspaceId}:viewedFiles`, {});
     // The file the tree last asked this copy's diff to scroll to (each copy scrolls on its own).
     const [reveal, setReveal] = useState(null);
+    // The file the reader is on: the last one revealed, then the one at the diff's top as they scroll (`onTopFile`).
+    const [topFile, setTopFile] = useState();
     function revealFile(path) {
+        setTopFile(path);
         setNarrowView("diff");
         // A one-file diff of another file would not hold it: show every file again, then scroll to it.
         if (activeFile && activeFile !== path)
@@ -581,7 +782,9 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     // runtime matches those against the window, and its `ResizeObserver` never fires, so the box is read on a timer.
     const rootRef = useRef(null);
     const [narrow, setNarrow] = useState(false);
-    const [roomy, setRoomy] = useState(true);
+    const [railWidth, setRailWidth] = useState(RAIL_WIDTH);
+    // The diff column's width: what `auto` lays a change out by.
+    const [columnWidth, setColumnWidth] = useState(0);
     // Narrow, the review shows the changes list or the diff, never one scroll box inside another.
     const [narrowView, setNarrowView] = useState("diff");
     const [notesOpen, setNotesOpen] = useResourceState(`review:${workspaceId}:notesOpen`, true);
@@ -591,7 +794,8 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             if (width <= 0)
                 return;
             setNarrow(width <= NARROW_WIDTH);
-            setRoomy(width - (railOpen ? RAIL_WIDTH : 0) >= TOOLBAR_ROOM);
+            setRailWidth(railWidthFor(width));
+            setColumnWidth(width - (railOpen && width > NARROW_WIDTH ? railWidthFor(width) : 0));
         };
         read();
         const timer = setInterval(read, 250);
@@ -686,13 +890,34 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             ? previous
             : turnBase));
     }, [preset, turnBase?.base, turnBase?.head]);
+    // Where this branch left the default branch (on it, its upstream): the core's. The Branch preset follows it as the
+    // branch moves (a rebase, a pull), and falls back to the working tree when there is none.
+    const branchBase = status?.branchBase;
     useEffect(() => {
+        if (preset !== "branch" || !status)
+            return;
+        if (!branchBase) {
+            setPreset(null);
+            setTarget({ kind: "workingTree" });
+            return;
+        }
+        setTarget((previous) => (previous.kind === "compare" && previous.base === branchBase.commit && !previous.head ? previous : { kind: "compare", base: branchBase.commit }));
+    }, [preset, Boolean(status), branchBase?.commit]);
+    // Two states (owner, 2026-11-30): a saved ±0 or ±8 from before reads as Hide unchanged lines.
+    const showAllLines = contextLines >= ALL_LINES;
+    const requestedContext = showAllLines ? ALL_LINES : HIDE_CONTEXT;
+    function reloadDiff() {
         actions.loadDiff(compareOpen && compareBase.trim() ? compareTarget : target, activeFile, {
             includeUntracked,
             ignoreWhitespace,
-            contextLines,
+            contextLines: requestedContext,
         });
-    }, [actions, activeFile, compareBase, compareHead, compareOpen, contextLines, ignoreWhitespace, includeUntracked, target, workspaceId, compareTarget]);
+    }
+    useEffect(reloadDiff, [actions, activeFile, compareBase, compareHead, compareOpen, requestedContext, ignoreWhitespace, includeUntracked, target, workspaceId, compareTarget]);
+    function retry() {
+        actions.refreshStatus();
+        reloadDiff();
+    }
     useEffect(() => {
         if (!status)
             return;
@@ -759,6 +984,13 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             next.delete(path); return next; });
     }
     const treeShown = useMemo(() => treeRows(changedFiles, collapsedDirs, fileFilter), [changedFiles, collapsedDirs, fileFilter]);
+    const totals = useMemo(() => diffTotals(lineCounts), [lineCounts]);
+    // The files of the diff in the rail's tree order: what ← → step through. A one-file diff holds only its file, so
+    // there the arrows step the file picker through the rail's changed files instead.
+    const fileOrder = useMemo(() => treeOrder(diffFiles.map((file) => ({ path: filePath(file) }))), [diffFiles]);
+    const oneFile = activeFile !== undefined;
+    const railOrder = useMemo(() => (oneFile ? treeOrder(changedFiles) : []), [changedFiles, oneFile]);
+    const notRepository = statusState === "error" && isNotRepository(statusError);
     const treeRef = useRef(null);
     const treeScrolled = useRef(null);
     // The latest handlers behind one ref the rows keep: a row draws again only when what it shows changes.
@@ -818,6 +1050,13 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                 return;
             setPreset("workspaceStart");
             setTarget({ kind: "compare", base: startSnapshot });
+        }
+        else if (value === "branch") {
+            if (!branchBase)
+                return;
+            setPreset("branch");
+            // The merge base against the working tree: the branch's commits and what is not committed yet.
+            setTarget({ kind: "compare", base: branchBase.commit });
         }
         else if (value === "lastAgentTurn") {
             if (!turnBase)
@@ -1014,48 +1253,125 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             ]
         }, comment.id));
     }
+    function openFile(path) {
+        if (!runCommand("file.open", { workspaceId, path }))
+            setLocalActionError(`${path} could not be opened.`);
+    }
+    const stepOrder = selectedFile ? railOrder : fileOrder;
+    // Until the reader scrolls or steps, the diff's first file is the one at its top.
+    const activePath = selectedFile ?? topFile ?? stepOrder[0];
+    // Open file for the file the reader is on; a deleted one has nothing left to open.
+    const openablePath = activePath && diffFiles.some((file) => filePath(file) === activePath && file.status !== "deleted") ? activePath : undefined;
+    const filePosition = activePath ? stepOrder.indexOf(activePath) + 1 : 0;
+    function stepTo(by) {
+        const next = stepFile(stepOrder, activePath, by);
+        if (!next)
+            return;
+        if (selectedFile) {
+            setActiveFile(next.path);
+            setSelection(null);
+        }
+        else
+            revealFile(next.path);
+    }
     const showRail = narrow ? narrowView === "files" : railOpen;
     const showDiff = !narrow || narrowView === "diff";
     // The rail stays mounted while hidden (a diff shown in a narrow drawer, or closed), out of the flow and unseen, so it
     // comes back scrolled where it was.
+    // The Compare picker sits in the rail's header while the rail is beside the diff, else at the toolbar's start.
+    const pickerInRail = !narrow && railOpen;
+    const comparePicker = (titled) => (_jsx("label", {
+        className: cn(TB_FIELD, "shrink-0"),
+        title: "Compare",
+        children: _jsx(Select, {
+            className: titled ? TITLE_PICKER : TB_INPUT,
+            testId: "git-diff-target",
+            ariaLabel: "Compare",
+            value: compareOpen ? "compare" : target.kind === "compare" ? (preset ?? "compare") : target.kind,
+            onChange: chooseTarget,
+            options: [
+                { value: "workingTree", label: "Working tree", description: "Every change not yet committed" },
+                { value: "staged", label: "Staged", description: "What the next commit will contain" },
+                { value: "head", label: "HEAD", description: "What the last commit changed" },
+                { value: "branch", label: branchBase ? `Branch (${branchBase.name} → ${status?.branch || "HEAD"})` : "Branch (no base branch)", disabled: !branchBase, description: branchBase ? `Everything this branch adds over ${branchBase.name}` : "Everything this branch adds over its base" },
+                { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot, description: "Everything changed since this workspace was opened" },
+                { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase, description: "What the agent changed in its latest turn" },
+                { value: "compare", label: "Another ref…", description: "Compare with a branch, tag or commit you choose" },
+            ]
+        })
+    }));
+    const totalsLabel = diffFiles.length > 0 && (_jsxs("span", {
+        className: "shrink-0 whitespace-nowrap text-[11px] [font-variant-numeric:tabular-nums]",
+        "data-testid": "git-totals",
+        title: `${totals.added} added, ${totals.removed} removed`,
+        children: [
+            _jsxs("span", {
+                className: "text-green",
+                children: [
+                    "+",
+                    totals.added
+                ]
+            }),
+            _jsxs("span", {
+                className: "ml-[0.3rem] text-red",
+                children: [
+                    "\u2212",
+                    totals.removed
+                ]
+            })
+        ]
+    }));
+    // The toggle is pinned at the review's top-left while the rail is beside the diff: over the rail's header, and
+    // before the toolbar when the rail is shut.
+    const railToggle = narrow
+        ? _jsx(IconButton, {
+            icon: "files",
+            label: showRail ? "Show diff" : "Show files",
+            testId: "git-rail-toggle",
+            pressed: showRail,
+            onClick: () => setNarrowView(showRail ? "diff" : "files")
+        })
+        : _jsx(IconButton, {
+            icon: "files",
+            label: railOpen ? "Hide files" : "Show files",
+            testId: "git-rail-toggle",
+            pressed: railOpen,
+            onClick: () => setRailOpen(!railOpen)
+        });
     const rail = (_jsxs("aside", {
-        className: "flex min-h-0 w-[17rem] min-w-[13rem] shrink-0 flex-col [border-left:1px_solid_var(--git-border)]",
-        style: { ...(narrow ? { width: "100%", minWidth: 0, flex: "1 1 auto", borderLeft: "none" } : {}), ...(showRail ? {} : RAIL_HIDDEN) },
+        className: "flex min-h-0 shrink-0 flex-col [border-right:1px_solid_var(--git-border)]",
+        style: { ...(narrow ? { width: "100%", minWidth: 0, flex: "1 1 auto", borderRight: "none" } : { width: railWidth }), ...(showRail ? {} : RAIL_HIDDEN) },
         "aria-hidden": showRail ? undefined : true,
         "data-testid": "git-status",
         children: [
-            _jsxs("div", {
-                className: "flex items-center justify-between gap-[0.6rem] px-[0.7rem] py-[0.35rem]",
+            !narrow && (_jsxs("div", {
+                className: cn(HEAD_ROW, "flex shrink-0 items-center gap-2 pr-[0.7rem]"),
+                style: { paddingLeft: TOGGLE_INSET },
+                "data-testid": "git-rail-header",
                 children: [
-                    _jsxs("button", {
-                        type: "button",
-                        className: "flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none]",
-                        style: narrow ? undefined : { pointerEvents: "none" },
-                        "aria-expanded": changesOpen,
-                        onClick: () => setChangesOpen(!changesOpen),
-                        children: [
-                            _jsx("span", {
-                                className: "text-[0.6rem] text-subtext-0",
-                                style: narrow ? undefined : { display: "none" },
-                                "aria-hidden": "true",
-                                children: changesOpen ? "▾" : "▸"
-                            }),
-                            _jsx("strong", { children: changedFiles.length ? `${changedFiles.length} changed path${changedFiles.length === 1 ? "" : "s"}` : "No changes" })
-                        ]
-                    }),
-                    _jsxs("label", {
-                        className: "inline-flex items-center gap-[0.3rem] text-[0.68rem] whitespace-nowrap text-subtext-0",
-                        children: [
-                            _jsx("input", {
-                                type: "checkbox",
-                                checked: changedFiles.length > 0 && selectedCount === changedFiles.length,
-                                onChange: (event) => selectAllPaths(event.target.checked),
-                                "aria-label": "Select all changed paths"
-                            }),
-                            "All"
-                        ]
-                    })
+                    pickerInRail && comparePicker(true),
+                    _jsx("span", { className: "flex-1" }),
+                    totalsLabel
                 ]
+            })),
+            narrow && _jsx("div", {
+                className: "flex items-center justify-between gap-[0.6rem] px-[0.7rem] py-[0.35rem]",
+                children: _jsxs("button", {
+                    type: "button",
+                    className: "flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none]",
+                    style: narrow ? undefined : { pointerEvents: "none" },
+                    "aria-expanded": changesOpen,
+                    onClick: () => setChangesOpen(!changesOpen),
+                    children: [
+                        _jsx("span", {
+                            className: "text-[0.6rem] text-subtext-0",
+                            style: narrow ? undefined : { display: "none" },
+                            "aria-hidden": "true",
+                            children: changesOpen ? "▾" : "▸"
+                        }),
+                        _jsx("strong", { children: changedFiles.length ? `${changedFiles.length} changed path${changedFiles.length === 1 ? "" : "s"}` : "No changes" })
+                    ]
+                })
             }),
             _jsxs("div", {
                 className: "flex min-h-0 flex-1 flex-col",
@@ -1067,20 +1383,35 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         role: "status",
                         children: "Reading Git status\u2026"
                     }),
-                    statusState === "error" && _jsx("div", {
+                    statusState === "error" && !notRepository && _jsx("div", {
                         className: cn(STATUS_NOTE, "text-red"),
                         role: "alert",
                         children: statusError || "Git status is unavailable."
                     }),
-                    changedFiles.length > 0 && (_jsx("div", {
-                        className: "px-[0.5rem] pb-[0.35rem]",
-                        children: _jsx("input", {
-                            className: `${TB_INPUT} w-full`,
-                            "aria-label": "Filter changed files",
-                            value: fileFilter,
-                            onChange: (event) => setFileFilter(event.target.value),
-                            placeholder: "Filter files\u2026"
-                        })
+                    changedFiles.length > 0 && (
+                    // Borderless, as the source's: Enter reveals the first match in the tree's order.
+                    _jsxs("label", {
+                        className: "mx-[0.5rem] mb-[0.35rem] flex items-center gap-[0.4rem] px-[0.2rem] py-[0.3rem] text-subtext-0",
+                        children: [
+                            _jsx(Glyph, {
+                                icon: "search",
+                                size: 13,
+                                className: "shrink-0"
+                            }),
+                            _jsx("input", {
+                                className: "min-w-0 flex-1 bg-transparent text-[0.72rem] text-fg outline-none placeholder:text-subtext-0",
+                                "aria-label": "Filter changed files",
+                                value: fileFilter,
+                                onChange: (event) => setFileFilter(event.target.value),
+                                onKeyDown: (event) => { if (event.key !== "Enter")
+                                    return; const path = firstMatch(treeShown); if (path) {
+                                    event.preventDefault();
+                                    revealFile(path);
+                                } },
+                                placeholder: "Filter files\u2026",
+                                "data-testid": "git-filter"
+                            })
+                        ]
                     })),
                     _jsxs("div", {
                         ref: treeRef,
@@ -1093,13 +1424,12 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                 rows: treeShown,
                                 active: activeFile ?? reveal?.path,
                                 selected: selectedPaths,
-                                lineCounts: lineCounts,
                                 scroller: treeRef,
                                 onScroll: treeScrolled,
                                 act: treeAct,
                                 shown: showRail
                             }),
-                            statusState !== "loading" && changedFiles.length === 0 && _jsx("div", {
+                            statusState === "ready" && changedFiles.length === 0 && _jsx("div", {
                                 className: STATUS_NOTE,
                                 children: "Working tree is clean."
                             }),
@@ -1115,6 +1445,19 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                             _jsxs("div", {
                                 className: "flex items-center gap-[0.2rem]",
                                 children: [
+                                    _jsxs("label", {
+                                        className: "mr-auto inline-flex min-w-0 items-center gap-[0.35rem] overflow-hidden text-[0.68rem] whitespace-nowrap text-subtext-0",
+                                        children: [
+                                            _jsx("input", {
+                                                type: "checkbox",
+                                                className: "shrink-0",
+                                                checked: changedFiles.length > 0 && selectedCount === changedFiles.length,
+                                                onChange: (event) => selectAllPaths(event.target.checked),
+                                                "aria-label": "Select all changed paths"
+                                            }),
+                                            selectedCount > 0 ? `${selectedCount} selected` : changedFiles.length ? `${changedFiles.length} changed path${changedFiles.length === 1 ? "" : "s"}` : "No changes"
+                                        ]
+                                    }),
                                     _jsx(IconButton, {
                                         icon: "stage",
                                         label: "Stage selected",
@@ -1134,13 +1477,6 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                         testId: "git-discard-preview",
                                         disabled: selectedCount === 0,
                                         onClick: () => requestDiscard("worktree")
-                                    }),
-                                    selectedCount > 0 && _jsxs("span", {
-                                        className: "ml-auto text-[0.68rem] text-subtext-0",
-                                        children: [
-                                            selectedCount,
-                                            " selected"
-                                        ]
                                     })
                                 ]
                             }),
@@ -1169,19 +1505,17 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             })
         ]
     }));
-    // Where this review's comments go. Narrow, it takes a row of its own under the header's buttons (DOM order: the native
-    // layout has no `order`).
+    // Where this review's notes go: in the notes bar, "Send N notes to [session]", beside Preview.
     const sessionPicker = sessions.length > 0 && (
-    /* The packet is sent to this agent session, only on an explicit Send. */
+    /* The packet is sent to this agent session, only on an explicit Send after its preview. */
     _jsxs("label", {
-        className: narrow ? `${TB_FIELD} min-w-[7rem]` : "flex shrink-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0",
-        style: narrow ? { flex: "1 1 100%" } : undefined,
+        className: "flex min-w-0 items-center gap-[0.35rem] text-[0.68rem] text-subtext-0",
         "data-testid": "git-session-picker",
-        title: "Send review comments to this agent session",
+        title: "The agent session these notes are sent to",
         children: [
             _jsx("span", {
                 className: "shrink-0",
-                children: "To"
+                children: `Send ${unresolvedCount} note${unresolvedCount === 1 ? "" : "s"} to`
             }),
             _jsx(Select, {
                 ariaLabel: "Send to agent session",
@@ -1201,25 +1535,34 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
     // width; with less the tools take a row of their own under the pickers; narrow (a drawer) they all wrap in that order.
     // The room is a width the review reads from itself, not what happens to fit, so both clients break at the same place
     // (the native diff offers one more tool, a layout choice).
-    const toolbarPickers = (_jsxs(_Fragment, { children: [_jsx("label", {
-                className: `${TB_FIELD} shrink-0`,
-                title: "Compare",
-                children: _jsx(Select, {
-                    className: TB_INPUT,
-                    testId: "git-diff-target",
-                    ariaLabel: "Compare",
-                    value: compareOpen ? "compare" : target.kind === "compare" ? (preset ?? "compare") : target.kind,
-                    onChange: chooseTarget,
-                    options: [
-                        { value: "workingTree", label: "Working tree" },
-                        { value: "staged", label: "Staged" },
-                        { value: "head", label: "HEAD" },
-                        { value: "workspaceStart", label: startSnapshot ? "Workspace start" : "Workspace start (not recorded)", disabled: !startSnapshot },
-                        { value: "lastAgentTurn", label: turnLabel, disabled: !turnBase },
-                        { value: "compare", label: "Another ref…" },
-                    ]
-                })
-            }), (!narrow || preset === "lastAgentTurn") && _jsx("label", {
+    const toolbarPickers = (_jsxs(_Fragment, { children: [!pickerInRail && comparePicker(!narrow), !narrow && !railOpen && totalsLabel, (narrow || !railOpen) && stepOrder.length > 0 && _jsxs("span", {
+                className: "shrink-0 text-[0.68rem] text-subtext-0 [font-variant-numeric:tabular-nums]",
+                "data-testid": "git-file-position",
+                title: "This file's place among the changed files",
+                children: [
+                    filePosition > 0 ? filePosition : "–",
+                    "/",
+                    stepOrder.length
+                ]
+            }), _jsxs("div", {
+                className: "flex shrink-0 items-center",
+                children: [
+                    _jsx(ArrowButton, {
+                        icon: "previous",
+                        label: "Previous file",
+                        testId: "git-file-previous",
+                        disabled: stepOrder.length === 0,
+                        onClick: () => stepTo(-1)
+                    }),
+                    _jsx(ArrowButton, {
+                        icon: "next",
+                        label: "Next file",
+                        testId: "git-file-next",
+                        disabled: stepOrder.length === 0,
+                        onClick: () => stepTo(1)
+                    })
+                ]
+            }), preset === "lastAgentTurn" && _jsx("label", {
                 className: `${TB_FIELD} shrink-0`,
                 title: "Whose last agent turn the comparison uses",
                 children: _jsx(Select, {
@@ -1235,7 +1578,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         { value: "", label: "Latest in workspace" }, ...sessions.map((session) => ({ value: session.id, label: sessionLabel(session) }))
                     ]
                 })
-            }), _jsx("label", {
+            }), (narrow || !railOpen) && _jsx("label", {
                 className: `${TB_FIELD} min-w-[8rem] flex-1`,
                 title: "File",
                 children: _jsx(Select, {
@@ -1281,63 +1624,44 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         label: "Clear base",
                         onClick: () => { setCompareBase(""); setCompareHead(""); setCompareOpen(false); setTarget({ kind: "workingTree" }); }
                     })] }))] }));
-    const toolbarTools = (_jsxs(_Fragment, { children: [diffFiles.length > 0 && _jsxs("span", {
-                className: "shrink-0 text-[0.68rem] text-subtext-0",
-                "data-testid": "git-viewed-count",
-                children: [
-                    viewedPaths.length,
-                    "/",
-                    diffFiles.length,
-                    " viewed"
+    // `auto` (until the person picks one) shows the layout the view's width gives.
+    // ponytail: guessed from the screen's own measure of the diff's column (read every 250 ms), not the width the native
+    // view draws at, so near 1000 px or mid-resize the segment can briefly name the other layout. The view reporting the
+    // layout it drew would close that.
+    const shownLayout = diffLayout === "auto" ? (columnWidth >= SPLIT_WIDTH ? "split" : "unified") : diffLayout;
+    const toolbarTools = (_jsxs(_Fragment, { children: [openablePath && _jsx(IconButton, {
+                icon: "openTab",
+                label: "Open file",
+                testId: "git-toolbar-open-file",
+                onClick: () => openFile(openablePath)
+            }), _jsx(MoreMenu, {
+                viewed: viewedPaths.length,
+                total: diffFiles.length,
+                toggles: [
+                    { label: "Untracked files", on: includeUntracked, set: setIncludeUntracked },
+                    { label: "Wrap lines", on: wrapLines, set: setWrapLines },
+                    { label: "Ignore whitespace", on: ignoreWhitespace, set: setIgnoreWhitespace },
                 ]
             }), _jsxs("div", {
-                className: "flex shrink-0 items-center gap-[0.15rem]",
-                "data-testid": "git-tools",
+                className: "flex shrink-0 items-center gap-3",
                 children: [
-                    _jsx(IconButton, {
-                        icon: "untracked",
-                        label: "Untracked files",
-                        pressed: includeUntracked,
-                        onClick: () => setIncludeUntracked(!includeUntracked)
+                    _jsx(Segmented, {
+                        label: "Unchanged lines",
+                        testId: "git-context-lines",
+                        value: showAllLines ? "all" : "changed",
+                        onChange: (value) => setContextLines(value === "all" ? ALL_LINES : HIDE_CONTEXT),
+                        options: [
+                            { value: "changed", icon: "changedLines", label: "Hide unchanged lines" }, { value: "all", icon: "allLines", label: "Show all lines" }
+                        ]
                     }),
-                    _jsx(IconButton, {
-                        icon: "wrap",
-                        label: "Wrap lines",
-                        pressed: wrapLines,
-                        onClick: () => setWrapLines(!wrapLines)
-                    }),
-                    _jsx(IconButton, {
-                        icon: "whitespace",
-                        label: "Ignore whitespace",
-                        pressed: ignoreWhitespace,
-                        onClick: () => setIgnoreWhitespace(!ignoreWhitespace)
-                    }),
-                    canChooseLayout && !narrow && _jsx("label", {
-                        className: TB_FIELD,
-                        title: "Diff layout",
-                        children: _jsx(Select, {
-                            className: `${TB_INPUT} w-[5.2rem]`,
-                            testId: "git-diff-layout",
-                            ariaLabel: "Diff layout",
-                            value: diffLayout,
-                            onChange: (value) => setDiffLayout(value),
-                            options: [
-                                { value: "auto", label: "Auto" }, { value: "unified", label: "Unified" }, { value: "split", label: "Split" }
-                            ]
-                        })
-                    }),
-                    _jsx("label", {
-                        className: TB_FIELD,
-                        title: "Context lines",
-                        children: _jsx(Select, {
-                            className: `${TB_INPUT} w-[3.6rem]`,
-                            ariaLabel: "Context",
-                            value: String(contextLines),
-                            onChange: (value) => setContextLines(Number(value)),
-                            options: [
-                                { value: "0", label: "±0" }, { value: "3", label: "±3" }, { value: "8", label: "±8" }
-                            ]
-                        })
+                    canChooseLayout && !narrow && _jsx(Segmented, {
+                        label: "Diff layout",
+                        testId: "git-diff-layout",
+                        value: shownLayout,
+                        onChange: setDiffLayout,
+                        options: [
+                            { value: "unified", icon: "unified", label: "Unified" }, { value: "split", icon: "split", label: "Split" }
+                        ]
                     })
                 ]
             })] }));
@@ -1349,15 +1673,16 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
             toolbarTools
         ]
     })) : (_jsxs("div", {
-        className: `flex shrink-0 gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.4rem] ${roomy ? "items-center" : "flex-col items-stretch"}`,
+        className: cn(HEAD_ROW, "flex shrink-0 flex-wrap items-center gap-x-[0.4rem] gap-y-[0.3rem] px-[0.7rem] py-[0.55rem] [border-bottom:1px_solid_var(--git-border)]"),
+        style: railOpen ? undefined : { paddingLeft: TOGGLE_INSET },
         "data-testid": "git-toolbar",
         children: [
             _jsx("div", {
-                className: `flex min-w-0 items-center gap-x-[0.4rem] gap-y-[0.3rem] ${compareOpen ? "flex-wrap" : ""} ${roomy ? "flex-1" : ""}`,
+                className: `flex min-w-0 flex-1 items-center gap-x-[0.4rem] gap-y-[0.3rem] ${compareOpen ? "flex-wrap" : ""}`,
                 children: toolbarPickers
             }),
             _jsx("div", {
-                className: `flex shrink-0 items-center gap-[0.4rem] `,
+                className: "ml-auto flex shrink-0 items-center gap-[0.4rem]",
                 children: toolbarTools
             })
         ]
@@ -1373,59 +1698,22 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                 "data-testid": "git-header",
                 title: headerTitle(workspaceName, sessions.find((session) => session.id === selectedSessionId)),
                 children: [
-                    _jsxs("div", {
+                    _jsx("div", {
                         className: "flex min-w-[7rem] flex-1 items-center gap-2 overflow-hidden",
                         "data-testid": "git-branch",
-                        title: status?.upstream ? `tracks ${status.upstream}` : status ? "No upstream configured" : undefined,
-                        children: [
-                            _jsx("strong", {
-                                className: "min-w-0 overflow-hidden text-[0.8rem] text-ellipsis whitespace-nowrap",
-                                children: status ? status.branch || "Detached HEAD" : workspaceName || "Changes"
-                            }),
-                            status && _jsx("span", {
-                                className: "shrink-0 text-yellow [font-family:var(--font-mono)] text-[0.66rem]",
-                                children: shortHash(status.head)
-                            }),
-                            (status?.ahead ?? 0) > 0 && _jsxs("span", {
-                                className: "shrink-0 text-[0.68rem] text-green",
-                                title: `${status?.ahead} ahead`,
-                                children: [
-                                    "\u2191",
-                                    status?.ahead
-                                ]
-                            }),
-                            (status?.behind ?? 0) > 0 && _jsxs("span", {
-                                className: "shrink-0 text-[0.68rem] text-yellow",
-                                title: `${status?.behind} behind`,
-                                children: [
-                                    "\u2193",
-                                    status?.behind
-                                ]
-                            })
-                        ]
+                        title: status ? branchTitle(status) : undefined,
+                        children: _jsx("strong", {
+                            className: "min-w-0 overflow-hidden text-[0.8rem] text-ellipsis whitespace-nowrap",
+                            children: status ? status.branch || "Detached HEAD" : workspaceName || "Changes"
+                        })
                     }),
-                    !narrow && sessionPicker,
-                    _jsx("span", {
-                        className: cn(CONNECTION, statusState === "ready" ? CONNECTION_READY : statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE),
+                    (statusState === "loading" || statusState === "error") && _jsx("span", {
+                        className: cn(CONNECTION, statusState === "error" ? CONNECTION_ERROR : CONNECTION_IDLE),
                         role: "status",
                         "data-testid": "git-status-pill",
-                        children: statusState === "loading" ? "Updating…" : statusState === "error" ? "Status unavailable" : status?.dirty ? "Dirty" : "Clean"
+                        children: statusState === "loading" ? "Updating…" : "Status unavailable"
                     }),
-                    narrow
-                        ? _jsx(IconButton, {
-                            icon: "files",
-                            label: showRail ? "Show diff" : "Show files",
-                            testId: "git-rail-toggle",
-                            pressed: showRail,
-                            onClick: () => setNarrowView(showRail ? "diff" : "files")
-                        })
-                        : _jsx(IconButton, {
-                            icon: "files",
-                            label: railOpen ? "Hide files" : "Show files",
-                            testId: "git-rail-toggle",
-                            pressed: railOpen,
-                            onClick: () => setRailOpen(!railOpen)
-                        }),
+                    narrow && railToggle,
                     onOpenAsTab && _jsx(IconButton, {
                         icon: "openTab",
                         label: "Open as tab",
@@ -1437,15 +1725,18 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                         label: "Refresh",
                         testId: "git-refresh",
                         onClick: () => { actions.refreshStatus(); actions.listComments(); }
-                    }),
-                    narrow && sessionPicker
+                    })
                 ]
             }),
             _jsxs("div", {
                 className: "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
                 style: narrow ? { flexDirection: "column" } : undefined,
                 children: [
-                    narrow && rail,
+                    !narrow && _jsx("div", {
+                        className: cn(HEAD_ROW, "absolute top-0 left-0 z-[2] flex items-center pl-2"),
+                        children: railToggle
+                    }),
+                    rail,
                     showDiff && _jsxs("div", {
                         className: "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
                         children: [
@@ -1478,12 +1769,31 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                     "data-testid": "git-diff",
                                     children: _jsx(EmptyDiffState, {
                                         state: diffState,
-                                        error: diffError
+                                        error: diffError,
+                                        notRepository: notRepository,
+                                        onRetry: retry
                                     })
                                 })) : (_jsxs(_Fragment, { children: [diff?.truncated && _jsx("div", {
                                             className: `${BANNER_WARNING} shrink-0`,
                                             role: "status",
                                             children: "This diff is truncated. Narrow the path or comparison before commenting."
+                                        }), diffState === "error" && _jsxs("div", {
+                                            className: cn(BANNER_WARNING, "flex shrink-0 items-center gap-2"),
+                                            role: "alert",
+                                            "data-testid": "git-diff-error",
+                                            children: [
+                                                _jsx("span", {
+                                                    className: "min-w-0 flex-1",
+                                                    children: diffError || "The changes could not be read."
+                                                }),
+                                                _jsx("button", {
+                                                    type: "button",
+                                                    className: BTN_DEFAULT,
+                                                    onClick: retry,
+                                                    "data-testid": "git-retry",
+                                                    children: "Retry"
+                                                })
+                                            ]
                                         }), _jsx(DiffView, {
                                             workspaceId: workspaceId,
                                             path: selectedFile,
@@ -1511,6 +1821,11 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                                 askAboutDiff(file, selection); } : undefined,
                                             onAskAgent: onAskAgent ? (path) => { const file = diffFiles.find((candidate) => filePath(candidate) === path); if (file)
                                                 askAboutDiff(file); } : undefined,
+                                            // ponytail: a gap's press shows every line of every file, not that one gap; per-file context in the Git
+                                            // store would let one gap open alone.
+                                            onShowAllLines: showAllLines ? undefined : () => setContextLines(ALL_LINES),
+                                            onTopFile: setTopFile,
+                                            onOpenFile: openFile,
                                             onEditComment: beginEdit,
                                             onEditBody: setEditingBody,
                                             onSaveEdit: saveEdit,
@@ -1519,38 +1834,45 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                             onDelete: (comment) => actions.deleteComment(comment.id, comment.version)
                                         })] }))
                             }),
-                            _jsxs("section", {
+                            hasNotes && _jsxs("section", {
                                 className: cn("shrink-0 [border-top:1px_solid_var(--git-border)]", notesShown && "max-h-[40%] overflow-y-auto"),
                                 "data-testid": "git-review-panel",
                                 children: [
                                     _jsxs("div", {
-                                        className: "flex items-center justify-between gap-[0.6rem] px-[0.7rem] py-[0.35rem]",
+                                        className: "flex flex-wrap items-center justify-between gap-x-[0.6rem] gap-y-[0.3rem] px-[0.7rem] py-[0.35rem]",
                                         children: [
                                             _jsxs("button", {
                                                 type: "button",
-                                                className: "flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none] disabled:cursor-default",
-                                                "aria-expanded": hasNotes ? notesShown : undefined,
-                                                disabled: !hasNotes,
+                                                className: "flex min-w-0 items-center gap-[0.35rem] text-left text-fg [background:none]",
+                                                "aria-expanded": notesShown,
+                                                "data-testid": "git-notes-fold",
                                                 onClick: () => setNotesOpen(!notesOpen),
                                                 children: [
-                                                    hasNotes && _jsx("span", {
+                                                    _jsx("span", {
                                                         className: "text-[0.6rem] text-subtext-0",
                                                         "aria-hidden": "true",
                                                         children: notesShown ? "▾" : "▸"
                                                     }),
                                                     _jsx("strong", {
-                                                        title: "Comments stay attached to their path and core-derived anchor. Stale or orphaned anchors require an explicit correction before sending.",
-                                                        children: unresolvedCount ? `${unresolvedCount} unresolved note${unresolvedCount === 1 ? "" : "s"}` : "No unresolved notes"
+                                                        title: "Notes stay attached to their path and core-derived anchor. Stale or orphaned anchors require an explicit correction before sending.",
+                                                        children: "Notes"
                                                     })
                                                 ]
                                             }),
-                                            _jsx("button", {
-                                                type: "button",
-                                                className: BTN_DEFAULT,
-                                                disabled: !unresolvedCount || batchBusy,
-                                                onClick: requestBatchPreview,
-                                                "data-testid": "git-review-preview",
-                                                children: batchBusy ? "Preparing…" : "Preview packet"
+                                            unresolvedCount > 0 && _jsxs("div", {
+                                                className: "ml-auto flex min-w-0 items-center gap-[0.6rem]",
+                                                children: [
+                                                    sessionPicker,
+                                                    _jsx("button", {
+                                                        type: "button",
+                                                        className: BTN_DEFAULT,
+                                                        disabled: batchBusy,
+                                                        title: "See exactly what will be sent before sending it",
+                                                        onClick: requestBatchPreview,
+                                                        "data-testid": "git-review-preview",
+                                                        children: batchBusy ? "Preparing…" : sessions.length > 0 ? "Preview" : `Preview ${unresolvedCount} note${unresolvedCount === 1 ? "" : "s"}`
+                                                    })
+                                                ]
                                             })
                                         ]
                                     }),
@@ -1623,7 +1945,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                                                 onClick: sendBatch,
                                                                 disabled: batchSending,
                                                                 "data-testid": "git-review-send",
-                                                                children: batchSending ? "Sending…" : targetSession ? `Send to ${targetSession.title}` : "Send one packet"
+                                                                children: batchSending ? "Sending…" : `Send ${batchPreview.comments.length} note${batchPreview.comments.length === 1 ? "" : "s"}${targetSession ? ` to ${sessionLabel(targetSession)}` : ""}`
                                                             }),
                                                             _jsx("button", {
                                                                 type: "button",
@@ -1650,8 +1972,7 @@ export function WorkspaceGitReview({ workspaceId, workspaceName, startSnapshot, 
                                 ]
                             })
                         ]
-                    }),
-                    !narrow && rail
+                    })
                 ]
             }),
             (localActionError || actionError) && _jsxs("div", {

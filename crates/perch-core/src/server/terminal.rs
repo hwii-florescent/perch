@@ -12,11 +12,13 @@
 //! the agent-lifecycle background task — and are reached via `super::`.
 
 use super::*;
+use crate::agent_fleet::{ClientIdentity, ClientKind};
+use crate::protocol::WorktreeSetupOutcome;
 use agents::lifecycle_control_key;
 
 /// Why a bot's lead is not started from its terminal.
 pub(super) const BOT_LEAD_STARTS_IN_SETTINGS: &str =
-    "This is a bot's session: start it with Start in Settings > Bots, which gives it its memory first.";
+    "This is a bot's session. Start it with Start in Settings > Bots, or in its menu in the sidebar where that has one, so its agent gets its memory first.";
 
 /// Resolve the durable session and provider identity before touching a PTY.
 /// Serialize first allocation across connections; a live process always keeps
@@ -30,14 +32,9 @@ fn open_agent_terminal(
     view_id: &str,
     cols: u16,
     rows: u16,
-    run_launch: Option<&[String]>,
     expected_incarnation: Option<&str>,
 ) -> anyhow::Result<()> {
     let _operation = state.app.agent_operation_lock.lock().unwrap();
-    anyhow::ensure!(
-        run_launch.is_none() || expected_incarnation.is_none(),
-        "Run requires a new terminal"
-    );
     anyhow::ensure!(
         request_id == view_id && !view_id.is_empty() && view_id.len() <= 128,
         "invalid terminal view identity"
@@ -128,13 +125,6 @@ fn open_agent_terminal(
             );
         }
         let mut extra = Vec::new();
-        if let Some(launch) = run_launch {
-            anyhow::ensure!(
-                provider_id == crate::agent_fleet::TERMINAL_PROVIDER && live.is_none(),
-                "Run requires a new terminal"
-            );
-            extra.extend_from_slice(launch);
-        }
         let mut resume = true;
         let mut provider_session_id = live
             .as_ref()
@@ -216,16 +206,9 @@ fn open_agent_terminal(
         state.app.db.set_cli_provider(session_id, provider_id)?;
         // A terminal tab is named "Terminal", not after its first command.
         if provider_id == crate::agent_fleet::TERMINAL_PROVIDER
-            && (run_launch.is_some() || row.cli_provider_id.as_deref() != Some(provider_id))
+            && row.cli_provider_id.as_deref() != Some(provider_id)
         {
-            let title = run_launch.map(|launch| {
-                let program = crate::agent_runtime::run_launch_program(launch).join(" ");
-                format!("Run: {}", program.chars().take(60).collect::<String>())
-            });
-            state
-                .app
-                .db
-                .set_cli_title(session_id, title.as_deref().unwrap_or("Terminal"))?;
+            state.app.db.set_cli_title(session_id, "Terminal")?;
         }
         persist_agent_runtime(&state.app, &key)?;
         (registration, row.cwd, extra, resume, bot_lead)
@@ -998,9 +981,9 @@ pub(super) fn handle_workspace_run_ask(
 
 /// `workspace.run`: the person confirmed the Run this connection asked as `request_id`. It runs
 /// that approval once (taken first, so a refusal below still uses it up), only with the program
-/// asked and in the very folder confirmed; the launch checks the folder again where the program
-/// starts (`agent_runtime::run_launch`). Confirmed Run has its own correlated, durably one-shot
-/// admission. It does not use the uncorrelated session.create UI path or write to an existing PTY.
+/// asked and in the very folder confirmed, through [`start_owned_run`]. Confirmed Run has its own
+/// correlated, durably one-shot admission. It does not use the uncorrelated session.create UI path or
+/// write to an existing PTY.
 pub(super) fn handle_workspace_run(
     state: &Arc<ConnState>,
     request_id: String,
@@ -1010,7 +993,7 @@ pub(super) fn handle_workspace_run(
 ) {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let result = (|| -> anyhow::Result<()> {
+        let asked = (|| -> anyhow::Result<(RunApproval, RunProgram)> {
             anyhow::ensure!(
                 Uuid::parse_str(&request_id).is_ok(),
                 "Run requires a UUID request id"
@@ -1021,91 +1004,392 @@ pub(super) fn handle_workspace_run(
                 )
             })?;
             let program = RunProgram::from_wire(Some(command), argv)?;
-            let session_id = format!("{}{request_id}", super::session::RUN_SESSION_PREFIX);
-            let cwd = {
-                let _foundation = state.app.foundation_lock.lock().unwrap();
-                let workspace = state.app.db.resolve_workspace(&workspace_id)?;
-                anyhow::ensure!(
-                    workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
-                    "Run in an owned terminal is not supported on remote hosts yet"
-                );
-                anyhow::ensure!(
-                    super::workspace::in_listed_project(&state.app, &workspace),
-                    "That folder is a bot's home, not a Project"
-                );
-                check_run_approval(
-                    &approval,
-                    &workspace_id,
-                    &program,
-                    &RunFolder::of(&workspace.path)?,
-                )?;
-                anyhow::ensure!(state.app.db.claim_workspace_run(&request_id)?, "This Run request was already admitted. Check its terminal; it will not be run again.");
-                let cwd = approval.folder.path.clone();
-                state
-                    .app
-                    .db
-                    .create_session_in_workspace(&session_id, &workspace, &cwd)?;
-                cwd
-            };
-            // Even if opening fails, keep the session discoverable; never delete
-            // bookkeeping or silently retry after an uncertain start.
-            state
-                .app
-                .db
-                .set_cli_provider(&session_id, crate::agent_fleet::TERMINAL_PROVIDER)?;
-            state.app.db.mark_cli_activity(&session_id)?;
-            session::insert_runtime(&state, &session_id, &cwd);
-            notify_session_updated(&state.app, &session_id);
-            let launch = crate::agent_runtime::run_launch(
-                &approval.folder.path,
-                approval.folder.dev,
-                approval.folder.ino,
-                &approval.program,
-            );
-            let opened = open_agent_terminal(
-                &state,
-                &request_id,
-                &session_id,
-                crate::agent_fleet::TERMINAL_PROVIDER,
-                &request_id,
-                80,
-                24,
-                Some(&launch),
-                None,
-            );
-            // Creation is not a permanent viewer. The new tab attaches through
-            // the normal provider view API; release only detaches, never stops.
-            release_agent_terminal(
-                &state,
-                &session_id,
-                crate::agent_fleet::TERMINAL_PROVIDER,
-                &request_id,
-            );
-            opened?;
-            if let Some(session) = session::local_sessions_snapshot(&state.app)
-                .into_iter()
-                .find(|row| row.id == session_id)
-            {
-                let _ = state.out_tx.send(ServerMessage::SessionUpdated { session });
-            }
-            let _ = state.out_tx.send(ServerMessage::WorkspaceRunStarted {
-                request_id: request_id.clone(),
-                session_id,
-            });
-            Ok(())
+            Ok((approval, program))
         })();
-        if let Err(error) = result {
-            fail(
-                &state.out_tx,
-                request_id,
-                "workspace_run_failed",
-                format!(
-                    "{error}. No automatic retry; check the workspace's terminals before running again."
-                ),
-                false,
-            );
+        let (approval, program) = match asked {
+            Ok(asked) => asked,
+            Err(error) => return run_failed(&state, request_id, error),
+        };
+        let started = start_owned_run(&state.app, &request_id, &workspace_id, |workspace| {
+            check_run_approval(
+                &approval,
+                &workspace_id,
+                &program,
+                &RunFolder::of(&workspace.path)?,
+            )?;
+            Ok((approval.folder.clone(), approval.program.clone()))
+        });
+        match started {
+            Ok(session_id) => {
+                session::insert_runtime(&state, &session_id, &approval.folder.path);
+                if let Some(session) = session::local_sessions_snapshot(&state.app)
+                    .into_iter()
+                    .find(|row| row.id == session_id)
+                {
+                    let _ = state.out_tx.send(ServerMessage::SessionUpdated { session });
+                }
+                let _ = state.out_tx.send(ServerMessage::WorkspaceRunStarted {
+                    request_id: request_id.clone(),
+                    session_id,
+                });
+            }
+            Err(RunStartError::Refused(error)) => run_failed(&state, request_id, error),
+            Err(RunStartError::Unknown(session_id, error)) => {
+                session::insert_runtime(&state, &session_id, &approval.folder.path);
+                run_failed(&state, request_id, error);
+            }
         }
     });
+}
+
+fn run_failed(state: &Arc<ConnState>, request_id: String, error: anyhow::Error) {
+    fail(
+        &state.out_tx,
+        request_id,
+        "workspace_run_failed",
+        format!(
+            "{error}. No automatic retry; check the workspace's terminals before running again."
+        ),
+        false,
+    );
+}
+
+/// Why a Run in a new owned terminal did not start: refused before its admission (nothing ran), or
+/// admitted and its start not confirmed (the kept session `run-<request id>`): unknown, never retried.
+pub(super) enum RunStartError {
+    Refused(anyhow::Error),
+    Unknown(String, anyhow::Error),
+}
+
+/// A Run admitted to start: its session, the workspace that session is in, the folder and the launch.
+pub(super) struct AdmittedRun<'a> {
+    pub session_id: &'a str,
+    pub workspace_id: &'a str,
+    pub cwd: &'a str,
+    pub launch: &'a [String],
+}
+
+/// Start a Run in a new owned terminal: the one start of `workspace.run` and of a new checkout's setup
+/// command ([`start_worktree_setup_with`]). In workspace `workspace_id` (on this computer, in a listed
+/// Project) `admit` checks the Run and names its folder and program, under the foundation lock. Then
+/// `request_id` is admitted durably once (`claim_workspace_run`), the session `run-<request id>` is kept
+/// in the workspace with the folder as its cwd, and the program starts in a new terminal nobody views
+/// yet; a tab attaches to it through the provider view API. The launch checks the folder again where the
+/// program starts (`agent_runtime::run_launch`). After the admission a failed start keeps the session and
+/// its bookkeeping and is reported as unknown; nothing retries it.
+pub(super) fn start_owned_run(
+    app: &AppState,
+    request_id: &str,
+    workspace_id: &str,
+    admit: impl FnOnce(&crate::db::WorkspaceRow) -> anyhow::Result<(RunFolder, RunProgram)>,
+) -> Result<String, RunStartError> {
+    start_owned_run_with(app, request_id, workspace_id, admit, open_run_terminal)
+}
+
+/// [`start_owned_run`] with the terminal's start given: a test admits and records a Run and starts nothing.
+pub(super) fn start_owned_run_with(
+    app: &AppState,
+    request_id: &str,
+    workspace_id: &str,
+    admit: impl FnOnce(&crate::db::WorkspaceRow) -> anyhow::Result<(RunFolder, RunProgram)>,
+    open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
+) -> Result<String, RunStartError> {
+    let run =
+        admit_owned_run(app, request_id, workspace_id, admit).map_err(RunStartError::Refused)?;
+    open_owned_run(app, run, open)
+}
+
+/// A Run admitted durably once ([`admit_owned_run`]) and not started yet ([`open_owned_run`]).
+pub(super) struct OwnedRun {
+    session_id: String,
+    workspace_id: String,
+    folder: RunFolder,
+    program: RunProgram,
+}
+
+/// The admission of [`start_owned_run`]: the checks, `admit` and the one durable claim of `request_id`, all under
+/// one hold of the foundation lock, and the session kept in the workspace. Nothing has started yet.
+pub(super) fn admit_owned_run(
+    app: &AppState,
+    request_id: &str,
+    workspace_id: &str,
+    admit: impl FnOnce(&crate::db::WorkspaceRow) -> anyhow::Result<(RunFolder, RunProgram)>,
+) -> anyhow::Result<OwnedRun> {
+    let session_id = format!("{}{request_id}", super::session::RUN_SESSION_PREFIX);
+    let _foundation = app.foundation_lock.lock().unwrap();
+    let workspace = app.db.resolve_workspace(workspace_id)?;
+    anyhow::ensure!(
+        workspace.host_id == "local" && !workspace_id.starts_with("remote:"),
+        "Run in an owned terminal is not supported on remote hosts yet"
+    );
+    anyhow::ensure!(
+        super::workspace::in_listed_project(app, &workspace),
+        "That folder is a bot's home, not a Project"
+    );
+    let (folder, program) = admit(&workspace)?;
+    anyhow::ensure!(
+        app.db.claim_workspace_run(request_id)?,
+        "This Run request was already admitted. Check its terminal; it will not be run again."
+    );
+    app.db
+        .create_session_in_workspace(&session_id, &workspace, &folder.path)?;
+    Ok(OwnedRun {
+        session_id,
+        workspace_id: workspace.id,
+        folder,
+        program,
+    })
+}
+
+/// The start of an admitted Run in its new terminal. A failed start keeps the session and its bookkeeping and is
+/// unknown; nothing retries it.
+pub(super) fn open_owned_run(
+    app: &AppState,
+    run: OwnedRun,
+    open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
+) -> Result<String, RunStartError> {
+    let OwnedRun {
+        session_id,
+        workspace_id,
+        folder,
+        program,
+    } = run;
+    // Even if opening fails, keep the session discoverable; never delete
+    // bookkeeping or silently retry after an uncertain start.
+    (|| {
+        app.db
+            .set_cli_provider(&session_id, crate::agent_fleet::TERMINAL_PROVIDER)?;
+        app.db.mark_cli_activity(&session_id)?;
+        notify_session_updated(app, &session_id);
+        let launch =
+            crate::agent_runtime::run_launch(&folder.path, folder.dev, folder.ino, &program);
+        open(
+            app,
+            &AdmittedRun {
+                session_id: &session_id,
+                workspace_id: &workspace_id,
+                cwd: &folder.path,
+                launch: &launch,
+            },
+        )
+    })()
+    .map_err(|error| RunStartError::Unknown(session_id.clone(), error))?;
+    Ok(session_id)
+}
+
+/// A Run's program in a new terminal with nobody viewing it yet, as a sub-session's agent starts
+/// (`sub_sessions::launch_agent`): registered, named "Run: <program>", launched and let go.
+pub(super) fn open_run_terminal(app: &AppState, run: &AdmittedRun) -> anyhow::Result<()> {
+    let _operation = app.agent_operation_lock.lock().unwrap();
+    let provider = crate::agent_fleet::TERMINAL_PROVIDER;
+    let key = AgentKey::new(run.workspace_id, run.session_id, provider)?;
+    anyhow::ensure!(
+        app.agent_runtime.runtime(&key).is_none()
+            && !crate::daemon::session_alive(&crate::agent_runtime::terminal_key(&key)),
+        "Run requires a new terminal"
+    );
+    let manifest = app
+        .agent_runtime
+        .providers()
+        .get(provider)
+        .ok_or_else(|| anyhow::anyhow!("unknown provider {provider}"))?;
+    let registration = crate::agent_fleet::AgentRegistration {
+        key: key.clone(),
+        provider_id: provider.to_string(),
+        provider_session_id: None,
+        resumable: manifest.supports_capability(
+            AgentMode::Cli,
+            crate::agent_fleet::ProviderCapability::Resume,
+        ),
+        now_ms: now_millis(),
+    };
+    {
+        let _guard = app.foundation_lock.lock().unwrap();
+        app.agent_runtime
+            .lifecycle()
+            .register(registration.clone())?;
+        let program = crate::agent_runtime::run_launch_program(run.launch).join(" ");
+        app.db.set_cli_title(
+            run.session_id,
+            &format!("Run: {}", program.chars().take(60).collect::<String>()),
+        )?;
+        persist_agent_runtime(app, &key)?;
+    }
+    let client = ClientIdentity::new("run-launcher", "perch-core", ClientKind::Service)?;
+    let on_data: crate::terminal::TerminalDataListener = Arc::new(|_, _| {});
+    let on_exit: crate::terminal::TerminalExitListener = Arc::new(|_, _| {});
+    app.agent_runtime.attach_cli_with_ready(
+        registration,
+        run.cwd,
+        client.clone(),
+        80,
+        24,
+        run.launch,
+        true,
+        on_data,
+        on_exit,
+        |_, _| {},
+    )?;
+    // Creation is not a viewer: the new tab attaches through the provider view API.
+    let _ = app.agent_runtime.detach(&key, &client);
+    app.cli_active_sessions
+        .lock()
+        .unwrap()
+        .insert(run.session_id.to_string());
+    notify_session_updated(app, run.session_id);
+    if let Err(error) = persist_agent_runtime(app, &key) {
+        tracing::warn!(%error, "could not checkpoint a started Run; periodic checkpoint will retry");
+    }
+    Ok(())
+}
+
+/// Who a new checkout's setup command runs for: a person whose create form showed this command and this folder,
+/// or an agent (`perch spawn --worktree`).
+pub(super) enum SetupApproval {
+    Person { command: String, folder: String },
+    Agent,
+}
+
+/// A new checkout's setup command, admitted once ([`admit_worktree_setup`]) and not started yet.
+pub(super) struct AdmittedSetup {
+    run: OwnedRun,
+    command: String,
+}
+
+impl AdmittedSetup {
+    pub(super) fn command(&self) -> &str {
+        &self.command
+    }
+}
+
+fn setup_outcome(
+    state: &str,
+    session_id: Option<String>,
+    reason: Option<String>,
+) -> WorktreeSetupOutcome {
+    WorktreeSetupOutcome {
+        state: state.into(),
+        session_id,
+        reason,
+    }
+}
+
+/// Run the Project's setup command (`project.setup`) once in the new checkout `folder`, in a new Run
+/// terminal of workspace `workspace_id`: the checkout's own, or for an agent's checkout the Workspace its
+/// session is in. Skipped, and nothing runs, when the Project has no setup command, when it is not the
+/// command or the checkout is not the folder the person's form showed, when an agent made the checkout and
+/// the Project runs setup only for a person's, or when Run refuses (another computer's workspace, a folder
+/// gone). An admitted start that is not confirmed is unknown and never retried. Whatever comes of it, the
+/// checkout stays created. Also returns the command it started, when it started one. Blocking: `open` talks
+/// to perchd; a test gives one that records the start.
+pub(super) fn start_worktree_setup_with(
+    app: &AppState,
+    workspace_id: &str,
+    folder: &str,
+    approval: SetupApproval,
+    open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
+) -> (WorktreeSetupOutcome, Option<String>) {
+    match admit_worktree_setup(app, workspace_id, folder, approval) {
+        Ok(setup) => open_worktree_setup(app, setup, open),
+        Err(outcome) => (outcome, None),
+    }
+}
+
+/// The admission of [`start_worktree_setup_with`], quick and without perchd: the Project's setting is read, checked
+/// and claimed under one hold of the foundation lock, so a save that lands first is the one it sees. `Err` is
+/// the outcome when nothing is to start.
+pub(super) fn admit_worktree_setup(
+    app: &AppState,
+    workspace_id: &str,
+    folder: &str,
+    approval: SetupApproval,
+) -> Result<AdmittedSetup, WorktreeSetupOutcome> {
+    let skipped = |reason: String| setup_outcome("skipped", None, Some(reason));
+    let checkout =
+        RunFolder::of(folder).map_err(|error| skipped(format!("{error}. Nothing ran.")))?;
+    // The checkout names its one admission: a retried create (a lost reply, a restart, a retried spawn) reuses
+    // its checkout and finds that admission, so setup never runs twice there.
+    // ponytail: a filesystem that reuses directory numbers can give a checkout remade at the same path an old
+    // admission's id, and setup is then refused as already started (never run twice). Upgrade: a setup
+    // generation kept with the workspace.
+    let request_id = format!("setup-{workspace_id}-{}-{}", checkout.dev, checkout.ino);
+    let mut command = String::new();
+    let admit = |workspace: &crate::db::WorkspaceRow| {
+        let setup = app
+            .db
+            .get_project(&workspace.project_id)?
+            .and_then(|project| project.worktree_setup())
+            .ok_or_else(|| anyhow::anyhow!("This Project has no setup command"))?;
+        match &approval {
+            SetupApproval::Person { command: shown, .. } if *shown != setup.command => {
+                anyhow::bail!("The setup command changed after the form opened")
+            }
+            SetupApproval::Person { folder: shown, .. }
+                if std::fs::canonicalize(crate::worktree::expand_tilde(shown))
+                    .ok()
+                    .as_deref()
+                    != Some(std::path::Path::new(&checkout.path)) =>
+            {
+                anyhow::bail!(
+                    "The checkout is in {}, not in {shown} as the form showed",
+                    checkout.path
+                )
+            }
+            SetupApproval::Agent if !setup.for_agents => {
+                anyhow::bail!(
+                    "This Project runs its setup command only for worktrees a person creates"
+                )
+            }
+            _ => {}
+        }
+        let program = RunProgram::from_wire(Some(setup.command.clone()), None)?;
+        command = setup.command;
+        Ok((checkout.clone(), program))
+    };
+    match admit_owned_run(app, &request_id, workspace_id, admit) {
+        Ok(run) => Ok(AdmittedSetup { run, command }),
+        Err(error) => {
+            let session_id = format!("{}{request_id}", super::session::RUN_SESSION_PREFIX);
+            if app.db.get_session(&session_id).ok().flatten().is_some() {
+                return Err(setup_outcome(
+                    "unknown",
+                    Some(session_id),
+                    Some(
+                        "Setup was already started once for this checkout, so it will not run again. Check its terminal."
+                            .into(),
+                    ),
+                ));
+            }
+            Err(skipped(format!("{error}. Nothing ran.")))
+        }
+    }
+}
+
+/// Start an admitted setup command in its new terminal (blocking: it talks to perchd). Also returns the command
+/// when it started.
+pub(super) fn open_worktree_setup(
+    app: &AppState,
+    setup: AdmittedSetup,
+    open: impl FnOnce(&AppState, &AdmittedRun) -> anyhow::Result<()>,
+) -> (WorktreeSetupOutcome, Option<String>) {
+    let AdmittedSetup { run, command } = setup;
+    match open_owned_run(app, run, open) {
+        Ok(session_id) => (setup_outcome("started", Some(session_id), None), Some(command)),
+        Err(RunStartError::Unknown(session_id, error)) => (
+            setup_outcome(
+                "unknown",
+                Some(session_id),
+                Some(format!(
+                    "{error}. Whether setup started is unknown; it will not run again. Check its terminal."
+                )),
+            ),
+            None,
+        ),
+        Err(RunStartError::Refused(error)) => (
+            setup_outcome("skipped", None, Some(format!("{error}. Nothing ran."))),
+            None,
+        ),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1133,7 +1417,6 @@ pub(super) fn handle_agent_terminal_open(
             &view_id,
             cols,
             rows,
-            None,
             expected_incarnation.as_deref(),
         ) {
             let code = error_code(&error, "agent_terminal_open_failed");

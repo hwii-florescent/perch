@@ -29,7 +29,7 @@ use perch_core::protocol::ServerMessage;
 use perch_native::mods::perch::{Perch, SidebarSettings};
 use perch_native::mods::theme;
 use perch_native::mods::ModHost;
-use perch_native::sidebar::State;
+use perch_native::sidebar::{Request, State};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -215,6 +215,15 @@ pub fn state_from(data: &Value) -> State {
     if data["settings"].is_object() {
         state.apply(&message(
             json!({ "type": "settings.current", "settings": data["settings"] }),
+        ));
+    }
+    // `savedBots` is the desktop app's list of its bots, answered by a core that has the capability (the web client has
+    // none, so a fixture without it is the web's). Only an empty list is supported: the sessions of bots are the rows.
+    if let Some(saved) = data["savedBots"].as_array() {
+        assert!(saved.is_empty(), "a fixture's savedBots is empty or absent");
+        state.asked(&Request::Bots, "fixture");
+        state.apply(&message(
+            json!({ "type": "bots.state", "requestId": "fixture", "bots": [] }),
         ));
     }
     let projects = data["workspaceProjects"]
@@ -459,6 +468,98 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// Screens whose Tab order the gate compares (`compare.mjs` `KEYBOARD_SCREENS`), in the light theme.
+pub const TAB_SCREENS: [&str; 7] = [
+    "sidebar",
+    "settings",
+    "dialog",
+    "confirm",
+    "tabs",
+    "pane-header",
+    "status",
+];
+
+/// Whether a capture of `screen` in `theme` also walks the screen's Tab order.
+pub fn walks_tab_order(screen: &str, theme: Theme) -> bool {
+    theme == Theme::Light && TAB_SCREENS.contains(&screen)
+}
+
+/// Frames and timer turns for the screen's copy to answer a key or a request (it reports focus and takes it a turn after
+/// the frame that asked).
+fn settle(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+    for _ in 0..6 {
+        cx.advance_clock(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window: &mut Window, cx| {
+            window.refresh();
+            let _ = window.draw(cx);
+        })
+        .unwrap();
+    }
+}
+
+/// The screen's focused stop and its number of stops, as its last report says (`Perch::focus_report`).
+fn focus_of(perch: &Perch, key: &str) -> (Option<String>, usize) {
+    let report = perch.focus_report(key).unwrap_or(Value::Null);
+    (
+        report["active"].as_str().map(str::to_string),
+        report["order"].as_array().map_or(0, Vec::len),
+    )
+}
+
+/// Walks the screen under `key` with real Tab presses, from where the screen opens (what an autofocus left focused; an in-flow
+/// screen is asked for its first stop, as F6 does, and a modal one takes the keyboard by itself), and returns each stop's key
+/// until the first comes back (a modal screen wraps) or the keyboard leaves the screen (an in-flow one ends at its edge). The
+/// screen's own list of stops is not used: a path that skips, repeats or reverses a stop shows in the result.
+/// Run after the capture, so the baseline never shows a ring.
+pub fn tab_order(
+    cx: &mut HeadlessAppContext,
+    window: gpui::AnyWindowHandle,
+    perch: &Perch,
+    view: &gpui::Entity<perch_native::mods::ModView>,
+    key: &str,
+    in_flow: bool,
+) -> Vec<String> {
+    settle(cx, window);
+    if in_flow {
+        perch.request_focus(key, "first", 0);
+        // The window renders the screen again for a request (`Workspace::refresh_screen`).
+        cx.update(|cx| {
+            if let Some(script) = view.read(cx).script_view(cx) {
+                script.update(cx, |script, cx| script.refresh(cx));
+            }
+        });
+        settle(cx, window);
+    }
+    let tab = gpui::Keystroke::parse_with_os("tab", gpui::OperatingSystem::Mac).unwrap();
+    // The cap matches the web's walk (`WALK_CAP`): a screen that never wraps or leaves ends the walk with a marker the compare fails.
+    const CAP: usize = 600;
+    let (first, _) = focus_of(perch, key);
+    let mut stops: Vec<String> = first.into_iter().collect();
+    for _ in 0..CAP {
+        cx.update_window(window, |_, window: &mut Window, cx| {
+            window.dispatch_keystroke(tab.clone(), cx)
+        })
+        .unwrap();
+        settle(cx, window);
+        // The keyboard left the screen (an in-flow one at its edge), or a modal one wrapped to its first stop.
+        let (active, _) = focus_of(perch, key);
+        let Some(active) = active else {
+            // A modal screen with no enabled control has no stop to leave from, as in the web's walk.
+            if !in_flow && !stops.is_empty() {
+                stops.push("(left a modal screen)".into());
+            }
+            return stops;
+        };
+        if stops.first() == Some(&active) {
+            return stops;
+        }
+        stops.push(active);
+    }
+    stops.push("(no end within the cap)".into());
+    stops
+}
+
 /// Draws mod `mod_id` with the fixture state's data and theme at the fixture's logical size and
 /// scale 2, and writes `<screen>.<state>.<theme>.png` and `.json` into `out`.
 pub fn capture(cx: &mut HeadlessAppContext, capture: &Capture) -> Shot {
@@ -527,7 +628,7 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &Capture) -> Shot {
         .map(|(name, value)| (name.to_string(), json!(format!("{value}ff"))))
         .collect();
     let sized = text_sized_names(&screen);
-    let report = json!({
+    let mut report = json!({
         "schema": SCHEMA,
         "screen": screen,
         "state": capture.state,
@@ -543,6 +644,16 @@ pub fn capture(cx: &mut HeadlessAppContext, capture: &Capture) -> Shot {
         "hiddenCounts": {},
     });
 
+    if walks_tab_order(&screen, capture.theme) {
+        report["tabOrder"] = json!(tab_order(
+            cx,
+            window.into(),
+            &perch,
+            &view,
+            capture.mod_id,
+            true
+        ));
+    }
     std::fs::create_dir_all(capture.out).expect("the output folder");
     let stem = format!("{screen}.{}.{}", capture.state, capture.theme.word());
     let png = capture.out.join(format!("{stem}.png"));

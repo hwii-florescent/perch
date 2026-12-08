@@ -11,10 +11,49 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { repairMarkdown } from "./markdownRepair";
+import { fenceClosed } from "./views/nativeChat/displayMath";
 
 /** The chat sanitizer's config, also applied again where the HTML is inserted (`SafeHtml`): DOMPurify's defaults (no
- * scripts, handlers or unsafe URLs) plus no forms or controls, whose submit would navigate the app away. */
-export const CHAT_SANITIZE = { FORBID_TAGS: ["form", "button", "textarea", "select", "option"] };
+ * scripts, handlers or unsafe URLs) plus no forms or controls, whose submit would navigate the app away, and nothing that
+ * loads on its own: no styles at all (CSS escapes can spell any fetching function, so none is read), no SVG animation
+ * (it can set an `href`), and no attribute that names a picture or a request. */
+export const CHAT_SANITIZE = {
+  FORBID_TAGS: ["form", "button", "textarea", "select", "option", "style", "animate", "set"],
+  FORBID_ATTR: ["style", "srcset", "background", "poster", "ping"],
+};
+
+// SVG presentation attributes that take a CSS `url()`: only a reference into the same document (`url(#id)`) is kept.
+const CSS_URL_ATTRS = new Set(["fill", "stroke", "filter", "mask", "clip-path", "marker-start", "marker-mid", "marker-end", "cursor"]);
+
+// A private DOMPurify instance with the chat's hook: its config and hooks never touch another sanitizer's.
+let chatPurify: ReturnType<typeof DOMPurify> | undefined;
+
+function chatSanitizer(): ReturnType<typeof DOMPurify> {
+  if (chatPurify) return chatPurify;
+  const purify = DOMPurify(window);
+  // What the placeholders before sanitizing left, and anything a parse could still bring: no source a browser would fetch.
+  purify.addHook("afterSanitizeAttributes", (node) => {
+    for (const { name, value } of Array.from(node.attributes ?? [])) {
+      const lower = name.toLowerCase();
+      const fetches = CSS_URL_ATTRS.has(lower) ? /\\/.test(value) || /url\s*\((?!\s*["']?\s*#)/i.test(value)
+        : lower === "src" ? node.tagName !== "IMG" || !PASSIVE_DATA_IMAGE.test(value.trim())
+        : (lower === "href" || lower === "xlink:href") && node.tagName !== "A" && node.tagName !== "a" ? !value.trim().startsWith("#")
+        : false;
+      if (fetches) node.removeAttribute(name);
+    }
+  });
+  return (chatPurify = purify);
+}
+
+/** `html` sanitized for the chat (`CHAT_SANITIZE` and its hook). */
+export function sanitizeChat(html: string): string {
+  return chatSanitizer().sanitize(html, CHAT_SANITIZE);
+}
+
+/** `html` sanitized for the chat, as nodes to attach (`SafeHtml`). */
+export function sanitizeChatFragment(html: string): DocumentFragment {
+  return chatSanitizer().sanitize(html, { ...CHAT_SANITIZE, RETURN_DOM_FRAGMENT: true });
+}
 
 /** Render markdown text to sanitized HTML. Guard: only runs in browser.
  * While a message is still streaming, run it through `repairMarkdown` first
@@ -23,15 +62,26 @@ export const CHAT_SANITIZE = { FORBID_TAGS: ["form", "button", "textarea", "sele
 export function renderMarkdown(text: string, streaming: boolean): string {
   if (typeof window === "undefined") return text;
   const source = streaming ? repairMarkdown(text) : text;
-  const html = marked.parse(source, { async: false }) as string;
-  return DOMPurify.sanitize(html, CHAT_SANITIZE);
+  return sanitizeChat(inertLocalLinks(marked.parse(source, { async: false }) as string));
 }
 
 /** A chat link that is not on the web keeps what it names as `data-href`, inert data the sanitizer leaves as written,
  * never a navigable `href`: DOMPurify would drop a `file:` URL or a `notes:12` there. ChatMarkdown's click decides how it
- * opens (`anchorTarget`). A `data-href` the message wrote itself is dropped. */
+ * opens (`anchorTarget`). A `data-href` the message wrote itself is dropped.
+ * Nothing in a reply loads on its own: an image, medium or frame is a text placeholder, as in the file preview (an inline
+ * raster `data:` image stays); styles go in the sanitizer (`CHAT_SANITIZE`). A picture an agent means to show goes
+ * through `perch show`. */
 function inertLocalLinks(html: string): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const element of Array.from(doc.body.querySelectorAll(`${FETCHING}, picture, image, feImage, use`))) {
+    if (!element.isConnected) continue;
+    const source = element.querySelector("source[src], source[srcset], img[src]") ?? element;
+    const src = (["src", "href", "xlink:href", "data"].map((name) => element.getAttribute(name)).find((value) => value !== null)
+      ?? source.getAttribute("src") ?? source.getAttribute("srcset")?.trim().split(/\s+/)[0] ?? "").trim();
+    if (element.tagName === "IMG" && !element.hasAttribute("srcset") && PASSIVE_DATA_IMAGE.test(src)) continue;
+    if (element.tagName === "use" && src.startsWith("#")) continue;
+    element.replaceWith(placeholder(doc, element, src));
+  }
   for (const element of Array.from(doc.body.querySelectorAll("[data-href]"))) element.removeAttribute("data-href");
   for (const link of Array.from(doc.body.querySelectorAll("a[href]"))) {
     // An SVG link's `xlink:href` matches `a[href]` but is no `href`.
@@ -54,7 +104,7 @@ export function splitMarkdown(text: string, streaming: boolean): Segment[] {
   const fresh = (): typeof tokens => Object.assign([], { links: tokens.links });
   let run = fresh();
   const flush = () => {
-    if (run.length) out.push({ kind: "html", html: DOMPurify.sanitize(inertLocalLinks(marked.parser(run)), CHAT_SANITIZE) });
+    if (run.length) out.push({ kind: "html", html: sanitizeChat(inertLocalLinks(marked.parser(run))) });
     run = fresh();
   };
   for (const token of tokens) {
@@ -65,6 +115,12 @@ export function splitMarkdown(text: string, streaming: boolean): Segment[] {
   }
   flush();
   return out;
+}
+
+/** The text of each top-level code block of `text`, in order (the code segments `splitMarkdown(text, false)` gives),
+ * or null for one whose fence was left open (`fenceClosed`): a chat draws a diagram only from a closed fence. */
+export function closedCode(text: string): (string | null)[] {
+  return marked.lexer(text).flatMap((token) => (token.type === "code" ? [fenceClosed(token.raw) ? token.text : null] : []));
 }
 
 /** The rendered preview of a file stays bounded: past this many characters only the head is rendered. */

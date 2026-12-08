@@ -32,6 +32,7 @@ const SCREENS: &[&str] = &[
     "launcher",
     "instructions",
     "memory",
+    "storage",
     "tab-drag",
     // Not a screen of the window's: a test-only mod draws the SDK's dropdown.
     "select",

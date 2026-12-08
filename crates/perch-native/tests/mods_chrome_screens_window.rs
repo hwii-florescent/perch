@@ -33,6 +33,9 @@
 //!   records a key through the keymap, saves it through the core (`settings.update`), and once the
 //!   core sends the settings back the window answers the new key and no longer the old one;
 //!   Escape closes it, except while a key is being recorded.
+//! - Storage: the app menu's command opens it on the core's latest scan; Scan asks the core; a
+//!   ticked row is cleaned through the core by id after the confirmation drawn in place, a locked
+//!   one has no tick box; what the clean freed follows the core's next state; Escape closes it.
 //! - Start: the main area with nothing open; New session, `?`, a workspace's agent buttons and the
 //!   connecting page.
 //!
@@ -50,6 +53,7 @@ use perch_native::client::{self, Command, Update};
 use perch_native::keymap::Keymap;
 use perch_native::mods::{self, POLL};
 use perch_native::sidebar::State;
+use perch_native::terminal::links::Target;
 use perch_native::ui::{OpenSession, Workspace};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -101,6 +105,8 @@ struct Rig {
     window: WindowHandle<Workspace>,
     opened: Rc<RefCell<Vec<OpenSession>>>,
     asked: UnboundedReceiver<Command>,
+    /// What the window handed to the system (its opener).
+    system: Rc<RefCell<Vec<Target>>>,
 }
 
 impl Rig {
@@ -174,6 +180,11 @@ impl Rig {
     }
 
     fn mouse_with(&mut self, button: MouseButton, x: f32, y: f32) {
+        self.mouse_held(button, x, y, Modifiers::default());
+    }
+
+    /// A press and release of `button` at `(x, y)` with `modifiers` held.
+    fn mouse_held(&mut self, button: MouseButton, x: f32, y: f32, modifiers: Modifiers) {
         let position = point(px(x), px(y));
         self.cx
             .update_window(self.window.into(), |_, window: &mut Window, cx| {
@@ -181,7 +192,7 @@ impl Rig {
                     PlatformInput::MouseDown(MouseDownEvent {
                         button,
                         position,
-                        modifiers: Modifiers::default(),
+                        modifiers,
                         click_count: 1,
                         first_mouse: false,
                     }),
@@ -191,7 +202,7 @@ impl Rig {
                     PlatformInput::MouseUp(MouseUpEvent {
                         button,
                         position,
-                        modifiers: Modifiers::default(),
+                        modifiers,
                         click_count: 1,
                     }),
                     cx,
@@ -547,10 +558,13 @@ fn rig(user: PathBuf) -> Rig {
     );
     let (tx, asked) = unbounded();
     let model = state().model();
+    let system: Rc<RefCell<Vec<Target>>> = Rc::default();
+    let sent = system.clone();
     let window = cx
         .open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
             cx.new(|cx| {
                 Workspace::new(model, Some(tx), cx)
+                    .with_opener(Rc::new(move |t: &Target| sent.borrow_mut().push(t.clone())))
                     .with_core(|| Err(anyhow::anyhow!("no core in this test")))
             })
         })
@@ -570,6 +584,7 @@ fn rig(user: PathBuf) -> Rig {
         window,
         opened,
         asked,
+        system,
     }
 }
 
@@ -614,6 +629,91 @@ fn core_keeps(rig: &mut Rig, keybindings: Value) {
     core_saves(rig, json!({"keybindings": keybindings}));
 }
 
+/// This computer's core can scan storage, and has sent `more` (`storage.state`).
+fn storage_state(more: &[Value]) -> State {
+    let mut state = state();
+    state.apply(&message(json!({
+        "type": "server.info", "hostname": "studio", "isSsh": false, "platform": "macOS",
+        "capabilities": ["workspace.snapshot", "storage.v1"]})));
+    for frame in more {
+        state.apply(&message(frame.clone()));
+    }
+    state
+}
+
+/// A finished scan holding `items`, after a clean with `results` that freed `freed` bytes.
+fn scanned(items: Value, results: Value, freed: u64) -> Value {
+    json!({"type": "storage.state", "scanning": false, "cleaning": false, "items": items,
+        "notScanned": [], "freedBytes": freed, "results": results, "scannedAt": 1})
+}
+
+fn storage(rig: &mut Rig) {
+    let target = |id: &str, lock: Option<&str>| {
+        json!({"id": id, "category": "build", "label": format!("{id}/target"),
+            "path": format!("/Users/me/{id}/target"), "bytes": 81_000_000_000u64, "modifiedMs": 0,
+            "parts": 1, "lock": lock})
+    };
+    show(rig, storage_state(&[]));
+    rig.asked();
+    // The app menu's Storage… runs the window's command, which opens the popup.
+    rig.ws(|ws, window, cx| ws.run_command("global.storage", None, window, cx))
+        .unwrap();
+    rig.draw();
+    assert_eq!(rig.open_screens(), ["storage"]);
+    // Nothing is scanned until asked.
+    assert!(sent(rig.asked()).is_empty(), "no scan by itself");
+    rig.click("storage-scan");
+    assert_eq!(sent(rig.asked()), [json!({"type": "storage.scan"})]);
+    // The core's scan: a locked target has no tick box; a ticked one is cleaned by id once the
+    // confirmation, drawn in place, says yes.
+    let items = json!([
+        target("perch", None),
+        target("busy", Some("cargo is building here"))
+    ]);
+    show(rig, storage_state(&[scanned(items, json!([]), 0)]));
+    rig.click("storage-group:build");
+    assert!(
+        rig.record("storage-lock:busy").is_some(),
+        "the lock's reason"
+    );
+    assert!(
+        rig.record("storage-tick:busy").is_none(),
+        "no tick box on a locked item"
+    );
+    rig.click("storage-tick:perch");
+    rig.click("storage-delete");
+    assert!(
+        rig.record("storage-confirm-paths").is_some(),
+        "the question lists the paths"
+    );
+    assert_eq!(rig.open_screens(), ["storage"], "drawn in the popup");
+    assert!(sent(rig.asked()).is_empty(), "nothing deleted before yes");
+    let accept = by_test_id(rig, "confirm-accept");
+    rig.click(&accept);
+    assert_eq!(
+        sent(rig.asked()),
+        [json!({"type": "storage.clean", "ids": ["perch"]})]
+    );
+    // The core's next state: the item is gone and what it freed is said.
+    show(
+        rig,
+        storage_state(&[scanned(
+            json!([target("busy", Some("cargo is building here"))]),
+            json!([{"id": "perch", "ok": true}]),
+            81_000_000_000,
+        )]),
+    );
+    assert!(
+        rig.record("storage-freed").is_some(),
+        "what the clean freed"
+    );
+    rig.press("escape");
+    assert!(rig.open_screens().is_empty(), "Escape closed it");
+    assert!(rig.terminal_focused());
+    show(rig, state());
+    println!("storage: ok");
+}
+
 /// The frames among `asked` commands.
 fn sent(asked: Vec<Command>) -> Vec<Value> {
     asked
@@ -643,7 +743,30 @@ fn core_saves(rig: &mut Rig, settings: Value) {
     rig.draw();
 }
 
+/// The person allows Project `p`'s local pages on an agent's card, as the window shows it.
+fn allow_local_pages(rig: &mut Rig) {
+    let card = message(
+        json!({"type": "agent.consent.request", "requestId": "c1", "sessionId": "alpha",
+        "agent": "Claude", "workspaceId": "w", "target": {"kind": "local_pages"}, "class": "observe", "title": "t",
+        "detail": "d", "allowLabel": "Allow local pages", "expiresAt": 4_102_444_800_000u64,
+        "project": {"id": "p", "name": "Work"}}),
+    );
+    rig.ws(|ws, window, cx| {
+        window.activate_window();
+        ws.on_consent_linked(cx);
+        ws.on_browser_command(&card, cx);
+    });
+    rig.draw();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    rig.click("consent-allow-project");
+    assert_eq!(
+        rig.ws(|ws, _, _| ws.local_access()),
+        json!([{"id": "p", "name": "Work"}])
+    );
+}
+
 fn settings(rig: &mut Rig) {
+    allow_local_pages(rig);
     rig.asked();
     rig.press("cmd-,");
     assert_eq!(rig.open_screens(), ["settings"], "Cmd+, opens Settings");
@@ -660,6 +783,8 @@ fn settings(rig: &mut Rig) {
         at.push((y, id));
     }
     assert!(at.windows(2).all(|w| w[0].0 < w[1].0), "in order: {at:?}");
+    // General lists the Project whose agents may use local pages, with its way back.
+    by_test_id(rig, "settings-browser-local-access-end");
     rig.shot("settings-general");
     // "Warn before closing an agent" is on: its knob (the switch's `::before`) is drawn at the
     // track's right end in another colour; the switch is not a blank pill.
@@ -727,7 +852,7 @@ fn settings(rig: &mut Rig) {
         .filter(|n| n.contains("settings-page-error"))
         .collect();
     assert!(broken.is_empty(), "the Keyboard page draws: {broken:?}");
-    let row = by_test_id(rig, "keybinding-global.help");
+    let row = scroll_into_view(rig, "keybinding-global.help", "settings-body");
     rig.click(&row);
     assert!(
         rig.ws(|ws, _, _| ws.screens_open()) == ["settings"],
@@ -870,9 +995,22 @@ const USE_FOLDER: &str = if cfg!(target_os = "macos") {
     "ctrl-enter"
 };
 
+/// The sidebar header's Add, its last button. Like the web's, it is transparent until the pointer is over
+/// the header (`HEADER_REVEAL`, 4e3dbc66), and a node built transparent is never named in the probe, so it
+/// is pressed where it is laid out: at the header's right end, inside its 3 px padding.
+fn click_add_project(rig: &mut Rig) {
+    let header = rig
+        .record("overview-header")
+        .expect("the sidebar header is drawn")
+        .bounds;
+    let (right, middle) = (f32::from(header.right()), f32::from(header.center().y));
+    rig.hover(right - 20., middle);
+    rig.mouse(right - 20., middle);
+}
+
 /// The sidebar's Add project, opened and its folder listed through the core.
 fn open_add_project(rig: &mut Rig) {
-    rig.click("add-project-button");
+    click_add_project(rig);
     let asked = answer_listings(rig, home_listing);
     assert!(asked.is_empty(), "only the listing: {asked:?}");
     assert!(
@@ -917,7 +1055,7 @@ fn add_project_scroll(rig: &mut Rig) {
         terminal_top, live,
         "the wheel scrolls the terminal when nothing covers it"
     );
-    rig.click("add-project-button");
+    click_add_project(rig);
     answer_listings(rig, many_listing);
     let top = |rig: &mut Rig, name: &str| {
         f32::from(
@@ -1095,6 +1233,25 @@ fn by_test_id(rig: &mut Rig, test_id: &str) -> String {
         .unwrap_or_else(|| panic!("{test_id} is drawn"))
 }
 
+/// Wheels the page under `body` until the element with `test_id` is wholly inside it, and returns its record's name. A
+/// click on a row drawn past the window's edge lands on nothing, and the Global group's rows now reach past it.
+fn scroll_into_view(rig: &mut Rig, test_id: &str, body: &str) -> String {
+    for _ in 0..20 {
+        let area = rig
+            .record(body)
+            .expect("the page's scroll area is drawn")
+            .bounds;
+        let name = by_test_id(rig, test_id);
+        let at = rig.record(&name).unwrap().bounds;
+        if at.top() >= area.top() && at.bottom() <= area.bottom() {
+            return name;
+        }
+        let centre = area.center();
+        rig.scroll(f32::from(centre.x), f32::from(centre.y));
+    }
+    panic!("{test_id} never came inside {body}");
+}
+
 /// The one question the window put to the core since the last call: its frame and its reply.
 fn one_ask(rig: &mut Rig, kind: &str) -> (Value, client::Answer) {
     let asked = rig.asked();
@@ -1138,7 +1295,8 @@ fn thread(session: &str, title: &str, lifecycle: &str) -> Value {
         "provider": "claude", "lifecycle": lifecycle, "canMessage": true}})
 }
 
-fn project_home(rig: &mut Rig) {
+/// Opens Project `p`'s home with two threads, the first with a pull request.
+fn open_project_home(rig: &mut Rig) {
     rig.asked();
     // The project's menu opens its home where the start page would be, which asks the core for
     // the Project's threads once the sidebar's data settles.
@@ -1164,12 +1322,18 @@ fn project_home(rig: &mut Rig) {
     );
     let mut waiting = thread("alpha", "Fix the build", "blocked");
     waiting["row"]["needsYou"] = json!({"preview": "Allow edit?", "at": 0});
+    waiting["row"]["pr"] =
+        json!({"url": "https://github.com/o/r/pull/7", "number": 7, "state": "open"});
     reply
         .send(Ok(json!({"projectId": "p", "groups": [
             {"key": "needs_you", "label": "Needs you", "threads": [waiting]},
             {"key": "working", "label": "Working", "threads": [thread("bravo", "Write docs", "working")]},
         ]})))
         .unwrap();
+}
+
+fn project_home(rig: &mut Rig) {
+    open_project_home(rig);
     // Only what reacts to the pointer is probed: each thread row (hover) and its Open, and the
     // header's Instructions and Memory.
     assert_eq!(
@@ -1192,6 +1356,53 @@ fn project_home(rig: &mut Rig) {
     rig.click(&open);
     assert_eq!(all_by_test_id(rig, "project-home"), 0, "a tab is shown");
     println!("project home: ok");
+}
+
+/// A web link in a screen: a click opens it in Perch's browser, Cmd, Ctrl or Shift in the system's.
+fn project_home_link(rig: &mut Rig) {
+    open_project_home(rig);
+    // A click on the PR's link opens it in Perch's browser, Cmd-click in the system's: the keys travel from the click
+    // through the screen's `link.open` (`host.js`) to the window.
+    let pr = by_test_id(rig, "project-home-pr");
+    let at = rig.record(&pr).expect("the PR link").bounds.center();
+    let (x, y) = (f32::from(at.x), f32::from(at.y));
+    let browsers = |rig: &mut Rig| {
+        rig.ws(|ws, _, _| {
+            ws.tabs()
+                .strip()
+                .iter()
+                .filter(|t| t.contains("\0browser\n"))
+                .count()
+        })
+    };
+    rig.system.borrow_mut().clear();
+    for keys in [
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+        Modifiers {
+            control: true,
+            ..Modifiers::default()
+        },
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    ] {
+        rig.mouse_held(MouseButton::Left, x, y, keys);
+    }
+    assert_eq!(
+        *rig.system.borrow(),
+        vec![Target::Url("https://github.com/o/r/pull/7".into()); 3],
+        "Cmd, Ctrl and Shift go to the system"
+    );
+    assert_eq!(browsers(rig), 0, "and make no page");
+    // The plain click stays in Perch (the page takes the home's place, so this goes last).
+    rig.mouse(x, y);
+    assert_eq!(rig.system.borrow().len(), 3, "a click stays in Perch");
+    assert_eq!(browsers(rig), 1, "in a browser page");
+    println!("project home link: ok");
 }
 
 fn instructions(rig: &mut Rig) {
@@ -1697,11 +1908,13 @@ fn main() {
     add_project_scroll(&mut rig);
     instructions(&mut rig);
     memory(&mut rig);
+    storage(&mut rig);
     worktree(&mut rig);
     worktree_jobs(&mut rig);
     terminal_find(&mut rig);
-    settings(&mut rig);
+    project_home_link(&mut rig);
     project_home(&mut rig);
+    settings(&mut rig);
     rig.cx
         .update_window(rig.window.into(), |_, window, _| window.remove_window())
         .unwrap();

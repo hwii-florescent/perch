@@ -1658,6 +1658,8 @@ impl AgentLifecycleRegistry {
         at_ms: u64,
     ) -> Result<AgentTransition, LifecycleError> {
         let starts_turn = matches!(signal, ProviderSignal::TurnStarted);
+        // What is read from the terminal, and so can be read after the exit.
+        let read = starts_turn || matches!(signal, ProviderSignal::Output { .. });
         let (state, reason, activity) = match signal {
             ProviderSignal::Started => (AgentState::Working, "provider started".to_string(), true),
             ProviderSignal::TurnStarted => {
@@ -1687,6 +1689,10 @@ impl AgentLifecycleRegistry {
             .agents
             .get_mut(key)
             .ok_or_else(|| LifecycleError::NotFound(key.clone()))?;
+        if read && record.state == AgentState::Exited {
+            // It ended all the same; a new process says Started first.
+            return transition_record(record, record.state, reason, at_ms, self.history_limit);
+        }
         let transition = transition_record(record, state, reason, at_ms, self.history_limit)?;
         if activity && record.last_activity_ms != at_ms {
             record.last_activity_ms = at_ms;
@@ -1714,6 +1720,29 @@ impl AgentLifecycleRegistry {
         reason: impl Into<String>,
         at_ms: u64,
     ) -> Result<AgentTransition, LifecycleError> {
+        self.transition_inner(key, state, reason.into(), at_ms, false)
+    }
+
+    /// Like [`Self::transition`], for what the output of a process says: once the
+    /// process has exited it changes nothing, as a new process says Started first.
+    pub fn transition_while_running(
+        &self,
+        key: &AgentKey,
+        state: AgentState,
+        reason: impl Into<String>,
+        at_ms: u64,
+    ) -> Result<AgentTransition, LifecycleError> {
+        self.transition_inner(key, state, reason.into(), at_ms, true)
+    }
+
+    fn transition_inner(
+        &self,
+        key: &AgentKey,
+        state: AgentState,
+        reason: String,
+        at_ms: u64,
+        running_only: bool,
+    ) -> Result<AgentTransition, LifecycleError> {
         if state == AgentState::Sleeping {
             return Err(LifecycleError::UseHibernationApi);
         }
@@ -1723,8 +1752,12 @@ impl AgentLifecycleRegistry {
             .agents
             .get_mut(key)
             .ok_or_else(|| LifecycleError::NotFound(key.clone()))?;
-        let transition =
-            transition_record(record, state, reason.into(), at_ms, self.history_limit)?;
+        let state = if running_only && record.state == AgentState::Exited {
+            record.state
+        } else {
+            state
+        };
+        let transition = transition_record(record, state, reason, at_ms, self.history_limit)?;
         if transition.changed {
             let _ = self.provider_transitions.send((
                 key.clone(),
@@ -3153,6 +3186,31 @@ mod tests {
             .unwrap();
         assert!(mobile_lease.generation > lease.generation);
         assert!(registry.get(&key).unwrap().observers.contains("desktop"));
+    }
+
+    #[test]
+    fn output_that_arrives_after_the_exit_does_not_make_the_agent_work_again() {
+        let key = key("workspace-late", "session-late", "agent-late");
+        let registry = AgentLifecycleRegistry::new();
+        registry
+            .register(registration(key.clone(), "claude", true))
+            .unwrap();
+        for signal in [
+            ProviderSignal::Started,
+            ProviderSignal::ProcessExited { code: Some(0) },
+            ProviderSignal::Output { bytes: 11 },
+            ProviderSignal::TurnStarted,
+        ] {
+            registry.signal(&key, signal, 2_000).unwrap();
+        }
+        registry
+            .transition_while_running(&key, AgentState::Idle, "terminal title reports idle", 2_000)
+            .unwrap();
+        assert_eq!(registry.get(&key).unwrap().state, AgentState::Exited);
+        registry
+            .signal(&key, ProviderSignal::Started, 2_001)
+            .unwrap();
+        assert_eq!(registry.get(&key).unwrap().state, AgentState::Working);
     }
 
     #[test]

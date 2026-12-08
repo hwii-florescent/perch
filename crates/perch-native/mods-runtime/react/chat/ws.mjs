@@ -1,14 +1,14 @@
 //! The native `ws.ts` for the web's chat modules (`chatSession.ts` and what it imports): no socket of its own. A message
 //! goes to the core through the window (`perch.chatExchange`): the agent's `agent.ui.*` and any that carries an input
-//! lease (`generation`) on the agent tab's own terminal connection, which holds that lease, and the rest on the
-//! window's. The core's reply comes back to the modules' `onMessage` listeners under the request id they sent.
+//! lease (`generation`) on the agent tab's own terminal connection, which holds that lease, and the rest (an answer
+//! that names no lease too) on the window's. The core's reply comes back to the modules' `onMessage` listeners under the request id they sent.
 import { host } from "../bound.mjs";
 
 const messages = new Set();
 const connections = new Set();
 
 /** Whether `frame` goes on the agent's terminal connection. */
-export const viaTerminal = (frame) => frame.type.startsWith("agent.ui.") || Object.hasOwn(frame, "generation");
+export const viaTerminal = (frame) => frame.type.startsWith("agent.ui.") || frame.generation !== undefined;
 
 /** Tells the listeners `message`, as the socket tells them a message from the core. */
 export function emit(message) {

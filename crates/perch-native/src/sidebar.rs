@@ -18,8 +18,8 @@ pub mod navigation;
 use crate::settings::TerminalSettings;
 use perch_core::agent_fleet::TERMINAL_PROVIDER;
 use perch_core::protocol::{
-    AttentionEvent, ProjectSummary, ServerMessage, SessionStatus, SessionSummary, SshHostEntry,
-    WorkspaceState, WorkspaceSummary, WorktreeJob,
+    AttentionEvent, BotInfo, ProjectSummary, ServerMessage, SessionStatus, SessionSummary,
+    SshHostEntry, WorkspaceState, WorkspaceSummary, WorktreeJob,
 };
 use perch_core::shared_tabs::SharedTabs;
 use serde_json::{json, Value};
@@ -36,6 +36,8 @@ const WORKSPACE_CAPABILITY: &str = "workspace.snapshot";
 pub const MANIFEST_CAPABILITY: &str = "agent.manifest.list";
 /// What a computer without that capability can start (the web's `AGENTS`).
 pub const KNOWN_AGENTS: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")];
+/// Capability under which the core answers `bots.list` and then says when a bot changed.
+const BOTS_CAPABILITY: &str = "bots.v1";
 /// Capability under which the core answers `workspace.pin`.
 const WORKSPACE_PIN_CAPABILITY: &str = "workspace.pin";
 
@@ -79,6 +81,8 @@ pub enum Request {
     Projects(String),
     Providers(String),
     Workspaces(String),
+    /// This computer's saved bots; the core says `bots.changed` to a connection that asked.
+    Bots,
 }
 
 /// What a session's change is worth telling.
@@ -309,6 +313,9 @@ pub enum SnapshotState {
 
 #[derive(Default)]
 pub struct State {
+    /// The window's latest `browser.pages` frame: sent once the core says it takes them
+    /// (`browser.agent.v1`), and again on every connection after, since a core forgets a closed one's pages.
+    pub browser_pages: Option<serde_json::Value>,
     connected: bool,
     offline_reason: Option<String>,
     /// Set by whoever connects: the address of the core being followed.
@@ -380,6 +387,18 @@ pub struct State {
     empty_agent: Option<String>,
     /// This computer's background worktree creates, as the last `worktree.jobs` listed them.
     worktree_jobs: Vec<WorktreeJob>,
+    /// This computer's storage scan, the last `storage.state` whole (camelCase, as the web reads it).
+    storage: Option<Value>,
+    /// The saved bots as last listed ([`navigation::Store::saved_bots`]).
+    saved_bots: Option<Vec<navigation::SavedBot>>,
+    /// They were listed on this connection, so their states are current.
+    bots_current: bool,
+    /// The bots are being asked for: the request's id, empty until it is sent.
+    bots_asked: Option<String>,
+    /// Something changed since, so they are asked for once more after the answer.
+    bots_again: bool,
+    /// The bots' leads and jobs when they were last asked for or listed ([`State::bots_lifecycle`]).
+    bots_seen: Vec<String>,
     /// Counts the changes to the facts, so a [`navigation::Store`] compares cheaply.
     revision: u64,
 }
@@ -471,6 +490,8 @@ impl State {
         // Requests from before the drop are not answered on this connection.
         self.provider_asks.clear();
         self.agent_lists.clear();
+        self.bots_asked = None;
+        self.bots_again = false;
         // A change seen against a list from before the drop would be a guess.
         self.listed = false;
         // The core sends every workspace's shared tabs again on connect.
@@ -483,6 +504,7 @@ impl State {
     pub fn disconnect(&mut self, reason: Option<String>) {
         self.connected = false;
         self.offline_reason = reason;
+        self.bots_current = false;
         self.core_url = None;
         self.revision += 1;
     }
@@ -550,6 +572,9 @@ impl State {
     /// The core was asked `request` under `request_id`: a computer's agent list is loading until
     /// it answers (the web's `agentManifestsByHost[host].state`).
     pub fn asked(&mut self, request: &Request, request_id: &str) {
+        if *request == Request::Bots {
+            self.bots_asked = Some(request_id.to_string());
+        }
         if let Request::Providers(host) = request {
             self.provider_asks
                 .insert(request_id.to_string(), host.clone());
@@ -601,7 +626,32 @@ impl State {
                 if has(capabilities, WORKSPACE_CAPABILITY) {
                     asks.push(Request::Workspaces(LOCAL.into()));
                 }
+                if has(capabilities, BOTS_CAPABILITY) {
+                    asks.extend(self.ask_bots());
+                } else {
+                    self.saved_bots = None;
+                }
             }
+            ServerMessage::BotsChanged {} => return self.ask_bots().into_iter().collect(),
+            // Only the answer to this client's own question: a screen's may be older and come after it.
+            ServerMessage::BotsState {
+                request_id,
+                bots,
+                error,
+                ..
+            } if self.bots_asked.as_ref() == Some(request_id) => {
+                // A core that could not read its bots answers with an error and none of them.
+                if error.is_none() || !bots.is_empty() {
+                    self.saved_bots = Some(saved_bots(bots));
+                    self.bots_current = true;
+                    self.bots_seen = self.bots_lifecycle();
+                }
+                asks.extend(self.bots_answered());
+            }
+            ServerMessage::Error {
+                request_id: Some(id),
+                ..
+            } if self.bots_asked.as_ref() == Some(id) => asks.extend(self.bots_answered()),
             ServerMessage::StatusUpdate {
                 cwd,
                 branch,
@@ -640,6 +690,8 @@ impl State {
                 }
             }
             ServerMessage::DaemonHealth { healthy, problem } => {
+                // The bots' states are the daemon's answer: unknown while it gives none.
+                asks.extend(self.ask_bots());
                 self.health = Some(Health {
                     healthy: *healthy,
                     problem: problem.clone(),
@@ -702,6 +754,7 @@ impl State {
                 self.worktree_jobs.retain(|job| job.host_id != *host_id);
                 self.worktree_jobs.extend(jobs.iter().cloned());
             }
+            ServerMessage::StorageState { .. } => self.storage = serde_json::to_value(message).ok(),
             ServerMessage::WorkspaceOrder {
                 host_id,
                 projects,
@@ -834,6 +887,19 @@ impl State {
             }
             _ => return asks,
         }
+        if matches!(
+            message,
+            ServerMessage::SessionList { .. }
+                | ServerMessage::SessionUpdated { .. }
+                | ServerMessage::SessionDeleted { .. }
+        ) && self.saved_bots.is_some()
+        {
+            let seen = self.bots_lifecycle();
+            if seen != self.bots_seen {
+                self.bots_seen = seen;
+                asks.extend(self.ask_bots());
+            }
+        }
         self.track_viewed();
         for ask in &asks {
             if let Request::Workspaces(host_id) = ask {
@@ -843,6 +909,51 @@ impl State {
         }
         self.revision += 1;
         asks
+    }
+
+    /// Ask for the bots, or once more after the question already out: however many changes come, one is out at a time.
+    fn ask_bots(&mut self) -> Option<Request> {
+        if !has(&self.local_capabilities, BOTS_CAPABILITY) {
+            return None;
+        }
+        self.bots_again = self.bots_asked.is_some();
+        if self.bots_again {
+            return None;
+        }
+        self.bots_asked = Some(String::new());
+        Some(Request::Bots)
+    }
+
+    fn bots_answered(&mut self) -> Option<Request> {
+        self.bots_asked = None;
+        std::mem::take(&mut self.bots_again).then(|| self.ask_bots())?
+    }
+
+    /// The bots' leads and their jobs, as the web's `botsLifecycleKey`: a change asks for the bots again, since a job
+    /// that starts or ends or an agent that quits changes what they say.
+    fn bots_lifecycle(&self) -> Vec<String> {
+        let leads: HashSet<&str> = self
+            .saved_bots
+            .iter()
+            .flatten()
+            .filter_map(|b| b.session_id.as_deref())
+            .collect();
+        let mut seen: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|s| s.host_id == LOCAL)
+            .filter(|s| {
+                let lead = s.parent_session_id.as_deref();
+                leads.contains(s.id.as_str()) || lead.is_some_and(|lead| leads.contains(lead))
+            })
+            .map(|s| {
+                let parent = s.parent_session_id.as_deref().unwrap_or_default();
+                let agent = s.chat_provider_id.as_deref().unwrap_or_default();
+                format!("{}:{parent}:{:?}:{agent}", s.id, s.status)
+            })
+            .collect();
+        seen.sort();
+        seen
     }
 
     /// A session changed. When it finished a turn or became blocked, and the person is not
@@ -1005,11 +1116,21 @@ impl State {
             theme: self.theme.clone(),
             empty_agent: self.empty_agent.clone(),
             worktree_jobs: self.worktree_jobs.clone(),
+            storage: self.storage.clone(),
             providers: self.providers.clone(),
             provider_defaults: self.provider_defaults.clone(),
             agent_lists: self.agent_lists.clone(),
             programs: self.programs.clone(),
             deleted: self.deleted.clone(),
+            saved_bots: self.saved_bots.clone().map(|mut bots| {
+                if !self.bots_current {
+                    for bot in &mut bots {
+                        bot.state = None;
+                        bot.problem = None;
+                    }
+                }
+                bots
+            }),
         }
     }
 
@@ -1325,6 +1446,39 @@ impl State {
     }
 }
 
+/// The core's bots as the sidebar lists them, by name.
+fn saved_bots(bots: &[BotInfo]) -> Vec<navigation::SavedBot> {
+    let problem = |bot: &BotInfo| {
+        let source = |kind: &str| match kind {
+            "telegram" => "Telegram",
+            "slack" => "Slack",
+            "schedule" => "Schedule",
+            "github" => "GitHub",
+            "linear" => "Linear",
+            _ => "A source",
+        };
+        bot.sources.iter().find_map(|s| {
+            Some(navigation::BotProblem {
+                label: format!("{} has a problem", source(&s.kind)),
+                detail: bot.source_problems.get(&s.kind)?.clone(),
+            })
+        })
+    };
+    let mut list: Vec<navigation::SavedBot> = bots
+        .iter()
+        .map(|bot| navigation::SavedBot {
+            id: bot.id.clone(),
+            name: bot.name.clone(),
+            state: Some(bot.state.clone()),
+            session_id: bot.lead_session_id.clone(),
+            sub_sessions: bot.sub_sessions,
+            problem: problem(bot),
+        })
+        .collect();
+    list.sort_by_cached_key(|bot| (bot.name.to_lowercase(), bot.id.clone()));
+    list
+}
+
 fn has(capabilities: &[String], wanted: &str) -> bool {
     capabilities.iter().any(|c| c == wanted)
 }
@@ -1487,6 +1641,141 @@ mod tests {
             .iter()
             .map(|s| (s.id.clone(), s.attention))
             .collect()
+    }
+
+    fn bots_state(id: &str, bots: Value, error: Value) -> ServerMessage {
+        message(json!({"type": "bots.state", "requestId": id, "bots": bots, "error": error}))
+    }
+
+    fn bot(id: &str, name: &str, extra: Value) -> Value {
+        let mut bot = json!({
+            "id": id, "name": name, "agent": "claude", "approval": "ask", "posting": "now", "allowlist": [],
+            "sources": [{"kind": "telegram", "enabled": true}, {"kind": "slack", "enabled": true}],
+            "state": "stopped", "secrets": [],
+        });
+        bot.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        bot
+    }
+
+    #[test]
+    fn the_saved_bots_are_listed_and_a_lost_connection_claims_nothing_of_them() {
+        let mut state = state();
+        let info = |capabilities: Value| {
+            message(json!({
+                "type": "server.info", "capabilities": capabilities, "hostname": "mac", "platform": "darwin",
+                "isSsh": false, "version": "1",
+            }))
+        };
+        assert!(
+            !state.apply(&info(json!([]))).contains(&Request::Bots),
+            "an older core"
+        );
+        assert_eq!(state.store().saved_bots, None);
+        assert!(state
+            .apply(&info(json!(["bots.v1"])))
+            .contains(&Request::Bots));
+        state.asked(&Request::Bots, "b1");
+        assert_eq!(state.store().saved_bots, None, "until listed");
+
+        let night = json!({"leadSessionId": "lead", "state": "running", "subSessions": 2,
+            "sourceProblems": {"slack": "not_authed"}});
+        let bots = json!([bot("n", "Night", night), bot("a", "Ann", json!({}))]);
+        // A screen's own answer says nothing here; its changes come back as `bots.changed`.
+        state.apply(&bots_state("other", json!([]), Value::Null));
+        assert_eq!(state.store().saved_bots, None);
+        assert_eq!(state.apply(&bots_state("b1", bots, Value::Null)), []);
+        let listed = |state: &State| serde_json::to_value(state.store().saved_bots).unwrap();
+        let known = json!([
+            {"id": "a", "name": "Ann", "state": "stopped", "subSessions": 0},
+            {"id": "n", "name": "Night", "state": "running", "sessionId": "lead", "subSessions": 2,
+             "problem": {"label": "Slack has a problem", "detail": "not_authed"}},
+        ]);
+        assert_eq!(listed(&state), known);
+        let on = |host: &str| navigation::View {
+            host_id: host.into(),
+            ..Default::default()
+        };
+        let shown = |state: &State, host: &str| {
+            navigation::navigation(&state.store(), &on(host)).saved_bots
+        };
+        assert_eq!(
+            shown(&state, LOCAL).map(|b| b.len()),
+            Some(2),
+            "also the one without a session"
+        );
+        assert_eq!(shown(&state, "h"), None, "another computer's");
+
+        // The core could not read them: what was known stays.
+        assert_eq!(
+            state.apply(&message(json!({"type": "bots.changed"}))),
+            [Request::Bots]
+        );
+        state.asked(&Request::Bots, "b2");
+        state.apply(&bots_state(
+            "b2",
+            json!([]),
+            json!("Perch could not read its bots"),
+        ));
+        assert_eq!(listed(&state), known);
+
+        let names = json!([
+            {"id": "a", "name": "Ann", "subSessions": 0},
+            {"id": "n", "name": "Night", "sessionId": "lead", "subSessions": 2},
+        ]);
+        state.disconnect(None);
+        assert_eq!(listed(&state), names);
+        state.connect();
+        state.apply(&info(json!(["bots.v1"])));
+        assert_eq!(listed(&state), names, "until this connection's answer");
+    }
+
+    #[test]
+    fn however_often_the_bots_change_one_question_is_out_and_one_waits() {
+        let mut state = state();
+        state.local_capabilities = vec!["bots.v1".into()];
+        let changed = message(json!({"type": "bots.changed"}));
+        let asks: Vec<Request> = (0..3).flat_map(|_| state.apply(&changed)).collect();
+        assert_eq!(asks, [Request::Bots]);
+        state.asked(&Request::Bots, "b1");
+        let bots = json!([bot("n", "Night", json!({"leadSessionId": "lead"}))]);
+        assert_eq!(
+            state.apply(&bots_state("b1", bots.clone(), Value::Null)),
+            [Request::Bots]
+        );
+        state.asked(&Request::Bots, "b2");
+        assert_eq!(state.apply(&bots_state("b2", bots, Value::Null)), []);
+
+        // A lead's job starts, and ends: the bots are asked for; another session's are not.
+        let other = session("plain", LOCAL, "p", json!({}));
+        assert_eq!(state.apply(&updated(other)), []);
+        let job = |status: &str| {
+            updated(session(
+                "job",
+                LOCAL,
+                "p",
+                json!({"parentSessionId": "lead", "status": status}),
+            ))
+        };
+        assert_eq!(state.apply(&job("running")), [Request::Bots]);
+        // A refusal ends the question too, so the next change asks again.
+        state.asked(&Request::Bots, "b3");
+        assert_eq!(state.apply(&job("running")), []);
+        let refused =
+            json!({"type": "error", "requestId": "b3", "message": "no", "sessionId": null});
+        assert_eq!(state.apply(&message(refused)), []);
+        assert_eq!(state.apply(&job("idle")), [Request::Bots]);
+
+        // While the daemon gives no answer a bot's state is unknown: they are asked for when it stops and when it is back.
+        state.asked(&Request::Bots, "b4");
+        assert_eq!(state.apply(&bots_state("b4", json!([]), Value::Null)), []);
+        let health = |healthy| message(json!({"type": "daemon.health", "healthy": healthy}));
+        for healthy in [false, true] {
+            assert_eq!(state.apply(&health(healthy)), [Request::Bots], "{healthy}");
+            state.asked(&Request::Bots, "b5");
+            state.apply(&bots_state("b5", json!([]), Value::Null));
+        }
     }
 
     #[test]

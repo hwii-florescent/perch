@@ -2,8 +2,9 @@ import { fileTabKey, useFileTabs } from "./fileTabs";
 import { tauriInvoke } from "./links";
 import { useBrowserPages } from "./browserPages";
 
-/** True in the desktop app, where a browser tab is a native child webview (`browser.rs`). */
-export const nativeBrowser = tauriInvoke !== undefined;
+/** True in the desktop app, where a browser tab is a native child webview (`browser.rs`). Not read from `tauriInvoke`:
+ * this module and `links` import each other through the store, and the build may run this one first. */
+export const nativeBrowser = "__TAURI_INTERNALS__" in window;
 
 /** The webview id for a tab: its key as hex, which is all `browser.rs` accepts (letters, digits, `-`). */
 export const browserId = (key: string) => [...new TextEncoder().encode(key)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -26,6 +27,26 @@ export function browserCall<T = null>(command: string, args: Record<string, unkn
   }).catch(() => null);
   queue = run;
   return run;
+}
+
+/** A key the page with the keyboard keeps for itself: the app's zoom keys zoom only that page, and Find in the
+ * terminal's key finds in it. `keybinds.ts` hands it to the page's view, which registers here by its id. */
+export type PageKey = "find" | "in" | "out" | "reset";
+export const browserPageKeys = new Map<string, (key: PageKey) => void>();
+/** A page's own zoom levels (the native client's), on top of the app's zoom; `levels[normal]` is 100%. */
+export const PAGE_ZOOM = { levels: [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3], normal: 5 } as const;
+/** Each page's own zoom level by browser id, while its page lives (a view swapped out keeps it; a closed page's goes). */
+export const browserPageZooms = new Map<string, number>();
+/** A page's viewport (`everyday.rs`): its size in CSS pixels (no width: it fills its pane) and its appearance. */
+export type PageViewport = { width: number | null; height: number | null; appearance: "light" | "dark" | "system" };
+/** Each page's viewport by browser id while its row is open, kept as its zoom is. */
+export const browserViewports = new Map<string, PageViewport>();
+
+/** Where a page `width` by `height` CSS pixels goes in `pane`: centred, scaled down to fit (never up), at the page zoom
+ * that keeps its CSS size (the native client's `everyday::fit`). */
+export function fitViewport(pane: { x: number; y: number; width: number; height: number }, width: number, height: number) {
+  const zoom = Math.min(pane.width / width, pane.height / height, 1);
+  return { x: pane.x + (pane.width - width * zoom) / 2, y: pane.y + (pane.height - height * zoom) / 2, width: width * zoom, height: height * zoom, zoom };
 }
 
 /** Native focus notices are validated by keybinds.ts before reaching this module. */
@@ -94,6 +115,8 @@ useFileTabs.subscribe((state, previous) => {
     const key = fileTabKey(tab);
     if (tab.kind !== "browser" || open.has(key)) continue;
     useBrowserPages.getState().forget(key);
+    browserPageZooms.delete(browserId(key));
+    browserViewports.delete(browserId(key));
     void browserCall("close", { id: browserId(key) });
   }
 });

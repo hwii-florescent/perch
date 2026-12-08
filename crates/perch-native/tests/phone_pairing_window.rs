@@ -18,7 +18,8 @@ use common::{Harness, Rig};
 use futures::channel::mpsc::unbounded;
 use futures::{SinkExt, StreamExt};
 use gpui::{
-    point, px, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Window,
+    point, px, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, ScrollDelta,
+    ScrollEvent, ScrollSource, TouchPhase, Window,
 };
 use gpui_shell::probe::{self, ProbeRecord};
 use perch_native::client::{follow, Command as Order};
@@ -118,6 +119,31 @@ fn press_button_asking(h: &mut Harness, tap: &Taps, kind: &str) {
     // From the bottom right up and left: Revoke sits at the end of the list's last row, below Cancel and
     // Pair a device, which would otherwise be pressed first and move the card under the sweep.
     for _ in 0..2 {
+        // The page is taller than the window once a device is listed (titled groups, pairing in a row): the
+        // card's bottom is wheeled into the settings body's view first, as a person would scroll to it.
+        let body = records(h)
+            .into_iter()
+            .find(|r| r.name == "settings-body")
+            .expect("the settings body is drawn")
+            .bounds;
+        let below = f32::from(devices_card(h).bottom()) - f32::from(body.bottom());
+        if below > 0. {
+            let at = body.center();
+            h.cx.update_window(h.window.into(), |_, window: &mut Window, cx| {
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        source: ScrollSource::Pointer,
+                        position: at,
+                        delta: ScrollDelta::Pixels(point(px(0.), px(-(below + 16.)))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+            h.settle();
+        }
         let card = devices_card(h);
         let (left, top) = (f32::from(card.origin.x), f32::from(card.origin.y));
         let (width, height) = (f32::from(card.size.width), f32::from(card.size.height));

@@ -1,0 +1,16 @@
+{
+  "name": "spike-diagrams-math-js",
+  "private": true,
+  "type": "module",
+  "description": "Spike only: bundles DOM-free Mermaid and TeX renderers for Node and for the native client's QuickJS.",
+  "scripts": {
+    "build": "node build.mjs",
+    "bench": "node bench-node.mjs"
+  },
+  "dependencies": {
+    "pele": "1.13.0",
+    "beautiful-mermaid": "1.1.3",
+    "mathjax-full": "3.2.2",
+    "esbuild": "0.25.12"
+  }
+}

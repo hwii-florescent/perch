@@ -9,7 +9,8 @@ markers had become stale. Refreshed 2026-11-21 against `56a0fe69` and Orca's
 public README and CLI docs (`plans/reports/research-261121-1454-perch-gaps-and-differentiation.md`);
 not a fresh runtime comparison. Orca now ships a Chat or Terminal view, a
 coordinator that starts worker agents, bots, schedules and webhooks, iOS and
-Android apps and cloud VMs, so most rows below are shared ground.
+Android apps and cloud VMs, so most rows below are shared ground. The skills, orchestration, agent hooks and worktree
+setup rows were compared against Orca `c65c4996` on 2026-11-30 ([comparison](../plans/261130-2054-agent-skills-and-hooks/comparison.md)).
 
 | Area | Perch implementation | Relevant gap / deliberate limit |
 |---|---|---|
@@ -28,14 +29,19 @@ Android apps and cloud VMs, so most rows below are shared ground.
 | Remote/phone | Perch federation, reduced direct SSH/tmux, a paired browser/PWA through LAN, Tailscale or a relay the person deploys, shared CLI input. | Full managed remote workspace remains; no native phone app (an iOS spike only); no hosted relay or cloud VMs (DECISIONS 2026-11-21). |
 | Browser | Browser tabs/drawer; native WebKit panes on macOS, child webviews in Tauri. | Remote service forwarding/security verification are distinct from merely having a viewer. |
 | Agent-facing CLI and coordination | `perch` with a per-session token: guide, spawn, suggest, list, read, stop, send, inbox, steer, interrupt, report, exec, memory, mod. A lead session coordinates its sub-sessions through it. | Depth 1, a live-children cap the owner sets; no tasks, gates or coordinator loop that plans on its own (ROADMAP). |
+| Skills | A pointer appended to every Perch-launched session's Instructions, for Claude, Codex, Pi and OMP and agents typed into a Perch shell (`agent_identity.rs` `POINTER`); `perch guide` is compiled into the binary (`perchd/src/guide.rs`). Nothing is installed into `~/.claude`, `~/.codex` or a repository. | No skill for agents started outside Perch: every agent command needs a session token ([comparison](../plans/261130-2054-agent-skills-and-hooks/comparison.md) rows 1-3; DECISIONS 2026-11-30). |
+| Orchestration | `perch spawn`, `suggest`, `list`, `read`, `stop`, mail with receipts, `perch report` and quiet notes (`sub_sessions.rs`, `agent_mail.rs`). | No tasks, gates, group addresses or coordinator approvals, by decision ([comparison](../plans/261130-2054-agent-skills-and-hooks/comparison.md) rows 4-10; DECISIONS 2026-11-06 and 2026-11-30). |
+| Agent hooks | Per-launch bridges: Claude's `--settings` file, Codex's private app-server, Pi's and OMP's extension, OpenCode's plugin, and the same through shell shims (`native_ui/`, `shell_integration.rs`). The repository's and the person's own hooks still run; `launch_keeps_user_and_repo_hooks` pins Perch's side. | Agents started outside Perch are not observed; no tool-deciding hooks; Claude's merging of `--settings` hooks with the others is Claude's behaviour ([comparison](../plans/261130-2054-agent-skills-and-hooks/comparison.md) rows 11-15). |
+| Worktree setup | A project's setup command, saved in Perch's settings and run once in a new checkout's own Run terminal when the create form has it ticked; for agents' checkouts only with the project's switch on (ARCHITECTURE "Run, and a project's worktree setup command"). | Not read from the repository (no `orca.yaml`), local only, no archive hook, and a sub-session does not wait for setup ([comparison](../plans/261130-2054-agent-skills-and-hooks/comparison.md) rows 16-17). |
 | Bots and automations | None. | A later feature (DECISIONS 2026-11-21). No schedules or webhooks. |
 | Desktop weight | Native GPUI app on macOS, 44 MB with one terminal (ROADMAP). | macOS only; Linux and Windows native builds untried. |
 
 ## Not parity tasks
 
 Orca features such as floating terminals, kanban, its run/task/gate orchestration,
-schedules and webhooks, account hot-swap, issue-system suites, browser design mode
-and computer use do not become Perch requirements by appearing in a comparison.
+schedules and webhooks, account hot-swap and issue-system suites do not become Perch requirements by
+appearing in a comparison. Browser design mode, agent browser verbs and computer use are goals since 2026-11-30
+(DECISIONS).
 Bots are wanted later on Perch's own terms, not as Orca parity.
 
 For current Perch contracts read [ARCHITECTURE](ARCHITECTURE.md); for dated

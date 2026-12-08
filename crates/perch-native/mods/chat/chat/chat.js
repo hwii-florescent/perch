@@ -11,12 +11,12 @@ import { jsx as _jsx, Fragment as _Fragment, jsxs as _jsxs } from "react/jsx-run
 //! What is this view's own (the caret, recall, find, the scroll position, the full-access confirmation) starts
 //! over when it is remounted.
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, SlashPopover, useNativeChat } from "@perch/sdk";
+import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, openFileTab, runCommand, SlashPopover, useNativeChat } from "@perch/sdk";
 import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look.js";
 import { sentPrompts, stepRecall } from "./recall.js";
 import { sendState } from "./sendState.js";
 import { AddMenu } from "./AddMenu.js";
-import { Attachments, MessagePictures } from "./Attachments.js";
+import { Attachments, MessagePictures, VisualRow } from "./Attachments.js";
 import { ChangedFiles } from "./ChangedFiles.js";
 import { FIND_MARK, RunRow } from "./RunRow.js";
 import { FindBar, MessageRail } from "./FindBar.js";
@@ -29,7 +29,7 @@ import { ModelPicker, OptionLabels } from "./OptionLabels.js";
 import { SubagentRoster } from "./SubagentRoster.js";
 import { blocksOf, slid, windowAround, windowOf } from "./transcript.js";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard.js";
-import { BotPostRow, placePosts } from "./BotPosts.js";
+import { BotPostRow, placePosts, waitingPosts } from "./BotPosts.js";
 import { ContextRing } from "./ContextRing.js";
 import { FolderIcon } from "./icons.js";
 const HINT = "text-[12px] text-subtext-0";
@@ -146,7 +146,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
         if (chat.restoreUnconfirmed())
             field.current?.focus();
     }
-    const sendable = sendState({ draft: text, attachments: images.length, uploading: chat.uploading, connected, ready: !!snapshot, controlling, exited, working: !!snapshot?.running, sending: outbox?.phase === "sending", stopping: chat.stopping, whileWorking: chat.whileWorking });
+    const sendable = sendState({ draft: text, attachments: images.length, uploading: chat.uploading, connected, ready: !!snapshot, stopped: chat.inbound.state.stopped === true, controlling, exited, working: !!snapshot?.running, sending: outbox?.phase === "sending", stopping: chat.stopping, whileWorking: chat.whileWorking });
     // The snapshot is what this view renders; the lifecycle's blocked state (from title evidence) can lag it.
     const waiting = snapshot?.blocked === true;
     const lastTurn = chat.lastTurn;
@@ -167,6 +167,18 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
             after.set(group.after, [...(after.get(group.after) ?? []), group]);
         return after;
     }, [snapshot]);
+    // A picture an agent showed is drawn after the block that was live when it showed it; none yet: at the end.
+    const visuals = useMemo(() => {
+        const after = new Map();
+        for (const visual of snapshot?.transcript?.visuals ?? [])
+            after.set(visual.after, [...(after.get(visual.after) ?? []), visual]);
+        return after;
+    }, [snapshot]);
+    const workspaceId = chat.fileLinks?.workspaceId;
+    const openSource = useMemo(() => (workspaceId ? (path) => openFileTab(workspaceId, path) : undefined), [workspaceId]);
+    // A page opens beside this chat (`visual.open`); on a phone, over the screen.
+    const pageWorkspace = chat.workspaceId;
+    const openPage = useMemo(() => (pageWorkspace ? (visual) => void runCommand("visual.open", { workspaceId: pageWorkspace, id: visual.id, title: visual.title, sessionId }) : undefined), [pageWorkspace, sessionId]);
     const hits = chat.findHits;
     const current = hits.length ? hits[((findIndex % hits.length) + hits.length) % hits.length] : undefined;
     const mark = (id) => (id === current ? "current" : hits.includes(id) ? "hit" : undefined);
@@ -229,16 +241,17 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     ];
     // How the CLI stands, for tests and clones to read off the root: what the toolbar status said before the now line.
     const state = !connected ? "reconnecting" : exited ? "exited" : !snapshot ? "connecting" : waiting ? "waiting" : snapshot.running ? "working" : "ready";
-    const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
+    const now = nowLine({ connected, exited, ready: !!snapshot, stopped: chat.inbound.state.stopped === true, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
     // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
     const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
-    // A bot's lead: its replies held in the outbox are Pending decisions too; its other posts are rows in the transcript.
+    // A bot's lead: its posts that wait for the person are Pending decisions too. All but the held replies are also rows in
+    // the transcript. While the bot is stopped no view can hold its input, and they are answered without it.
     const posts = chat.inbound.state.posts ?? [];
-    const decisionCount = waitingTasks + chat.inbound.state.held.length + posts.filter((post) => post.state === "held").length;
+    const decisionCount = waitingTasks + chat.inbound.state.held.length + waitingPosts(posts).length;
     const placed = placePosts(posts, blocks);
     const postRow = (post) => _jsx(BotPostRow, {
         post: post,
-        canAct: controlling && connected,
+        canAct: (controlling && connected) || chat.inbound.state.stopped === true,
         act: chat.inbound.act
     }, `post:${post.id}`);
     return _jsxs("div", {
@@ -341,7 +354,12 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     const diffs = rollups.after.get(block.id)?.filter((diff) => !(lastTurn && diff.turn === blocks[blocks.length - 1]?.turn));
                                     const groups = rosters.get(block.id);
                                     const posted = placed.after.get(block.id);
-                                    return diffs?.length || groups?.length || posted?.length ? _jsxs(Fragment, { children: [row, groups?.map((group) => _jsx(SubagentRoster, { group: group }, `${group.turn}:subagents`)), diffs?.map((diff) => _jsx(TurnDiffRollup, {
+                                    const shown = visuals.get(block.id);
+                                    return diffs?.length || groups?.length || posted?.length || shown?.length ? _jsxs(Fragment, { children: [row, shown?.map((visual) => _jsx(VisualRow, {
+                                                visual: visual,
+                                                openSource: openSource,
+                                                openPage: openPage
+                                            }, visual.id)), groups?.map((group) => _jsx(SubagentRoster, { group: group }, `${group.turn}:subagents`)), diffs?.map((diff) => _jsx(TurnDiffRollup, {
                                                 diff: diff,
                                                 cards: rollups.card
                                             }, `${diff.turn}:rollup`)), posted?.map(postRow)] }, block.id) : row;
@@ -360,6 +378,11 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
                                     turn: lastTurn,
                                     load: chat.loadTurnDiff
                                 }),
+                                atEnd && visuals.get("")?.map((visual) => _jsx(VisualRow, {
+                                    visual: visual,
+                                    openSource: openSource,
+                                    openPage: openPage
+                                }, visual.id)),
                                 atEnd && placed.end.map(postRow),
                                 _jsx(Receipts, { items: receipts }),
                                 chat.ranCommand && !error && _jsxs("div", {

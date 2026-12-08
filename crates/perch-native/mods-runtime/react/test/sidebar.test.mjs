@@ -54,9 +54,27 @@ for (const { id: state } of fixture.states) {
   }
 }
 
-/** The description node of a named element instance. */
-function find(handle, name, key) {
-  const { instances } = namedInstances(tree(handle.description));
+/** The description `root` as the engine draws it while the pointer is over hover group `group`: every `group_hover` of
+ * it applied (node ids kept, so a node found in it can be clicked). */
+function hoveringGroup(root, group) {
+  const over = (node) => node.kind === "text" ? node : {
+    ...node,
+    style: { ...node.style, ...Object.assign({}, ...(node.group_hover ?? []).filter((g) => g.group === group).map((g) => g.style)) },
+    children: (node.children ?? []).map(over),
+  };
+  return over(root);
+}
+
+/** The description node of a named element instance; with `hoverOwner`, as drawn while the pointer is over that named
+ * element's hover group (a header's actions are transparent, so unnamed, until then). */
+function find(handle, name, key, hoverOwner) {
+  let description = handle.description;
+  if (hoverOwner) {
+    const group = find(handle, hoverOwner).node.group;
+    assert.ok(group, `${hoverOwner} is a hover group`);
+    description = { ...description, root: hoveringGroup(description.root, group) };
+  }
+  const { instances } = namedInstances(tree(description));
   const hit = instances.find((i) => i.def.name === name && (key === undefined || i.key === key));
   assert.ok(hit, `no ${name} ${key ?? ""}`);
   return hit.el;
@@ -141,14 +159,8 @@ test("hovering a project header reveals its row actions through a hover group th
     const group = header.node.group;
     assert.ok(group, "the header is a hover group");
     assert.ok(!(header.node.events ?? []).includes("hover"), "the pointer is not reported to the script");
-    // The description as the engine draws it while the pointer is over the group: every `group_hover` of it applied.
-    const over = (node) => node.kind === "text" ? node : {
-      ...node,
-      style: { ...node.style, ...Object.assign({}, ...(node.group_hover ?? []).filter((g) => g.group === group).map((g) => g.style)) },
-      children: (node.children ?? []).map(over),
-    };
     const before = namedInstances(tree(handle.description)).hiddenCounts["project-menu-button"];
-    const hovered = namedInstances(tree({ ...handle.description, root: over(handle.description.root) }));
+    const hovered = namedInstances(tree({ ...handle.description, root: hoveringGroup(handle.description.root, group) }));
     assert.equal(hovered.hiddenCounts["project-menu-button"] ?? 0, before - 1, "the hovered project's menu button shows");
     assert.equal(namedInstances(tree(handle.description)).hiddenCounts["project-menu-button"], before, "at rest it stays hidden");
   } finally {
@@ -159,7 +171,8 @@ test("hovering a project header reveals its row actions through a hover group th
 test("a button's own hover colour is an engine hover style, with its token", NEEDS_REFERENCES, async () => {
   const { handle } = await mountSidebar("by-project", "dark");
   try {
-    const add = find(handle, "add-project-button");
+    // The header's buttons show while the pointer is over the header (4e3dbc66).
+    const add = find(handle, "add-project-button", undefined, "overview-header");
     assert.deepEqual(add.node.hover, { bg: "#262626ff", text_color: "#d8d8d8ff" });
     assert.deepEqual(add.node.hover_tokens, { bg: "surface-0", text_color: "text" });
   } finally {
@@ -170,13 +183,16 @@ test("a button's own hover colour is an engine hover style, with its token", NEE
 test("the organize menu opens in the overlay layer and switches the view", NEEDS_REFERENCES, async () => {
   const { handle, perch } = await mountSidebar("by-project", "dark");
   try {
-    handle.click(find(handle, "organize-button").node.id);
+    handle.click(find(handle, "organize-button", undefined, "overview-header").node.id);
     const [menu] = handle.description.overlays;
     assert.equal(menu?.meta.attrs["data-testid"], "row-menu", "the menu is portalled into the overlay layer");
     assert.equal(menu.style.position, "absolute");
     assert.ok(handle.description.document_events.includes("mouse_down"), "an outside press closes it: the host reports presses");
     const item = (testId) => menu.children.find((child) => child.meta?.attrs["data-testid"] === testId);
-    assert.equal(item("workspace-organize-project").children[0].text, "✓ By project");
+    // The chosen view's row: its label, then its check at the right end (`MenuCheckItem`).
+    const texts = (node) => (node.text !== undefined ? [node.text] : (node.children ?? []).flatMap(texts));
+    assert.deepEqual(texts(item("workspace-organize-project")), ["By project", "✓"]);
+    assert.deepEqual(texts(item("workspace-organize-status")).includes("✓"), false);
     handle.click(item("workspace-organize-status").id);
     assert.equal(handle.description.overlays.length, 0, "choosing closes the menu");
     assert.equal(find(handle, "overview-title").text(), "Sessions");

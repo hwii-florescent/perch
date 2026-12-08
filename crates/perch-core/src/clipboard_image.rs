@@ -30,13 +30,13 @@ use uuid::Uuid;
 
 const STAGED_CLIPBOARD_IMAGE_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Resolve `<home>/.perch/clipboard-images/` (mirrors `db.rs::default_db_path`).
-fn staging_dir(home: &Path) -> PathBuf {
-    home.join(".perch").join("clipboard-images")
+/// Resolve `<home>/.perch/<folder>/` (mirrors `db.rs::default_db_path`).
+fn staging_dir(home: &Path, folder: &str) -> PathBuf {
+    home.join(".perch").join(folder)
 }
 
-fn ensure_staging_dir(home: &Path) -> io::Result<PathBuf> {
-    let dir = staging_dir(home);
+fn ensure_staging_dir(home: &Path, folder: &str) -> io::Result<PathBuf> {
+    let dir = staging_dir(home, folder);
     fs::create_dir_all(&dir)?;
     restrict_dir_permissions(&dir)?;
     Ok(dir)
@@ -103,15 +103,21 @@ fn cleanup_stale(dir: &Path) {
 /// `~/.perch/clipboard-images/` with the given (sanitized) extension.
 /// Returns the absolute path on success.
 pub fn stage(data: &[u8], extension: &str) -> io::Result<PathBuf> {
+    stage_in("clipboard-images", data, sanitize_extension(extension))
+}
+
+/// `stage` into `~/.perch/<folder>/` instead, with the same 24 h sweep: a browser page's picture
+/// (`browser-shots`, `perch browser shot`), PDF (`browser-pdfs`) or whole text (`browser-reads`, `--full`). The extension is Perch's own, never a
+/// client's: only `stage` takes one from outside, and sanitizes it.
+pub fn stage_in(folder: &str, data: &[u8], extension: &'static str) -> io::Result<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    stage_under(Path::new(&home), data, extension)
+    stage_under(Path::new(&home), folder, data, extension)
 }
 
 /// `stage` with the home directory given, so tests need not change the
 /// process-wide `$HOME` that every other test's shells inherit.
-fn stage_under(home: &Path, data: &[u8], extension: &str) -> io::Result<PathBuf> {
-    let extension = sanitize_extension(extension);
-    let dir = ensure_staging_dir(home)?;
+fn stage_under(home: &Path, folder: &str, data: &[u8], extension: &str) -> io::Result<PathBuf> {
+    let dir = ensure_staging_dir(home, folder)?;
     cleanup_stale(&dir);
 
     for _ in 0..10 {
@@ -152,8 +158,16 @@ mod tests {
         // Never set the process HOME here: the shells other tests spawn read it.
         let tmp = std::env::temp_dir().join(format!("perch-clipimg-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
-        let path = stage_under(&tmp, b"fake-image-bytes", "png").expect("stage should succeed");
+        let path = stage_under(&tmp, "clipboard-images", b"fake-image-bytes", "png")
+            .expect("stage should succeed");
         assert!(path.starts_with(tmp.join(".perch").join("clipboard-images")));
         assert_eq!(fs::read(&path).unwrap(), b"fake-image-bytes");
+        let pdf = stage_under(&tmp, "browser-pdfs", b"%PDF-1.7", "pdf").unwrap();
+        assert_eq!(
+            pdf.extension().and_then(|e| e.to_str()),
+            Some("pdf"),
+            "a page's PDF is not named a picture"
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

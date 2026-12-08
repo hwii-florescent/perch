@@ -9,12 +9,12 @@
 //! What is this view's own (the caret, recall, find, the scroll position, the full-access confirmation) starts
 //! over when it is remounted.
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, SlashPopover, useNativeChat, type NativeUiMessage, type NativeUiSubagentGroup, type NativeUiTurnDiff } from "@perch/sdk";
+import { buttonClass, cn, ConfirmDialog, CopyButton, DecisionsDialog, Markdown, openFileTab, runCommand, SlashPopover, useNativeChat, type NativeUiMessage, type NativeUiSubagentGroup, type NativeUiTurnDiff, type NativeUiVisual } from "@perch/sdk";
 import { ROW, CHAT_COLUMN, CHAT_INPUT, CHAT_LIST, CHAT_LIST_CONTAINER, MESSAGE_COPY_ASSISTANT, MESSAGE_COPY_USER, MESSAGE_ERROR, NATIVE_TEXTAREA, SCROLL_PILL, SEND_BUTTON_GO, SEND_BUTTON_STOP, messageClass } from "./look";
 import { sentPrompts, stepRecall, type RecallPosition } from "./recall";
 import { sendState } from "./sendState";
 import { AddMenu, type AddMenuEntry } from "./AddMenu";
-import { Attachments, MessagePictures } from "./Attachments";
+import { Attachments, MessagePictures, VisualRow } from "./Attachments";
 import { ChangedFiles } from "./ChangedFiles";
 import { FIND_MARK, RunRow, type FindMark } from "./RunRow";
 import { FindBar, MessageRail } from "./FindBar";
@@ -27,7 +27,7 @@ import { ModelPicker, OptionLabels, type OptionChange } from "./OptionLabels";
 import { SubagentRoster } from "./SubagentRoster";
 import { blocksOf, slid, windowAround, windowOf, type DrawnWindow } from "./transcript";
 import { Receipts, RequestCard, WaitingNotice } from "./RequestCard";
-import { BotPostRow, placePosts } from "./BotPosts";
+import { BotPostRow, placePosts, waitingPosts } from "./BotPosts";
 import { ContextRing } from "./ContextRing";
 import { FolderIcon } from "./icons";
 
@@ -114,7 +114,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   function restoreUnconfirmed() {
     if (chat.restoreUnconfirmed()) field.current?.focus();
   }
-  const sendable = sendState({ draft: text, attachments: images.length, uploading: chat.uploading, connected, ready: !!snapshot, controlling, exited, working: !!snapshot?.running, sending: outbox?.phase === "sending", stopping: chat.stopping, whileWorking: chat.whileWorking });
+  const sendable = sendState({ draft: text, attachments: images.length, uploading: chat.uploading, connected, ready: !!snapshot, stopped: chat.inbound.state.stopped === true, controlling, exited, working: !!snapshot?.running, sending: outbox?.phase === "sending", stopping: chat.stopping, whileWorking: chat.whileWorking });
   // The snapshot is what this view renders; the lifecycle's blocked state (from title evidence) can lag it.
   const waiting = snapshot?.blocked === true;
   const lastTurn = chat.lastTurn;
@@ -133,6 +133,17 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     for (const group of snapshot?.transcript?.subagents ?? []) after.set(group.after, [...(after.get(group.after) ?? []), group]);
     return after;
   }, [snapshot]);
+  // A picture an agent showed is drawn after the block that was live when it showed it; none yet: at the end.
+  const visuals = useMemo(() => {
+    const after = new Map<string, NativeUiVisual[]>();
+    for (const visual of snapshot?.transcript?.visuals ?? []) after.set(visual.after, [...(after.get(visual.after) ?? []), visual]);
+    return after;
+  }, [snapshot]);
+  const workspaceId = chat.fileLinks?.workspaceId;
+  const openSource = useMemo(() => (workspaceId ? (path: string) => openFileTab(workspaceId, path) : undefined), [workspaceId]);
+  // A page opens beside this chat (`visual.open`); on a phone, over the screen.
+  const pageWorkspace = chat.workspaceId;
+  const openPage = useMemo(() => (pageWorkspace ? (visual: NativeUiVisual) => void runCommand("visual.open", { workspaceId: pageWorkspace, id: visual.id, title: visual.title, sessionId }) : undefined), [pageWorkspace, sessionId]);
   const hits = chat.findHits;
   const current = hits.length ? hits[((findIndex % hits.length) + hits.length) % hits.length] : undefined;
   const mark = (id: string): FindMark | undefined => (id === current ? "current" : hits.includes(id) ? "hit" : undefined);
@@ -183,14 +194,15 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   ];
   // How the CLI stands, for tests and clones to read off the root: what the toolbar status said before the now line.
   const state = !connected ? "reconnecting" : exited ? "exited" : !snapshot ? "connecting" : waiting ? "waiting" : snapshot.running ? "working" : "ready";
-  const now = nowLine({ connected, exited, ready: !!snapshot, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
+  const now = nowLine({ connected, exited, ready: !!snapshot, stopped: chat.inbound.state.stopped === true, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
   // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
   const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
-  // A bot's lead: its replies held in the outbox are Pending decisions too; its other posts are rows in the transcript.
+  // A bot's lead: its posts that wait for the person are Pending decisions too. All but the held replies are also rows in
+  // the transcript. While the bot is stopped no view can hold its input, and they are answered without it.
   const posts = chat.inbound.state.posts ?? [];
-  const decisionCount = waitingTasks + chat.inbound.state.held.length + posts.filter((post) => post.state === "held").length;
+  const decisionCount = waitingTasks + chat.inbound.state.held.length + waitingPosts(posts).length;
   const placed = placePosts(posts, blocks);
-  const postRow = (post: (typeof posts)[number]) => <BotPostRow key={`post:${post.id}`} post={post} canAct={controlling && connected} act={chat.inbound.act} />;
+  const postRow = (post: (typeof posts)[number]) => <BotPostRow key={`post:${post.id}`} post={post} canAct={(controlling && connected) || chat.inbound.state.stopped === true} act={chat.inbound.act} />;
   return <div className="native-cli-chat outline-none flex min-h-0 min-w-0 flex-1 flex-col [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]" data-testid="native-cli-chat" data-state={state} data-provider={providerId} data-native-pid={snapshot?.pid} data-native-session={snapshot?.providerSessionId} tabIndex={-1}
     onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") { event.preventDefault(); setFind((value) => value ?? ""); } }}
     // Files dropped anywhere on the chat, transcript or composer, are attached to the draft.
@@ -226,10 +238,12 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
           const diffs = rollups.after.get(block.id)?.filter((diff) => !(lastTurn && diff.turn === blocks[blocks.length - 1]?.turn));
           const groups = rosters.get(block.id);
           const posted = placed.after.get(block.id);
-          return diffs?.length || groups?.length || posted?.length ? <Fragment key={block.id}>{row}{groups?.map((group) => <SubagentRoster key={`${group.turn}:subagents`} group={group} />)}{diffs?.map((diff) => <TurnDiffRollup key={`${diff.turn}:rollup`} diff={diff} cards={rollups.card} />)}{posted?.map(postRow)}</Fragment> : row;
+          const shown = visuals.get(block.id);
+          return diffs?.length || groups?.length || posted?.length || shown?.length ? <Fragment key={block.id}>{row}{shown?.map((visual) => <VisualRow key={visual.id} visual={visual} openSource={openSource} openPage={openPage} />)}{groups?.map((group) => <SubagentRoster key={`${group.turn}:subagents`} group={group} />)}{diffs?.map((diff) => <TurnDiffRollup key={`${diff.turn}:rollup`} diff={diff} cards={rollups.card} />)}{posted?.map(postRow)}</Fragment> : row;
         })}
         {!atEnd && <div className="flex min-h-6 items-center justify-center text-[12px] text-subtext-0"><button type="button" onClick={() => moveWindow(slid(blocks, { from, to }, { nearTop: false, nearEnd: true, upper: false }) ?? null)} data-testid="native-cli-later" className="cursor-pointer rounded-ui bg-transparent px-2 py-0.5 text-subtext-0 [border:0] hover:bg-surface-1 hover:text-fg">Show later messages</button></div>}
         {atEnd && lastTurn && chat.workspaceId && <ChangedFiles turn={lastTurn} load={chat.loadTurnDiff} />}
+        {atEnd && visuals.get("")?.map((visual) => <VisualRow key={visual.id} visual={visual} openSource={openSource} openPage={openPage} />)}
         {atEnd && placed.end.map(postRow)}
         <Receipts items={receipts} />
         {chat.ranCommand && !error && <div className={ROW} role="status" data-testid="native-cli-command-ran"><span className="min-w-0 truncate">Ran <code>{chat.ranCommand}</code> in the CLI. Its output is in Terminal.</span>

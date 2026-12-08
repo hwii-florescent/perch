@@ -79,6 +79,7 @@ import { useNativeChat } from "./chatSession";
 import { useAttachmentPreview } from "./attachments";
 import { ChatMarkdown } from "./views/nativeChat/ChatMarkdown";
 import { CopyButton } from "./views/nativeChat/CopyButton";
+import { ChatVisual } from "./views/nativeChat/ChatVisual";
 import { scopeSessionId, workspaceRecord } from "./terminalScope";
 import { socket } from "./ws";
 import { useZoom, zoomReset } from "./zoom";
@@ -218,8 +219,8 @@ function tabInfo(entry: TabEntry, state: TabPaneState, dirtyKeys: ReadonlySet<st
   const tab = entry.tab;
   const page = tab.kind === "browser" ? pages[entry.id] : undefined;
   return {
-    id: entry.id, kind: tab.kind === "review" ? "review" : tab.kind === "browser" ? "browser" : tab.kind === "mod" ? "mod" : "file",
-    label: tabName(tab), title: tab.path, state, dirty: dirtyKeys.has(entry.id), preview: !!tab.preview, path: tab.path, workspaceId: tab.workspaceId,
+    id: entry.id, kind: tab.kind === "review" ? "review" : tab.kind === "browser" ? "browser" : tab.kind === "mod" ? "mod" : tab.kind === "visual" ? "visual" : "file",
+    label: tabName(tab), title: tab.kind === "visual" ? tabName(tab) : tab.path, state, dirty: dirtyKeys.has(entry.id), preview: !!tab.preview, path: tab.path, workspaceId: tab.workspaceId,
     url: page?.url, icon: page?.icon, blank: isBlankBrowser(tab), mod: tab.mod,
   };
 }
@@ -234,6 +235,7 @@ export function useWorkspaceTabs(): Sdk.WorkspaceTabs {
   const workspaces = usePerchStore((s) => s.workspaces);
   const workspaceOrderByHost = usePerchStore((s) => s.workspaceOrderByHost);
   const workspaceProjects = usePerchStore((s) => s.workspaceProjects);
+  const putAway = usePerchStore((s) => s.putAway);
   const tabShape = usePerchStore((s) => (s.settings?.tabShape === "round" ? "round" : "square"));
   const providers = usePerchStore((s) => s.cliAgentBySession);
   const fileTabs = useFileTabs((s) => s.tabs);
@@ -250,7 +252,7 @@ export function useWorkspaceTabs(): Sdk.WorkspaceTabs {
   }).map(fileTabKey).join("\n"));
   // A saved drag order changes the order.
   useTabOrderVersion();
-  const nav = { sessions, sessionId, activeHostId, activeProject, activeWorkspaceId, workspaces, workspaceOrderByHost, workspaceProjects };
+  const nav = { sessions, sessionId, activeHostId, activeProject, activeWorkspaceId, workspaces, workspaceOrderByHost, workspaceProjects, putAway };
   const ws = effectiveWorkspace(nav);
   const project = effectiveActiveProject(nav);
   const entries = workspaceTabs(nav, fileTabs);
@@ -485,7 +487,7 @@ export function useHome(hostId?: string): string | undefined {
 // 1.5: the native chat (`stock:chat`). Its state and actions are `chatSession.ts`'s; agent text goes only through
 // the fixed `Markdown` (DOMPurify, `perch-ui` as data, links that never navigate Perch).
 export { ChatMarkdown as Markdown } from "./views/nativeChat/ChatMarkdown";
-export { CopyButton, useNativeChat, useAttachmentPreview };
+export { ChatVisual, CopyButton, useNativeChat, useAttachmentPreview };
 
 export { terminalRecords as terminals } from "./modApp";
 /** `terminals()`, again whenever sessions, terminals, hosts, focus, a pin or this device's order change. */
@@ -593,7 +595,8 @@ export function shortcutFor(event: KeyboardEvent, scope?: Sdk.ShortcutScope): Sd
 }
 export { menuDivider as menuDividerClass } from "./components/ui/menu";
 import { Submenu } from "./components/ui/submenu";
-export { Submenu };
+import { MenuCheckItem } from "./components/ui/menu-check-item";
+export { Submenu, MenuCheckItem };
 
 // 1.5: layout content inside a package's own view, with the window layout's nodes. Its terminals are Perch's engines
 // (`PersistentTerminal`, `PersistentAgentTerminal`), borrowed: one already on screen moves in and back, so a package
@@ -643,12 +646,12 @@ export function sdkSurface(): typeof Sdk {
   usePaneLook, agentStateColor, tabStateClass: TAB_PANE_CLASS, segmentClass, AgentIcon, PageIcon, TabDragLayer,
   useHosts, useNavigation, nestSessions, useSessionFolders, useAddProject, useAddProjectRequest, pickFolder,
   SessionDot, HostStateDot, SessionMenu, WorktreeMenu, InstructionsDialog, MemoryDialog, FolderBrowser: DirectoryBrowser, Dialog, ConfirmDialog, Select,
-  menuItemClass, Submenu, rowActionClass, buttonClass: button, beginReorderDrag,
+  menuItemClass, Submenu, MenuCheckItem, rowActionClass, buttonClass: button, beginReorderDrag,
   useResourceState, newId, FileIcon, GitMarker, useGitReview, DiffView,
   terminals: terminalRecords, useTerminals, readTerminal, fetchTerminal, sendToTerminal, layoutTree, focus: focusInfo, useModData,
   useNotifications, iconButton: ICON_BUTTON, useAgentChoices, shortcutFor, menuDividerClass: menuDivider,
   useWorkspaceFiles, CodeEditor, FileAsset: WorkspaceFileAsset, MarkdownPreview: WorkspaceMarkdownPreview, FileEntryMenu, Chevron, assetKind, shortcutLabel, tip,
-  useNativeChat, useAttachmentPreview, Markdown: ChatMarkdown, CopyButton, Layout, useBrowserPages, BrowserPage, SlashPopover, DecisionsDialog,
+  useNativeChat, useAttachmentPreview, Markdown: ChatMarkdown, CopyButton, ChatVisual, Layout, useBrowserPages, BrowserPage, SlashPopover, DecisionsDialog,
   glassClass: glass, tapButtonClass: TAP_BUTTON, GearIcon, PlusIcon, EllipsisIcon,
   // 1.8 settings: BEGIN
   ...settingsSurface,

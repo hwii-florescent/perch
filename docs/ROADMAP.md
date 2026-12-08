@@ -142,6 +142,11 @@ confirmation, and nothing runs until it is accepted. `SessionSummary.runState` i
 only while the lifecycle confirms a `run-*` terminal's process, `exited` only on a confirmed exit and
 `unknown` otherwise (reconnecting, error, no snapshot); Navigator labels each Running, Exited or Unknown. Remote Run
 over a real host is D3's to prove.
+A project's worktree setup command (DECISIONS 2026-11-30) goes through the same admission and terminal: the person
+writes it in the worktree menu's "Setup command…" view, the create form shows it ticked with the computer and the
+folder, and it runs once in the new checkout; worktrees agents create run it only when the project's switch is on.
+It is local only, never read from the repository and never retried (ARCHITECTURE "Run, and a project's worktree
+setup command"). Waiting for setup before a sub-session starts is not built: the sub-session starts at once.
 
 ### Also landed: place history and command marks
 
@@ -642,6 +647,11 @@ browser panes are enforced by `scripts/measure-native-memory.sh`.
 - **Settings:** General, Appearance, Agents, Keyboard, Terminal, Sub-sessions, Notifications, Hosts and Devices (phone
   pairing) are the web's own sections. Memory and instructions screens run too.
 
+- **Keyboard navigation in the stock screens:** built, waiting for the owner's check on the real app (steps in
+  `plans/261202-1818-native-tab-navigation/reports/phase-05-report.md`; [contract](NATIVE.md#keyboard-focus)). Follow-ups:
+  VoiceOver (the stock screens expose no role, label or focus to AccessKit; its own plan), and a Tab press in a
+  300-file Review at 16 ms (about 20 ms now).
+
 **Still Tauri-only:** Settings > Mods and Settings > Permissions as pages (natively they say where the
 app keeps them). The Tauri app has no auto-update, so neither app
 has updates.
@@ -676,6 +686,9 @@ builds of the native client (untried), highlighting in Git review diffs.
 - Structured JSON/CSV/log viewers where useful; workspace-associated
   port forwarding/remote app preview; phone wide-terminal and delivery polish.
 - Sort chats by last updated; chrome font trial remains undecided.
+- **Storage** (built 2026-11-30, [decision](DECISIONS.md)): the popup, rules and rechecked clean are done. Not
+  built: remote hosts, user-added paths, and the Perch tests that leave `perch-*` temp folders behind (a separate
+  bug; Storage only offers to delete them).
 
 ## Release evidence still owed
 
@@ -719,5 +732,6 @@ throwing class `componentWillUnmount`, and a retry of the stock catalog fetch.
 No parity chase, agent kanban, floating terminal, third navigation palette,
 Hosted chat revival, full IDE/debugger, account switching / provider account manager,
 scheduler or autonomous planner (orchestration is runs the user starts, above),
-issue-tracker clone, computer use/design mode or speculative frontend rewrite.
+issue-tracker clone or speculative frontend rewrite. (Computer use and browser design mode became goals
+on 2026-11-30; see [DECISIONS](DECISIONS.md).)
 Do not remove working features/data just because they are off the critical path.

@@ -163,7 +163,7 @@ it.each(["project", "status", "list"])("%s always lists Quickchat terminals, reg
   expect(get("workspace-session-project-agent")).not.toBeNull();
   expect(get("workspace-session-quick-shell")).not.toBeNull();
   expect(get("workspace-session-quick-agent")).not.toBeNull();
-  if (mode === "project") expect(rowsIn("workspace-chats")).toEqual(["quick-agent", "quick-shell"]);
+  if (mode === "project") expect(rowsIn("workspace-chats")).toEqual(["quick-shell", "quick-agent"]);
   if (mode === "status") {
     expect(rowsIn("status-project-idle-s")).toEqual(["quick-shell"]);
     expect(rowsIn("status-project-working-s")).toEqual(["quick-agent"]);
@@ -182,7 +182,28 @@ it.each(["project", "status", "list"])("%s always lists Quickchat terminals, reg
   }
 });
 
-it("a bot's lead is one row of the Bots group, by name, and its home's Project is listed nowhere", () => {
+it("a bot is in no bulk close: not Close all sessions of a Project, not a selection of rows", () => {
+  storage.set("perch.sidebar.organize", "project");
+  const closed: string[] = [];
+  usePerchStore.setState({
+    sessions: [chat("plain"), chat("other"), chat("old", { botName: "Old" }), chat("ann", { projectId: "bots", workspaceId: "home-a", cwd: "/home/.perch/bots/ann", botName: "Ann" })],
+    deleteSession: ((id: string) => { closed.push(id); }) as never,
+    switchSession: () => {},
+  });
+  act(() => root.render(<WorkspaceOverview />));
+  const click = (id: string, init: MouseEventInit = {}) => act(() => get(`workspace-session-${id}`)!.dispatchEvent(new MouseEvent("click", { bubbles: true, ...init })));
+  click("plain", { metaKey: true });
+  click("other", { metaKey: true });
+  expect(get("workspace-selection-count")!.textContent).toBe("2 selected");
+  click("other", { metaKey: true });
+  click("ann", { metaKey: true });
+  expect(get("workspace-selection-count")).toBeNull();
+  act(() => (get("workspace-project-menu-p") as HTMLElement).click());
+  act(() => (document.querySelector('[data-testid^="workspace-project-close-all-"]') as HTMLElement).click());
+  expect(closed.sort()).toEqual(["other", "plain"]);
+});
+
+it("a bot's lead is one row of the Bots group, by name, with its jobs, and its home's Project is listed nowhere", () => {
   storage.set("perch.sidebar.organize", "project");
   // The core sends no Project for the bots' homes: their leads name a Project id the client does not have.
   usePerchStore.setState({ sessions: [
@@ -192,7 +213,22 @@ it("a bot's lead is one row of the Bots group, by name, and its home's Project i
     chat("job", { parentSessionId: "ann", botName: "Ann" }),
   ] });
   act(() => root.render(<WorkspaceOverview />));
-  expect(rowsIn("workspace-bots")).toEqual(["ann", "zed"]);
+  expect(rowsIn("workspace-bots")).toEqual(["ann", "job", "zed"]);
+  expect(get("workspace-session-job")!.parentElement!.hasAttribute("data-sub-session")).toBe(true);
+  expect(rowsIn("workspace-overview").filter((id) => id === "job")).toHaveLength(1);
+  // Their order is by name and age, so no row of the group is dragged.
+  act(() => usePerchStore.setState({ serverInfo: { protocolVersion: 1, capabilities: ["workspace.order.v1"] } as never }));
+  expect(get("workspace-bots")!.querySelector("[data-reorder-id]")).toBeNull();
+  expect(get("workspace-session-plain")!.closest("[data-reorder-id]")).not.toBeNull();
+  act(() => usePerchStore.setState({ serverInfo: null }));
+  // The job shown is lit under its bot, not also as its Project, which has no other session.
+  const filled = () => [...host.querySelectorAll("[class~='group/ph'][class~='bg-surface-1'], [class~='group/ws'][class~='bg-surface-1']")].length;
+  const before = usePerchStore.getState();
+  act(() => usePerchStore.setState({ sessions: before.sessions.filter((s) => s.id !== "plain"), activeWorkspaceId: before.workspaces[0]!.id, sessionId: null }));
+  expect(filled()).toBe(1);
+  act(() => usePerchStore.setState({ sessionId: "job" }));
+  expect(filled()).toBe(0);
+  act(() => usePerchStore.setState({ sessions: before.sessions, activeWorkspaceId: before.activeWorkspaceId, sessionId: before.sessionId }));
   expect(host.textContent).not.toContain("Bots ·");
   act(() => (get("workspace-bots-collapse") as HTMLElement).click());
   expect(rowsIn("workspace-bots")).toEqual([]);
@@ -201,7 +237,7 @@ it("a bot's lead is one row of the Bots group, by name, and its home's Project i
   storage.set("perch.sidebar.organize", "status");
   root = createRoot(host);
   act(() => root.render(<WorkspaceOverview />));
-  expect(rowsIn("status-project-idle-bots")).toEqual(["zed"]);
+  expect(rowsIn("status-project-idle-bots")).toEqual(["ann", "zed"]);
 });
 
 it("In one list uses plain harness marks and the tree's state badges, with no state claims offline", () => {
@@ -380,19 +416,22 @@ describe("reordering", () => {
     expect(document.querySelector('[data-testid^="workspace-session-move-"]')).toBeNull();
   });
 
-  it("Quickchat shows newest first but writes strip order, so a first Move cannot flip the strips", () => {
+  it("Quickchat lists the strip's order, as a project does: a lead's sub-sessions follow it oldest first", () => {
     const quick = { ...project, id: "s", name: "Quickchat", path: "/tmp", quickchat: true };
     const sw = { ...workspace, id: "sw", projectId: "s", path: quick.path };
-    const qc = (id: string, createdAt: number) => chat(id, { createdAt, workspaceId: "sw", projectId: "s", cwd: quick.path });
+    const qc = (id: string, createdAt: number, parentSessionId?: string) => chat(id, { createdAt, workspaceId: "sw", projectId: "s", cwd: quick.path, parentSessionId });
     storage.set("perch.sidebar.organize", "project");
-    usePerchStore.setState({ workspaceProjects: [quick], workspaces: [sw], activeWorkspaceId: "sw", sessions: [qc("a", 1), qc("b", 2), qc("c", 3)] });
+    usePerchStore.setState({ workspaceProjects: [quick], workspaces: [sw], activeWorkspaceId: "sw", sessions: [qc("a", 1), qc("b", 2), qc("c", 3), qc("a1", 4, "a"), qc("a2", 5, "a")] });
     act(() => root.render(<WorkspaceOverview />));
     const ids = () => [...get("workspace-chats")!.querySelectorAll('[data-testid^="workspace-session-"]:not([data-testid^="workspace-session-close-"])')].map((el) => el.getAttribute("data-testid")!.replace("workspace-session-", ""));
-    expect(ids()).toEqual(["c", "b", "a"]);
-    // Move c down on screen (past b): in strip order b goes before c, a stays first.
-    menuOf("workspace-session-c");
-    act(() => (document.querySelector('[data-testid="workspace-session-move-down-c"]') as HTMLElement).click());
-    expect(setOrder).toHaveBeenCalledWith("local", { sessions: ["a", "c", "b"] });
+    // The strip's order (`useWorkspaceTabs`): oldest first, each sub-session right after its lead.
+    expect(ids()).toEqual(["a", "a1", "a2", "b", "c"]);
+    // Move b down on screen (past c): written as shown, with nothing mirrored.
+    menuOf("workspace-session-b");
+    act(() => (document.querySelector('[data-testid="workspace-session-move-down-b"]') as HTMLElement).click());
+    const written = (setOrder.mock.calls.at(-1)![1] as { sessions: string[] }).sessions;
+    expect(written.indexOf("a")).toBeLessThan(written.indexOf("c"));
+    expect(written.indexOf("c")).toBeLessThan(written.indexOf("b"));
   });
 
   it("a project Move keeps the positions of projects this viewer does not list", () => {

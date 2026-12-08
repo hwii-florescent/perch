@@ -19,6 +19,7 @@ import { buttonClass as button, cn, Dialog, Select } from "@perch/sdk";
 const AGENTS = ["claude", "codex", "pi", "omp"].map((name) => ({ value: name, label: name }));
 const FIELD = "rounded-ui bg-surface-1 px-2 py-1 text-inherit [border:0] [font:inherit]";
 const NO_LEASE = "Another view holds this terminal's input. Take control of the terminal to answer these.";
+const STOPPED = "This bot is stopped. Start it to approve a task or deliver a message.";
 /** What the task will run with, as the person would read it. */
 export function optionsLine(item) {
     // A bot's job names the Project its Start runs in, so the person sees which repository they approve.
@@ -43,7 +44,7 @@ export function nameOf(item) {
 export function rowsOf(cards) {
     return cards.flatMap((card) => card.items.filter((item) => item.state === "pending").map((item) => ({ card, item })));
 }
-function Details({ card, item, canAct, back, run, here }) {
+function Details({ card, item, canAct, canCancel, back, run, here }) {
     const efforts = card.efforts ?? {};
     const [agent, setAgent] = useState(item.agent);
     const [model, setModel] = useState(item.model ?? "");
@@ -148,7 +149,7 @@ function Details({ card, item, canAct, back, run, here }) {
                     }),
                     _jsx("button", {
                         type: "button",
-                        disabled: !canAct,
+                        disabled: !canCancel,
                         "data-testid": "native-cli-suggestion-cancel",
                         onClick: () => run({ action: "dismiss" }),
                         className: button({ size: "sm" }),
@@ -279,6 +280,99 @@ function Outbox({ posts, canAct, act }) {
         ]
     });
 }
+/** What became of a bot's post that needs an answer. */
+export function unsentLine(post) {
+    if (post.state === "unresolved")
+        return `Message from ${outboxPlace(post)} may not have reached the bot`;
+    const what = `${post.kind === "report" ? "Report" : "Reply"} to ${outboxPlace(post)}`;
+    return post.state === "failed" ? `${what} not sent` : `${what} may not have been sent`;
+}
+/** A bot's replies that were not sent or may not have been, and the messages Perch cannot show reached it: send or
+ * deliver again, or Dismiss. Perch never does either by itself. */
+function Unsent({ posts, canAct, act }) {
+    const [busy, setBusy] = useState(false);
+    const [note, setNote] = useState("");
+    const answer = async (click) => {
+        setBusy(true);
+        setNote("");
+        try {
+            const result = await act(click);
+            if (result.outcome === "refused")
+                setNote(result.reason || "Perch refused");
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    return _jsxs("section", {
+        "aria-label": "Not sent or not confirmed",
+        className: "grid gap-1",
+        "data-testid": "native-cli-unsent",
+        children: [
+            _jsx("h3", {
+                className: "m-0 text-[0.8rem] font-semibold text-subtext-0",
+                children: "Not sent or not confirmed"
+            }),
+            _jsx("ul", {
+                className: "m-0 grid max-h-[40vh] list-none gap-1 overflow-y-auto p-0",
+                children: posts.map((post) => {
+                    const again = post.state === "unresolved" ? "deliver_again" : "retry_post";
+                    return _jsxs("li", {
+                        className: "grid gap-1 rounded-ui bg-surface-0 px-2 py-1 text-[0.8rem]",
+                        "data-testid": "native-cli-unsent-post",
+                        "data-post": post.id,
+                        "data-state": post.state,
+                        children: [
+                            _jsxs("div", {
+                                className: "flex items-center gap-2",
+                                children: [
+                                    _jsx("span", {
+                                        className: "min-w-0 flex-1 truncate text-subtext-0",
+                                        title: post.reason,
+                                        "data-testid": "native-cli-unsent-line",
+                                        children: unsentLine(post)
+                                    }),
+                                    _jsx("button", {
+                                        type: "button",
+                                        disabled: !canAct || busy,
+                                        "data-testid": "native-cli-unsent-again",
+                                        onClick: () => void answer({ action: again, postId: post.id }),
+                                        className: button({ size: "sm", variant: "soft" }),
+                                        children: again === "retry_post" ? "Retry" : "Deliver again"
+                                    }),
+                                    _jsx("button", {
+                                        type: "button",
+                                        disabled: !canAct || busy,
+                                        "data-testid": "native-cli-unsent-dismiss",
+                                        onClick: () => void answer({ action: "dismiss_post", postId: post.id }),
+                                        className: button({ size: "sm" }),
+                                        children: "Dismiss"
+                                    })
+                                ]
+                            }),
+                            post.reason && _jsx("span", {
+                                className: "text-yellow [overflow-wrap:anywhere]",
+                                "data-testid": "native-cli-unsent-reason",
+                                children: post.reason
+                            }),
+                            _jsx("p", {
+                                className: "m-0 max-h-24 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]",
+                                "data-testid": "native-cli-unsent-text",
+                                children: post.text
+                            })
+                        ]
+                    }, post.id);
+                })
+            }),
+            note && _jsx("div", {
+                className: "text-[0.8rem] text-yellow",
+                role: "status",
+                "data-testid": "native-cli-unsent-note",
+                children: note
+            })
+        ]
+    });
+}
 /** The held messages' section: each with its sender, text, Open, Deliver and Discard, and both for all when several wait.
  * The core decides and says why it refused. */
 function Held({ held, canAct, act, onOpen }) {
@@ -400,11 +494,16 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
     const open = rows.find((row) => row.item.id === selected);
     const held = inbound?.state.held ?? [];
     const outbox = (inbound?.state.posts ?? []).filter((post) => post.state === "held");
-    const count = rows.length + held.length + outbox.length;
+    // The core's count (`bots_waiting`): not the note to a refused sender.
+    const unsent = (inbound?.state.posts ?? []).filter((post) => post.kind !== "refusal" && ["failed", "unconfirmed", "unresolved"].includes(post.state));
+    const count = rows.length + held.length + outbox.length + unsent.length;
     // Nothing waits any more: the dialog has nothing left to say.
     useEffect(() => { if (!count)
         onClose(); }, [count, onClose]);
+    const stopped = inbound?.state.stopped === true;
+    const canAnswer = canAct || stopped;
     const off = !canAct || busy;
+    const offCancel = !canAnswer || busy;
     const say = (key, result) => {
         const ok = result.outcome === "started" || result.outcome === "dismissed" || result.outcome === "handed";
         setNotes((all) => ({ ...all, [key]: ok ? "" : result.reason || (result.outcome === "partial" ? "Some tasks were not started" : "Perch refused") }));
@@ -456,11 +555,11 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
         onClose: onClose,
         testId: "terminal-decisions",
         children: [
-            !canAct && _jsx("div", {
+            !canAct && (!stopped || rows.length + held.length > 0) && _jsx("div", {
                 className: "text-[0.8rem] text-yellow",
                 role: "status",
                 "data-testid": "native-cli-suggestion-lease",
-                children: NO_LEASE
+                children: stopped ? STOPPED : NO_LEASE
             }),
             open ? _jsxs(_Fragment, { children: [notes[open.item.id] && _jsx("div", {
                         className: "text-[0.8rem] text-yellow",
@@ -471,6 +570,7 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
                         card: open.card,
                         item: open.item,
                         canAct: !off,
+                        canCancel: !offCancel,
                         back: () => setSelected(null),
                         run: (click) => void act(open.item.id, open.card.id, { ...click, suggestionId: open.item.id }),
                         here: onSendHere ? () => void here(open.card.id, open.item) : undefined
@@ -536,7 +636,7 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
                                         }),
                                         _jsx("button", {
                                             type: "button",
-                                            disabled: off,
+                                            disabled: offCancel,
                                             "data-testid": "native-cli-suggestion-cancel",
                                             onClick: () => void act(item.id, card.id, { action: "dismiss", suggestionId: item.id }),
                                             className: button({ size: "sm" }),
@@ -554,7 +654,7 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
                                 children: [
                                     _jsx("button", {
                                         type: "button",
-                                        disabled: off,
+                                        disabled: offCancel,
                                         "data-testid": "native-cli-suggestion-cancel-all",
                                         onClick: () => void all({ action: "dismiss" }),
                                         className: button({ size: "sm" }),
@@ -571,7 +671,11 @@ export default function TerminalDecisions({ cards, canAct, onAct, onClose, inbou
                                 ]
                             })] }), inbound && outbox.length > 0 && _jsx(Outbox, {
                         posts: outbox,
-                        canAct: canAct,
+                        canAct: canAnswer,
+                        act: inbound.act
+                    }), inbound && unsent.length > 0 && _jsx(Unsent, {
+                        posts: unsent,
+                        canAct: canAnswer,
                         act: inbound.act
                     }), inbound && held.length > 0 && _jsx(Held, {
                         held: held,

@@ -1,0 +1,25 @@
+classDiagram
+    class Session {
+      +String id
+      +String agent
+      +start()
+      +stop()
+    }
+    class Workspace {
+      +String path
+      +tabs()
+    }
+    class Visual {
+      +String id
+      +String mediaType
+      +u64 size
+    }
+    class Message {
+      +String text
+      +Vec~Visual~ visuals
+    }
+    Workspace "1" --> "*" Session
+    Session "1" --> "*" Message
+    Message "1" o-- "*" Visual
+    Visual <|-- Diagram
+    Visual <|-- Picture

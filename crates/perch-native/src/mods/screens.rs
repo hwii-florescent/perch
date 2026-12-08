@@ -14,7 +14,8 @@
 //!   `terminal-search` (`terminal-search#<tab id>`, while its find is open) and `phone-size`
 //!   (`phone-size#<tab id>`, while a phone holds its size and this window may take it back), and
 //!   `files`: the explorer in the drawer's Files tab (`files#drawer`) and a file's editor in each
-//!   file tab's pane (`files#<tab id>`);
+//!   file tab's pane (`files#<tab id>`), and `browser-notes` (`browser-notes#<page key>`, Design mode's tray beside a
+//!   page);
 //! - floating, opened by the window over the whole of it, as the web's take the whole page:
 //!   `navigator`, `pane-menu`, `tab-menu`, `confirm`, `dialog`, `new-session`, `session-split`,
 //!   `keybind-help`, `launcher`, `instructions`, `memory`, `context-bridge` and `terminal-decisions` (modal), `toast` and `tab-drag`
@@ -228,6 +229,13 @@ pub const SCREENS: &[Screen] = &[
         width: 0.,
         height: 43.,
     },
+    // Design mode's notes tray beside its page (`browser-notes#<page key>`).
+    Screen {
+        id: "browser-notes",
+        place: Place::InFlow,
+        width: 300.,
+        height: 0.,
+    },
     // A lead's Pending decisions chip under its terminal (`terminal-suggestions#<tab id>`, while a task waits).
     Screen {
         id: "terminal-suggestions",
@@ -272,6 +280,13 @@ pub const SCREENS: &[Screen] = &[
     // The dialog that chip opens: every task a lead suggested, to approve or cancel.
     Screen {
         id: "terminal-decisions",
+        place: MODAL,
+        width: 0.,
+        height: 0.,
+    },
+    // Storage: this computer's leftovers, from the app menu and Settings > General.
+    Screen {
+        id: "storage",
         place: MODAL,
         width: 0.,
         height: 0.,
@@ -500,7 +515,23 @@ impl Screens {
             opening: self.openings,
             props,
         });
+        self.publish_top_modal(cx);
         true
+    }
+
+    /// Tells the mods which modal screen is on top and as which opening (`Perch::set_top_modal`).
+    fn publish_top_modal(&self, cx: &mut App) {
+        if let Some((_, perch)) = mods(cx) {
+            perch.set_top_modal(
+                self.top_modal()
+                    .and_then(|id| self.opening(id).map(|opening| (id, opening))),
+            );
+        }
+    }
+
+    /// The view of open floating screen `id`, once it has one.
+    pub fn floating_view(&self, id: &str) -> Option<Entity<ModView>> {
+        self.floating.iter().find(|f| f.id == id)?.view.clone()
     }
 
     /// Which opening of floating screen `id` is open, if it is.
@@ -567,6 +598,7 @@ impl Screens {
         }
         let mut open = self.floating.remove(at);
         self.leaving.extend(open.view.take());
+        self.publish_top_modal(cx);
         Some(open)
     }
 

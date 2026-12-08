@@ -1,7 +1,14 @@
 import { effectiveWorkspace, usePerchStore } from "./store";
-import { useFileTabs } from "./fileTabs";
+import { fileTabKey, isBlankBrowser, useFileTabs } from "./fileTabs";
+import { useBrowserPages } from "./browserPages";
+import { activateTab, currentTabs, saveTabStrip, tabOrderKey } from "./workspaceTabs";
+import { focusedSplit } from "./tiledPanes";
+import { useSplitSets } from "./splitSets";
+import { dropTab } from "./tabDrag";
+import { moveBeside } from "./tabOrder";
 import { requestFileLinks } from "./views/nativeChat/fileLinks";
 import { openFileAction } from "./workspaceActions";
+import { isPhoneDevice } from "./responsive";
 
 export const BROWSER_SEARCH_ENGINES = [
   { id: "google", label: "Google", url: "https://www.google.com/search" },
@@ -67,23 +74,68 @@ export function openExternal(raw: string): void {
   else window.open(url, "_blank", "noopener");
 }
 
-/** A click on a link in a terminal or agent TUI: Cmd/Ctrl+click opens a web link in the OS browser, a plain click in
- * perch's own browser tab in the workspace on screen. A local file opens inside Perch, as VS Code opens a terminal's
+/** A click on a link in a terminal or agent TUI: a web link opens as `openWebLink` says. A local file opens inside Perch, as VS Code opens a terminal's
  * file link: the core resolves it (`fs.links`) to a file of the local workspace holding it, and a plain click opens it
  * in that workspace's file tab, which shows any kind and runs nothing; a folder, a file in no workspace, or Cmd/Ctrl+
  * click is shown in Finder, which launches nothing. A program's link never reaches the OS's default app, nor the
  * browser tab, whose page could run. `hostId` is the host whose program printed the link (the terminal's or chat's
  * session), `undefined` when unknown. */
-export function openTerminalLink(event: Pick<MouseEvent, "metaKey" | "ctrlKey">, uri: string, hostId: string | undefined): void {
+export function openTerminalLink(event: LinkClick, uri: string, hostId: string | undefined): void {
   // A path a remote host's program printed names a file on that host, never one on this computer: only a
   // link from a known local origin opens a local file, whatever workspace is focused.
   const local = tauriInvoke && hostId === "local" ? fileLinkHref(uri) : null;
   if (local) return void openLocalFileLink(event, local);
   const url = webUrl(uri);
-  if (!url) return;
-  const workspace = effectiveWorkspace(usePerchStore.getState());
-  if (event.metaKey || event.ctrlKey || !workspace) openExternal(url);
-  else useFileTabs.getState().open(workspace.id, url, "browser");
+  if (url) openWebLink(event, url);
+}
+
+type LinkClick = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey">;
+
+/** A person's click on web link `url`: Settings > General > Browser says where (`browserLinks`, Perch by
+ * default), Shift held says the other place, and Cmd/Ctrl alone the OS browser. In Perch, a page of the workspace on
+ * screen already at that address is used; else a new page takes the place of the browser on screen, or opens beside
+ * the focused pane when no browser is on screen (as a tab of its own when that split is full). The native window's
+ * `open_web_link` is the same rule. */
+export function openWebLink(event: LinkClick, url: string): void {
+  const state = usePerchStore.getState();
+  const workspace = effectiveWorkspace(state);
+  const perchFirst = state.settings?.browserLinks !== "system";
+  const inPerch = event.shiftKey ? !perchFirst : perchFirst && !event.metaKey && !event.ctrlKey;
+  // The phone has no browser pane to show a page in.
+  if (!inPerch || !workspace || isPhoneDevice()) return void openExternal(url);
+  const href = new URL(url).href;
+  const atAddress = (address: string | undefined) => {
+    try { return !!address && new URL(address).href === href; } catch { return false; }
+  };
+  const pages = useBrowserPages.getState().pages;
+  const { tabs, activeId } = currentTabs();
+  const browsers = tabs.flatMap((entry) => (entry.kind === "resource" && entry.tab.kind === "browser" && entry.tab.workspaceId === workspace.id ? [entry] : []));
+  const found = browsers.find((entry) => atAddress(pages[entry.id]?.url ?? (isBlankBrowser(entry.tab) ? undefined : entry.tab.path)));
+  const split = focusedSplit();
+  const shown = split?.ids ?? (activeId ? [activeId] : []);
+  if (found && shown.includes(found.id)) return activateTab(found);
+  const onScreen = browsers.find((entry) => shown.includes(entry.id));
+  let key = found?.id;
+  if (!key) {
+    // A tab named by this address that has moved on keeps its page: this one is new.
+    const named = fileTabKey({ workspaceId: workspace.id, path: url, kind: "browser" });
+    const path = useFileTabs.getState().tabs.some((tab) => fileTabKey(tab) === named) ? `blank:${crypto.randomUUID()}` : url;
+    key = fileTabKey({ workspaceId: workspace.id, path, kind: "browser" });
+    if (path !== url) useBrowserPages.getState().remember(key, url);
+    useFileTabs.getState().open(workspace.id, path, "browser");
+  }
+  const order = tabOrderKey(usePerchStore.getState());
+  if (onScreen) {
+    // A page shown alone is simply followed by the new one.
+    if (split && order) {
+      useSplitSets.getState().replace(onScreen.id, key);
+      saveTabStrip(order, moveBeside(currentTabs().tabs.map((entry) => entry.id), key, onScreen.id, false));
+    }
+  } else if (activeId && activeId !== key) {
+    return dropTab(key, activeId, "right");
+  }
+  const entry = currentTabs().tabs.find((candidate) => candidate.id === key);
+  if (entry) activateTab(entry);
 }
 
 /** The local workspace whose folder holds `path` most closely (a worktree can sit inside its repository's). */

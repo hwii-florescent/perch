@@ -333,7 +333,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("perch-turn-worker-{}", Uuid::new_v4()));
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let init = std::process::Command::new("git")
+        let init = crate::source_control::git_command()
             .args(["-c", "core.hooksPath=/dev/null", "init", "-q"])
             .current_dir(&repo)
             .status()
@@ -362,7 +362,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("perch-turn-count-{}", Uuid::new_v4()));
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let init = std::process::Command::new("git")
+        let init = crate::source_control::git_command()
             .args(["-c", "core.hooksPath=/dev/null", "init", "-q"])
             .current_dir(&repo)
             .status()
@@ -425,7 +425,7 @@ mod tests {
             let repo = root.join("repo");
             std::fs::create_dir_all(&repo).unwrap();
             let git_command = |args: &[&str]| {
-                let result = std::process::Command::new("git")
+                let result = crate::source_control::git_command()
                     .args([
                         "-c",
                         "core.hooksPath=/dev/null",
@@ -518,7 +518,7 @@ mod tests {
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let git_command = |args: &[&str]| {
-            let result = std::process::Command::new("git")
+            let result = crate::source_control::git_command()
                 .args([
                     "-c",
                     "core.hooksPath=/dev/null",

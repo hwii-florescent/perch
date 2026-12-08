@@ -97,7 +97,7 @@ A package's default export is a React component. It receives:
     `SelectProps`, `TabMenuScreenProps`, `PaneMenuScreenProps`,
     `FileMenuScreenProps`, `NewSessionScreenProps`, `LauncherProps`,
     `NavigatorScreenProps`, `FolderBrowserProps`, `WorktreeScreenProps`,
-    `InstructionsScreenProps`, `MemoryScreenProps`, `CloseGuardProps`,
+    `InstructionsScreenProps`, `MemoryScreenProps`, `StorageScreenProps` (1.13), `CloseGuardProps`,
     `TabDragProps`, `OnboardingProps` and `ContextBridgeScreenProps`. The data
     comes in props and each action is a function in `actions` (or an `on…`
     callback), so a copy shows the same things and does the same things, and
@@ -197,14 +197,14 @@ The command fails when any copy of the current revision failed.
 - The core keeps the last 256 reports and 16 open questions. Past that it drops
   the oldest. A screen's reports go when it disconnects.
 
-## API reference (1.16)
+## API reference (1.20)
 
 The full signatures and field docs are in `perch-sdk.d.ts`; this lists what each
 export is for.
 
 ### `version: string`
 
-This page's SDK version, as semver (`"1.16.0"`). 1.1 added `assetUrl`,
+This page's SDK version, as semver (`"1.20.0"`). 1.1 added `assetUrl`,
 `useInstance` and `useInstanceState`; 1.2 the status bar, tab strip and pane
 header surface; 1.3 navigation (the sidebar); 1.4 resources (the Git review,
 `useResourceState`, and the terminal, layout and focus queries); 1.5 files, the
@@ -224,7 +224,14 @@ panes `session` (`content` is now the drawer's tool), and the files screen is al
 adds `Submenu`, a menu row that opens a list of choices beside the menu (hover, click or keyboard). 1.12 adds
 the review's diff (`DiffView`). 1.13 adds `tip(label, command)`. 1.14 adds `formatPath(path, max?, home?)` and `useHome(hostId?)`. 1.15 adds `DecisionsDialog`, the Pending decisions dialog
 (`stock:terminal-decisions`) the chat opens from its chip, with held messages and Do it here. 1.16 adds
-`useAttachmentPreview(path)` and `NativeUiMessage.attachments`, the pictures a person sent with a message.
+`useAttachmentPreview(path)` and `NativeUiMessage.attachments`, the pictures a person sent with a message. 1.17 adds
+`ChatVisual` and `NativeUiTranscript.visuals`, the pictures an agent showed with `perch show`. 1.18 adds Design mode:
+the browser toolbar's `design` toggle, the notes tray `stock:browser-notes` (`BrowserNotesProps`), the browser source
+of `ContextSource` and Ask agent's `pictures`. 1.19 adds `MenuCheckItem`, a menu row that is on or off with its
+check at the right end, `SelectOption.description` (a short line under an option's label), and the diff's
+`GitDiffFile.deferred`, `tooLarge`, `oldSize` and `newSize` with `loadDiffFile(path)` for a comparison too large
+to read whole. 1.20 adds no export: `Navigation.savedBots`, bots' jobs in `Navigation.bots`, `BotsSettingsProps.open`,
+`InboundState.stopped`, and `SuggestionAction.generation` is optional.
 
 ### `useKeybindings(): KeybindEntry[]`
 
@@ -337,7 +344,10 @@ within what it is given, drag, menus and look.
   `loading`, `error`, `reorderable`; the active workspace and session; and
   `shortcuts` while the workspace keys' modifiers are held. A session's
   `section` already holds a chat in Done while it is read. A plain terminal is
-  listed only with `showTerminals`.
+  listed only with `showTerminals`. `bots` are the host's bots by name, each
+  lead followed by its jobs, which are in no list of the Project they run in.
+  `savedBots` (the desktop window, this computer only) also has the bots
+  without a session, with each one's state and a source's problem.
 - `nestSessions(list)` puts each sub-session after its lead.
 - `useSessionFolders()`: for a host without projects, its sessions by folder.
 - `useAddProject()` registers a folder (`add(path, name?, hostId?)`, `status`,
@@ -353,6 +363,10 @@ within what it is given, drag, menus and look.
   `worktree.remove`, `worktree.cancel`, `worktree.retry`, `worktree.dismiss`,
   `host.select`, `host.enable`, `host.refresh`, `folder.select`,
   `quickchat.new`, plus `sessions.new`, `global.needsYou` and `app.settings`.
+  In the desktop window `app.settings` takes `{page?, bot?}` (a bot's id, or
+  `"new"`), and `bots.start {id}` and `bots.stop {id}` run only while the
+  screen handles the person's own click or key: nothing else starts a bot.
+  Stop asks what becomes of the bot's jobs.
   The core keeps the order a move writes, so every screen shows it.
 - `beginReorderDrag(event, options)`: Perch's list drag (the item follows the
   pointer, the others slide aside); write the order in `onEnd`.
@@ -392,6 +406,11 @@ unsent work.
   are never props). The screen gives view state (`path`, `wrap`, `selection`,
   the comment being edited) and hears line selection, the `＋`, Ask agent and
   the thread actions through callbacks. The native client draws it natively.
+  Optional, native only for now: `onOpenFile(path)` offers Open file on the
+  header of each file that still exists, and `onShowAllLines()` makes the
+  "N unmodified lines" rows between hunks a press that shows every line.
+  `onTopFile(path)` hears which file a wheel or trackpad scroll brought to the
+  top, once per file (not after a `reveal`).
 - `FileIcon`, `GitMarker`: Perch's file icon and Git state mark. `Select` takes
   `freeText` and `placeholder`.
 - `terminals()` and the hook `useTerminals()`: every session's terminal on
@@ -470,6 +489,10 @@ for actions.
   `terminal.peek` again closes it); `terminal.park` (`terminal.unkeep`) puts a
   peek away and refuses when there is none. None of them starts, stops or
   restarts a process.
+- Keyboard in the native window: a React screen gets Tab and Shift-Tab in the DOM's order (`tabIndex`, disabled and
+  hidden controls skipped), the `:focus-visible` ring after a key, and Return (button, link, summary) or Space (button, summary, `role=button`) as a click, and Space ticking a check box or radio, with no code of its own; `preventDefault` on the key event keeps a key for the screen. The keys `F6` and
+  `Shift-F6` (`focus.region.next`, `focus.region.prev`, rebound in Settings > Keyboard) move the keyboard between the window's parts
+  and Escape gives it back to the pane; a modal screen wraps Tab inside itself.
 
 Legacy single-file mods get layout content in their floating surfaces:
 `api.overlay({ layout, width?, height? })`, `api.popup(anchor, { layout })` and
@@ -593,10 +616,19 @@ the phone-size notice are stock screens: `stock:start`, `stock:editor-menu`,
 - `useAttachmentPreview(path: string): string | null | undefined` (1.16): the `<img>` source of a picture sent with a
   message (`NativeUiMessage.attachments[].path`, the file Perch staged for it). `undefined` while it loads, `null` when
   Perch no longer has it; only files staged for attachments are served.
+- `ChatVisual({ visual, full? })` (1.17): a picture an agent showed in the chat (`perch show`;
+  `NativeUiTranscript.visuals`, each drawn after the block its `after` names, or after the last block when empty). It
+  fills the box it is put in, so give the box its size (`width`/`height` are the picture's own, when known); `full`
+  is the enlarged view, fitted to its box. It draws the core's copy at `{base}visual?id=` and nothing else: the web's
+  `<img>` (no script, nothing an SVG names, the route's sandbox headers besides); the native client's `chat-visual`
+  engine, decoded off the script at display size and let go on unmount. A fixed part: a copy of `stock:chat` decides
+  where and how large, never how the picture is decoded. Draw a `kind` other than "picture" or "svg" as a quiet row
+  ("This app cannot show this visual."), so a later kind needs no new capability.
 - `DecisionsDialog(props: DecisionsDialogProps)` (1.15): the Pending decisions
   dialog, as the chat opens it: waiting suggested tasks (Approve, Cancel, their
   details, Approve all, Cancel all), and with `inbound` the messages held for the
-  session's person (Deliver, Discard, Deliver all). The core decides each answer.
+  session's person (Deliver, Discard, Deliver all) and a bot's posts that wait for them
+  (Post, Edit, Discard; Retry, Deliver again, Dismiss). The core decides each answer.
 - What each does stays Perch's whatever copy shows:
   - **Start** (`kind`: `connecting`, `home`, `workspace`, `cli`): a session
     starts on the right host, in the chosen place or this session resumed in
@@ -772,7 +804,7 @@ Stock screens now: `keybind-help`, `status`, `tabs`, `pane-header`,
 pages (`settings-general` … `settings-permissions`, above), `start`,
 `editor-menu`, `terminal-search`, `slash-popover`, `session-split`,
 `phone-size`, `terminal-toolbar`, `agent-control`, `dock-tab`, `dock-actions`,
-`browser-toolbar`, and the phone's `mobile-header`, `mobile-switcher`,
+`browser-toolbar`, `browser-notes`, and the phone's `mobile-header`, `mobile-switcher`,
 `mobile-panes`, `mobile-files` and `mobile-keys`. What Perch keeps for itself,
 and why, is listed in docs/DECISIONS.md (2026-11-09, "Terminal and dock chrome,
 the browser toolbar and the phone's screens"). The dialogs and

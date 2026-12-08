@@ -32,7 +32,7 @@ export function workspaceTabs(nav: ProjectNavState, resources: FileTab[]): TabEn
   const entries: TabEntry[] = [
     ...activeWorkspaceSessions(nav).map((session): TabEntry => ({ id: session.id, kind: "session", session })),
     // A scoped tab (a terminal's file) shows only while that terminal is on screen, or once it has closed.
-    ...(ws ? resources.filter((tab) => tab.workspaceId === ws.id && (!tab.scope || scopeSessionId(tab.scope) === nav.sessionId || !nav.sessions.some((session) => session.id === scopeSessionId(tab.scope!)))) : [])
+    ...(ws ? resources.filter((tab) => tab.workspaceId === ws.id && (!tab.scope || scopeSessionId(tab.scope) === nav.sessionId || nav.putAway?.includes(scopeSessionId(tab.scope)!) || !nav.sessions.some((session) => session.id === scopeSessionId(tab.scope!)))) : [])
       .map((tab): TabEntry => ({ id: fileTabKey(tab), kind: "resource", tab })),
   ];
   const key = tabOrderKey(nav);
@@ -152,6 +152,7 @@ export function tabName(tab: FileTab): string {
   if (tab.kind === "review") return "Changes";
   if (tab.kind === "mod" && tab.mod === PROJECT_HOME) return `${String(tab.props?.name ?? "Project")} home`;
   if (tab.kind === "mod") return tab.mod ?? tab.path;
+  if (tab.kind === "visual") return tab.title || "Page";
   if (tab.kind === "browser") {
     const page = useBrowserPages.getState().pages[fileTabKey(tab)];
     const url = page?.url || (isBlankBrowser(tab) ? "" : tab.path);

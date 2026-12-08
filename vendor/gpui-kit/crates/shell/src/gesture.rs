@@ -13,7 +13,7 @@ pub enum Gesture {
     Key(gpui::Keystroke),
     /// Files dropped from outside, these paths.
     Drop(Vec<PathBuf>),
-    /// A mouse button pressed or released, or a click.
+    /// A mouse button pressed or released on the element whose handler runs, or a click on it.
     Press,
 }
 
