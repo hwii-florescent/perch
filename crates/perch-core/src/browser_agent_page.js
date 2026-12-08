@@ -479,6 +479,25 @@
   // Nothing here calls `focus()`: WebKit hands the page the window's keyboard when a script focuses an element
   // (measured), and the person's keyboard stays where it is. `focus` and Tab move an agent's own focus, kept in this
   // world for the document, with the focus events a real move fires; `type` and `press` without a ref go to it.
+  // `KeyboardEvent.code` and the legacy `keyCode` of a key name or a character (US layout), as WebKit reports them.
+  const CODES = { "-": "Minus", "=": "Equal", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", ";": "Semicolon",
+    "'": "Quote", ",": "Comma", ".": "Period", "/": "Slash", "`": "Backquote", " ": "Space" };
+  const KEYCODES = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, " ": 32, PageUp: 33, PageDown: 34, End: 35, Home: 36,
+    ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, ";": 186, "=": 187, ",": 188, "-": 189,
+    ".": 190, "/": 191, "`": 192, "[": 219, "\\": 220, "]": 221, "'": 222 };
+  const codeOf = (name) => {
+    if (/^[a-z]$/i.test(name)) return "Key" + name.toUpperCase();
+    if (/^[0-9]$/.test(name)) return "Digit" + name;
+    if (CODES[name]) return CODES[name];
+    return /^(Enter|Tab|Escape|Backspace|Delete|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|F([1-9]|1[0-2]))$/.test(name) ? name : "";
+  };
+  const keyCodeOf = (name) => {
+    if (KEYCODES[name] !== undefined) return KEYCODES[name];
+    const f = /^F([1-9]|1[0-2])$/.exec(name);
+    if (f) return 111 + Number(f[1]);
+    return /^[a-z0-9]$/i.test(name) ? name.toUpperCase().charCodeAt(0) : 0;
+  };
+
   // A navigation checks where the page is and goes in the same step.
   function act() {
     const before = where();
@@ -501,17 +520,75 @@
       // Words are acted on through the element they are in.
       el = elementOf(el);
     }
+    // Where `drag` lets go: found and checked as the first element is.
+    let to = null;
+    if (request.to) {
+      const found = lookup(String(request.to));
+      if (found.error) return refuse(found.error);
+      to = elementOf(found.node);
+      if (request.saidTo && !reads(found.node, request.saidTo)) return refuse("stale_ref");
+    }
     const done = (emulated) => reply({ ok: true, synthetic: true, before, emulated });
     const view = document.defaultView;
     const center = (node) => {
       const b = node.getBoundingClientRect();
       return { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 };
     };
-    const mouse = (node, type) => {
+    const modifiers = (list) => ({ shiftKey: list.includes("Shift"), ctrlKey: list.includes("Control"),
+      altKey: list.includes("Alt"), metaKey: list.includes("Meta") });
+    // `at`: a point of the page's own (a drag's, a click's); else the middle of the element.
+    const mouse = (node, type, extra, at) => {
       const Kind = type.startsWith("pointer") ? view.PointerEvent || view.MouseEvent : view.MouseEvent;
+      const button = extra && extra.button || 0;
       node.dispatchEvent(new Kind(type, Object.assign({ bubbles: !type.endsWith("enter"), cancelable: true,
-        composed: true, view, button: 0, buttons: type.endsWith("down") ? 1 : 0 }, center(node))));
+        composed: true, view, button, buttons: type.endsWith("down") ? (button === 2 ? 2 : 1) : 0 }, at || center(node),
+        extra)));
     };
+    // What is on top at a point, through open shadow roots.
+    const topAt = (x, y) => {
+      let hit = document.elementFromPoint(x, y);
+      for (let inner = hit && hit.shadowRoot && hit.shadowRoot.elementFromPoint(x, y); inner && inner !== hit;
+        inner = hit.shadowRoot && hit.shadowRoot.elementFromPoint(x, y)) hit = inner;
+      return hit;
+    };
+    const inside = (node, outer) => {
+      for (let n = node; n; n = n.parentNode || n.host) if (n === outer) return true;
+      return false;
+    };
+    // Where a click on `node` lands: its middle, scrolled into view, with what covers it named when it is not the
+    // element or something inside it. A box too small to click (a hidden checkbox) is clicked through its label.
+    const aim = (node) => {
+      const hidden = node.localName === "input" && ["checkbox", "radio"].includes((node.type || "").toLowerCase());
+      const label = hidden && node.labels && node.labels[0];
+      const target = label && (node.offsetWidth < 4 || node.offsetHeight < 4 || getComputedStyle(node).opacity === "0")
+        ? label : node;
+      target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const box = Array.from(target.getClientRects()).find((r) => r.width > 0 && r.height > 0);
+      if (!box) return { error: "not_in_view" };
+      const left = Math.max(box.left, 0), right = Math.min(box.right, view.innerWidth);
+      const top = Math.max(box.top, 0), bottom = Math.min(box.bottom, view.innerHeight);
+      if (right <= left || bottom <= top) return { error: "not_in_view" };
+      const x = (left + right) / 2, y = (top + bottom) / 2;
+      const hit = topAt(x, y);
+      const owner = hit && hit.closest && hit.closest("label");
+      if (hit && !inside(hit, target) && !(owner && owner.control === node)) {
+        const [role, name] = callOf(hit);
+        return { error: "covered", covering: { role, name } };
+      }
+      return { x, y, hit, target };
+    };
+    // Whether real input would do what a person's would and nothing more: no menu, picker or drag session opens.
+    const plainHit = (node, hit) => {
+      for (let n = hit || node; n && n.nodeType === 1; n = n.parentNode || n.host) {
+        const tag = n.localName, type = (n.type || "").toLowerCase();
+        if (["select", "option", "audio", "video", "object", "embed"].includes(tag)) return false;
+        if (tag === "input" && ["file", "color", "date", "time", "datetime-local", "month", "week"].includes(type)) return false;
+        if (tag === "a" && n.hasAttribute("href") && n.target && n.target !== "_self") return false;
+      }
+      return true;
+    };
+    const dragsNatively = (node) => !!node.closest("[draggable='true'],a[href],img,svg image");
+    const mouseKinds = ["pointerover", "pointerenter", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup"];
     const fire = (node, type, init) => node.dispatchEvent(type === "input" || type === "beforeinput"
       ? new view.InputEvent(type, Object.assign({ bubbles: true, cancelable: type === "beforeinput", composed: true }, init))
       : new view.Event(type, { bubbles: true }));
@@ -544,7 +621,8 @@
       fire(node, "input", { inputType: "insertText", data: text });
     };
     const key = (node, type, name, mods) => node.dispatchEvent(new view.KeyboardEvent(type, Object.assign({ key: name,
-      bubbles: true, cancelable: true, composed: true }, mods)));
+      code: codeOf(name), keyCode: keyCodeOf(name), which: keyCodeOf(name), bubbles: true, cancelable: true,
+      composed: true }, mods)));
     const focusable = () => Array.from(document.querySelectorAll(
       "a[href],button,input,select,textarea,[tabindex],[contenteditable='true']"))
       .filter((n) => !disabled(n) && n.tabIndex >= 0 && n.getClientRects().length);
@@ -561,6 +639,64 @@
       next.dispatchEvent(new view.FocusEvent("focusin", { bubbles: true, relatedTarget: focused }));
     };
     const went = () => reply({ ok: true, synthetic: false, before });
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const shownNode = (n) => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== "hidden";
+    // A list that is not a <select>: opened with the page's own click, the option found by its text and chosen, or
+    // nothing chosen and the list closed again. Async: the page draws its list when it likes.
+    async function chooseCustom() {
+      const values = (request.values || []).map(String);
+      const popup = el.hasAttribute("aria-haspopup") || el.hasAttribute("aria-expanded") ||
+        ["combobox", "listbox", "menu", "menubutton"].includes((el.getAttribute("role") || "").toLowerCase());
+      if (!popup) return refuse("not_a_select");
+      if (disabled(el)) return refuse("disabled");
+      if (secret(el) && !request.secretOk) return refuse("secret_field");
+      if (values.length !== 1) return refuse("no_option");
+      const lists = () => {
+        const ids = (el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "").split(/\s+/)
+          .map((id) => id && document.getElementById(id)).filter(Boolean);
+        if (ids.length) return ids;
+        const own = (el.getAttribute("role") || "") === "listbox" ? [el] : [];
+        return own.concat(Array.from(document.querySelectorAll("[role=listbox],[role=menu]")));
+      };
+      const optionsNow = () => {
+        const found = [];
+        for (const list of lists()) {
+          if (!shownNode(list)) continue;
+          let options = Array.from(list.querySelectorAll("[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox]"));
+          if (!options.length) options = Array.from(list.querySelectorAll("li"));
+          for (const option of options) if (shownNode(option) && !found.includes(option)) found.push(option);
+        }
+        return found;
+      };
+      const label = (o) => (o.getAttribute("aria-label") || o.textContent || "").trim().replace(/\s+/g, " ");
+      const press = (node, flags) => {
+        const at = center(node);
+        for (const type of mouseKinds.slice(3)) mouse(node, type, flags, at);
+        mouse(node, "click", flags, at);
+      };
+      const opened = el.getAttribute("aria-expanded") !== "true" && !optionsNow().length;
+      if (opened) {
+        press(el);
+        for (let tries = 0; tries < 20 && !optionsNow().length; tries++) await pause(50);
+      }
+      const options = optionsNow();
+      const wanted = values[0].trim().replace(/\s+/g, " ");
+      const choice = options.find((o) => label(o) === wanted || o.getAttribute("data-value") === wanted)
+        || options.find((o) => label(o).toLowerCase() === wanted.toLowerCase());
+      if (!choice || disabled(choice)) {
+        const names = options.map(label).filter(Boolean).slice(0, 30);
+        if (opened) {
+          key(el, "keydown", "Escape", {}); key(el, "keyup", "Escape", {});
+          await pause(100);
+          if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) { press(el); await pause(100); }
+        }
+        return refuse(choice ? "disabled" : "no_option", { options: names });
+      }
+      choice.scrollIntoView({ block: "nearest", inline: "nearest" });
+      press(choice);
+      await pause(100);
+      return done();
+    }
 
     switch (request.action) {
       case "click": {
@@ -568,10 +704,69 @@
         // A file field, or a label for one (a click inside it activates the field).
         const label = el.closest("label");
         if (fileInput(el) || (label && fileInput(label.control))) return refuse("file_chooser");
-        for (const type of ["pointerover", "pointerenter", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup"]) {
-          mouse(el, type);
+        const aimed = aim(el);
+        if (aimed.error) return refuse(aimed.error, aimed);
+        const clicks = request.clicks === 2 ? 2 : 1;
+        const mods = Array.isArray(request.modifiers) ? request.modifiers : [];
+        const right = request.button === "right";
+        // Real input (the window's, when it has it): a menu a right click or Control-click opens, a picker or a
+        // new window (Meta) would open over the person's screen, so those stay the page's own events.
+        const real = request.native && !right && !mods.includes("Control") && !mods.includes("Meta") &&
+          plainHit(el, aimed.hit);
+        if (real) return reply({ ok: true, plan: { kind: "click", x: aimed.x, y: aimed.y, clicks, modifiers: mods }, before });
+        const flags = modifiers(mods), at = { clientX: aimed.x, clientY: aimed.y };
+        const pressed = (n) => {
+          for (const type of n === 1 ? mouseKinds : mouseKinds.slice(3)) {
+            const step = type.endsWith("down") || type.endsWith("up") ? { button: right ? 2 : 0, detail: n } : { detail: n };
+            mouse(aimed.target, type, Object.assign(step, flags), at);
+          }
+        };
+        if (right) {
+          pressed(1);
+          mouse(aimed.target, "contextmenu", Object.assign({ button: 2 }, flags), at);
+          return done();
         }
-        el.click();
+        for (let n = 1; n <= clicks; n++) {
+          pressed(n);
+          if (n === 1 && clicks === 1 && !mods.length) el.click();
+          else mouse(aimed.target, "click", Object.assign({ detail: n }, flags), at);
+        }
+        if (clicks === 2) mouse(aimed.target, "dblclick", Object.assign({ detail: 2 }, flags), at);
+        return done();
+      }
+      case "drag": {
+        if (!to) return refuse("bad_request");
+        if (disabled(el)) return refuse("disabled");
+        const from = aim(el);
+        if (from.error) return refuse(from.error, from);
+        const target = aim(to);
+        if (target.error) return refuse(target.error, target);
+        // Real input drags what a page follows with mouse moves; a link, an image or a draggable element would start
+        // WebKit's own drag session, which has no place to be shown here, so those get the DOM's drag events.
+        if (request.native && !dragsNatively(el) && plainHit(el, from.hit)) {
+          return reply({ ok: true, plan: { kind: "drag", from: { x: from.x, y: from.y }, to: { x: target.x, y: target.y } }, before });
+        }
+        const a = { clientX: from.x, clientY: from.y }, b = { clientX: target.x, clientY: target.y };
+        if (el.closest("[draggable='true']")) {
+          const data = new view.DataTransfer();
+          const dragEvent = (node, type, at) => node.dispatchEvent(new view.DragEvent(type, Object.assign({ bubbles: true,
+            cancelable: true, composed: true, view, dataTransfer: data }, at)));
+          mouse(from.target, "pointerdown", {}, a); mouse(from.target, "mousedown", {}, a);
+          dragEvent(from.target, "dragstart", a);
+          dragEvent(target.target, "dragenter", b);
+          dragEvent(target.target, "dragover", b);
+          dragEvent(target.target, "drop", b);
+          dragEvent(from.target, "dragend", b);
+          mouse(target.target, "pointerup", {}, b); mouse(target.target, "mouseup", {}, b);
+          return done();
+        }
+        mouse(from.target, "pointerdown", {}, a); mouse(from.target, "mousedown", {}, a);
+        for (let step = 1; step <= 8; step++) {
+          const along = { clientX: a.clientX + (b.clientX - a.clientX) * step / 8, clientY: a.clientY + (b.clientY - a.clientY) * step / 8 };
+          const over = topAt(along.clientX, along.clientY) || target.target;
+          mouse(over, "pointermove", { buttons: 1 }, along); mouse(over, "mousemove", { buttons: 1 }, along);
+        }
+        mouse(target.target, "pointerup", {}, b); mouse(target.target, "mouseup", {}, b);
         return done();
       }
       case "hover":
@@ -636,6 +831,12 @@
         const plain = !mods.ctrlKey && !mods.metaKey && !mods.altKey;
         // On a page that is not local, a secret field hears no key but Tab, which only moves on.
         if (secret(node) && !request.secretOk && !(plain && name === "Tab")) return refuse("secret_field");
+        // Real keys (the window's, when it has them) move carets and sliders as a person's do. Tab moves the page's own
+        // focus here and stays the DOM's: the window's key view loop must not leave the page.
+        if (request.native && name !== "Tab" && node !== document.body && node !== document.documentElement) {
+          if (node !== document.activeElement) node.focus({ preventScroll: true });
+          return reply({ ok: true, plan: { kind: "press", key: name, modifiers: parts }, before });
+        }
         let emulated;
         if (key(node, "keydown", name, mods)) {
           if (plain && name === "Enter" && node.localName === "input" && node.form) {
@@ -659,7 +860,7 @@
         return done(emulated);
       }
       case "select": {
-        if (el.localName !== "select") return refuse("not_a_select");
+        if (el.localName !== "select") return chooseCustom();
         if (disabled(el)) return refuse("disabled");
         if (secret(el) && !request.secretOk) return refuse("secret_field");
         const values = (request.values || []).map(String);
@@ -707,12 +908,15 @@
       case "upload": {
         if (!fileInput(el)) return refuse("not_a_file_input");
         if (disabled(el)) return refuse("disabled");
-        const file = request.file || {};
-        const raw = atob(String(file.data || ""));
-        const bytes = new Uint8Array(raw.length);
-        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        const list = Array.isArray(request.files) ? request.files : request.file ? [request.file] : [{}];
+        if (list.length > 1 && !el.multiple) return refuse("not_multiple");
         const transfer = new view.DataTransfer();
-        transfer.items.add(new view.File([bytes], String(file.name || "file"), { type: String(file.type || "") }));
+        for (const file of list) {
+          const raw = atob(String(file.data || ""));
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          transfer.items.add(new view.File([bytes], String(file.name || "file"), { type: String(file.type || "") }));
+        }
         el.files = transfer.files;
         fire(el, "input"); fire(el, "change");
         return done();

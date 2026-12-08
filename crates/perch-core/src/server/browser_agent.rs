@@ -79,6 +79,8 @@ struct Window {
     checks: bool,
     /// It keeps agents' pages live out of sight (`browser.background.v1`).
     background: bool,
+    /// It does what `rules::INPUT_CAPABILITY` names.
+    input: bool,
 }
 
 struct Waiting {
@@ -158,6 +160,7 @@ struct Target {
     own_scripts: bool,
     checks: bool,
     background: bool,
+    input: bool,
     /// The agent's session the command is for: a window that saw it stopped runs nothing of it.
     session: Option<String>,
 }
@@ -176,6 +179,7 @@ impl Target {
             own_scripts: window.own_scripts,
             checks: window.checks,
             background: window.background,
+            input: window.input,
             session: None,
         }
     }
@@ -271,6 +275,7 @@ impl Registry {
                     // A window that runs the script the core sends it runs the one that checks.
                     checks: has(rules::CHECKS_CAPABILITY) || !has(rules::OWN_SCRIPTS_CAPABILITY),
                     background: has(rules::BACKGROUND_CAPABILITY),
+                    input: has(rules::INPUT_CAPABILITY),
                 },
             )
             .is_none();
@@ -1412,12 +1417,32 @@ async fn act(
     }
     // A Stop (or the run's end) from here on stops this action, whatever is granted later.
     let stops = ctx.consent.table.stops(&identity.incarnation);
-    let file = match (verb, request.file.as_deref()) {
-        (Verb::Upload, Some(path)) => Some(
-            ctx.host
-                .read_file(&identity.workspace_id, path)
-                .map_err(nothing)?,
-        ),
+    if request.needs_input() && !target.input {
+        return Err(nothing(too_old()));
+    }
+    let files = match verb {
+        Verb::Upload => {
+            let mut read = Vec::new();
+            let mut total = 0usize;
+            for path in &request.files {
+                let file = ctx
+                    .host
+                    .read_file(&identity.workspace_id, path)
+                    .map_err(nothing)?;
+                total += file.3.len();
+                if total > rules::UPLOAD_TOTAL_MAX {
+                    return Err(nothing(Refusal::new(
+                        "file_too_large",
+                        format!(
+                            "an upload takes at most {} MiB of files together",
+                            rules::UPLOAD_TOTAL_MAX / 1024 / 1024
+                        ),
+                    )));
+                }
+                read.push(file);
+            }
+            Some(read)
+        }
         _ => None,
     };
     let class = verb.class().unwrap_or(Class::Act);
@@ -1436,12 +1461,20 @@ async fn act(
     }
     // A blank page has nothing of anyone's to act on: going somewhere asks only about the destination.
     if !(verb == Verb::Goto && rules::origin(&target.url).is_none()) {
+        // Every file of one upload is named on its card, one per line.
+        let named = files.as_ref().map(|files| {
+            files
+                .iter()
+                .map(|(path, ..)| path.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
         consent_for(
             ctx,
             identity,
             class,
             &target.url,
-            file.as_ref().map(|(path, ..)| path.as_str()),
+            named.as_deref(),
             asks_in(target),
         )
         .await
@@ -1501,6 +1534,13 @@ async fn act(
             .ok_or_else(|| nothing(not_shown_ref()))
     };
     let seen = element.map(shown).transpose()?;
+    let seen_to = request.to.as_deref().map(shown).transpose()?;
+    // Both ends of a drag are of the one document the run was shown.
+    if let (Some((doc, _)), Some((to_doc, _))) = (&seen, &seen_to) {
+        if doc != to_doc {
+            return Err(nothing(not_shown_ref()));
+        }
+    }
     let expected = match &request.until {
         Some(condition) => Some((condition, condition.element().map(shown).transpose()?)),
         None => None,
@@ -1514,17 +1554,25 @@ async fn act(
     // Back and Forward check the page is still where its history was read, so the entry asked about is the one taken.
     let expect_href = (request.expect_url.is_some() || matches!(verb, Verb::Back | Verb::Forward))
         .then_some(before.url.as_str());
-    let file = file.map(|(_, name, kind, bytes)| {
-        json!({ "name": name, "type": kind, "data": base64::engine::general_purpose::STANDARD.encode(bytes) })
+    let files = files.map(|files| {
+        Value::Array(
+            files
+                .into_iter()
+                .map(|(_, name, kind, bytes)| {
+                    json!({ "name": name, "type": kind, "data": base64::engine::general_purpose::STANDARD.encode(bytes) })
+                })
+                .collect(),
+        )
     });
     // Navigations too run in the page, so where it is and going elsewhere are one step.
     let script = rules::action_script(
         request,
         seen.as_ref().map(|(doc, said)| (doc.as_str(), said)),
+        seen_to.as_ref().map(|(_, said)| said),
         &origin,
         expect_href,
         rules::is_loopback(&before.url),
-        file,
+        files,
     );
     let args = json!({ "ref": element, "url": request.url });
     let still = || allowed() && ctx.host.run_live(&identity.incarnation);
@@ -1629,6 +1677,7 @@ async fn act(
         }
     };
     let acted = rules::check_acted(&raw).map_err(|refusal| {
+        let refusal = rules::page_says(refusal, &raw, &before.url);
         let renamed = rules::Renamed::of(&raw).filter(|_| refusal.code == "stale_ref");
         let (Some(renamed), Some(reference), Some((doc, said))) = (renamed, element, &seen) else {
             return refusal;
@@ -1655,6 +1704,8 @@ async fn act(
     } else {
         rules::Place {
             downloads: before.downloads,
+            dialogs: before.dialogs,
+            dialog_notes: before.dialog_notes.clone(),
             ..acted.before.clone()
         }
     };

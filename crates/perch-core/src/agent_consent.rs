@@ -183,18 +183,31 @@ pub fn decide(question: Question, grants: &BTreeSet<Grant>, who: Who) -> Decisio
         ));
     }
     if question.class == Class::Upload {
-        let file = question.file.unwrap_or("a file");
+        // Several files come as one name a line; each is named on the card, and the one answer covers the upload.
+        let names: Vec<&str> = question.file.unwrap_or("a file").lines().collect();
+        let quoted = names
+            .iter()
+            .map(|n| format!("\"{n}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let many = names.len() > 1;
         return Decision::Ask(Card {
             target: ConsentTarget {
                 kind: "upload".into(),
                 origin: Some(origin.clone()),
-                file: Some(file.to_string()),
+                file: Some(names.join(", ")),
             },
-            title: format!("Let {agent} upload \"{file}\" to {origin}?"),
+            title: if many {
+                format!("Let {agent} upload {} files to {origin}?", names.len())
+            } else {
+                format!("Let {agent} upload {quoted} to {origin}?")
+            },
             detail: format!(
-                "{agent} in {workspace} wants to put this file from the workspace into a page of {origin}. Perch asks for every upload."
+                "{agent} in {workspace} wants to put {} from the workspace into a page of {origin}{}. Perch asks for every upload.",
+                if many { "these files" } else { "this file" },
+                if many { format!(": {quoted}") } else { String::new() }
             ),
-            allow: "Upload this file".into(),
+            allow: if many { "Upload these files" } else { "Upload this file" }.into(),
             grant: None,
         });
     }
