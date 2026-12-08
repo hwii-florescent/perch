@@ -179,6 +179,8 @@ mod probe {
                     }
                     let (status, body) = if path.starts_with("/form") {
                         ("200 OK", FORM.replace("PORT", &port.to_string()))
+                    } else if path.starts_with("/spike") {
+                        ("200 OK", SPIKE.to_string())
                     } else if path.starts_with("/act") {
                         ("200 OK", ACT.to_string())
                     } else if path.starts_with("/unseen") {
@@ -210,6 +212,21 @@ mod probe {
         });
         port
     }
+
+    /// Phase 10C's spike page: every input event it hears, with isTrusted, in the title.
+    const SPIKE: &str = "<title>spike</title><body style='margin:0'>\
+        <button id=b style='position:absolute;left:20px;top:20px;width:120px;height:40px'>Go</button>\
+        <input id=i autofocus style='position:absolute;left:20px;top:100px;width:200px'>\
+        <input id=r type=range min=0 max=10 value=5 style='position:absolute;left:20px;top:150px;width:200px'>\
+        <style>#h { position: absolute; left: 20px; top: 200px; width: 100px; height: 40px; background: blue } #h:hover { background: red }</style>\
+        <div id=h></div>\
+        <div id=d draggable=true style='position:absolute;left:20px;top:260px;width:100px;height:40px;background:gray'></div>\
+        <div id=t style='position:absolute;left:200px;top:260px;width:100px;height:40px;background:green'></div>\
+        <script>const L = [];\
+        for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown', 'keyup', 'input', 'mouseover', 'mousemove', 'dragstart', 'dragenter', 'drop', 'dragend'])\
+        addEventListener(t, e => { L.push([t, e.isTrusted ? 'trusted' : 'SYNTH', 'key=' + (e.key || ''), 'kc=' + (e.keyCode || 0), 'at=' + (e.clientX | 0) + ',' + (e.clientY | 0), e.target.id || e.target.tagName, 'val=' + document.getElementById('i').value, e.shiftKey ? 'shift' : '-', 'btn=' + e.button, 'detail=' + e.detail, 'hover=' + getComputedStyle(document.getElementById('h')).backgroundColor, 'range=' + document.getElementById('r').value, 'caret=' + document.getElementById('i').selectionStart].join(' ')); document.title = 'S ' + L.length + '#' + L.slice(-16).join(' ; '); }, true);\
+        document.getElementById('t').addEventListener('dragover', e => e.preventDefault());\
+        </script>";
 
     /// A form an agent fills in and sends.
     const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>\
@@ -418,6 +435,269 @@ mod probe {
         }
     }
 
+
+    /// Phase 10C's spike (PERCH_INPUT_SPIKE=1): can NSEvents go straight to a WKWebView in a window never shown?
+    /// Prints what the page heard (isTrusted per event) and what the window's keyboard did meanwhile.
+    pub fn spike(port: u16) {
+        let url = format!("http://127.0.0.1:{port}/spike");
+        gpui_platform::application()
+            .with_activation_policy(gpui::ActivationPolicy::Prohibited)
+            .run(move |cx: &mut App| {
+                let bounds = Bounds::new(gpui::point(px(0.), px(0.)), size(px(800.), px(600.)));
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                };
+                let (tx, mut rx) = futures::channel::mpsc::unbounded();
+                let pages: Rc<RefCell<Option<Shared>>> = Rc::default();
+                let slot = pages.clone();
+                let handle = cx
+                    .open_window(options, move |window, cx| {
+                        let factory = WryFactory::new(&*window, tx).expect("an AppKit window");
+                        let mut ids = 0;
+                        let b = Browsers::new(
+                            Box::new(factory),
+                            Box::new(move || {
+                                ids += 1;
+                                format!("{ids}")
+                            }),
+                        );
+                        let shared: Shared = Rc::new(RefCell::new(b));
+                        *slot.borrow_mut() = Some(shared.clone());
+                        cx.new(|_| Host { pages: shared, cover: false, key: "page".into() })
+                    })
+                    .unwrap();
+                let pages = pages.borrow().clone().unwrap();
+                cx.spawn(async move |cx| {
+                    let exec = cx.background_executor().clone();
+                    let pause = |ms| exec.timer(Duration::from_millis(ms));
+                    let redraw = |cx: &mut gpui::AsyncApp| {
+                        handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+                        cx.update_window(handle.into(), |_, window, cx| {
+                            let _ = window.draw(cx);
+                        })
+                        .unwrap();
+                    };
+                    unsafe { count_responders() };
+                    pages.borrow_mut().ensure("page", &url);
+                    redraw(cx);
+                    pause(2500).await;
+                    let view = handle
+                        .update(cx, |_, window, _| {
+                            let RawWindowHandle::AppKit(h) =
+                                HasWindowHandle::window_handle(&*window).unwrap().as_raw()
+                            else {
+                                unreachable!()
+                            };
+                            h.ns_view.as_ptr() as *mut AnyObject
+                        })
+                        .unwrap();
+                    let (web, number): (*mut AnyObject, isize) = unsafe {
+                        let mut left = vec![view];
+                        let mut found = std::ptr::null_mut();
+                        while let Some(v) = left.pop() {
+                            if (*v).class().instance_method(objc2::sel!(UIDelegate)).is_some() {
+                                found = v;
+                                break;
+                            }
+                            let subviews: *mut AnyObject = msg_send![v, subviews];
+                            let count: usize = msg_send![subviews, count];
+                            for at in 0..count {
+                                left.push(msg_send![subviews, objectAtIndex: at]);
+                            }
+                        }
+                        let w: *mut AnyObject = msg_send![view, window];
+                        (found, msg_send![w, windowNumber])
+                    };
+                    assert!(!web.is_null(), "no WKWebView");
+                    let window: *mut AnyObject = unsafe { msg_send![web, window] };
+                    let say = |what: &str| println!("spike: {what}");
+                    unsafe {
+                        let class = (*web).class().name().to_string_lossy().into_owned();
+                        let mut has = Vec::new();
+                        for (name, sel) in [
+                            ("mouseDown:", objc2::sel!(mouseDown:)),
+                            ("mouseUp:", objc2::sel!(mouseUp:)),
+                            ("keyDown:", objc2::sel!(keyDown:)),
+                            ("rightMouseDown:", objc2::sel!(rightMouseDown:)),
+                        ] {
+                            let yes: Bool = msg_send![web, respondsToSelector: sel];
+                            has.push(format!("{name}={}", yes.as_bool()));
+                        }
+                        say(&format!("web {class} window {number} {}", has.join(" ")));
+                    }
+                    let state = |tag: &str| unsafe {
+                        let fr: *mut AnyObject = msg_send![window, firstResponder];
+                        let key: Bool = msg_send![window, isKeyWindow];
+                        let vis: Bool = msg_send![window, isVisible];
+                        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                        let active: Bool = msg_send![app, isActive];
+                        let at: Point = msg_send![class!(NSEvent), mouseLocation];
+                        let name = if fr.is_null() {
+                            "nil".to_string()
+                        } else {
+                            (*fr).class().name().to_string_lossy().into_owned()
+                        };
+                        say(&format!(
+                            "{tag}: responder {name} {fr:p} key={} visible={} active={} pointer=({:.0},{:.0}) responder-changes={}",
+                            key.as_bool(), vis.as_bool(), active.as_bool(), at.x, at.y,
+                            RESPONDERS.load(std::sync::atomic::Ordering::Relaxed)
+                        ));
+                    };
+                    let mut shown = 0usize;
+                    let mut report = async |tag: &str| {
+                        let mut last = String::new();
+                        for _ in 0..20 {
+                            pause(150).await;
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            let now = pages.borrow().meta("page").title;
+                            if now == last && !now.is_empty() {
+                                break;
+                            }
+                            last = now;
+                        }
+                        let title = pages.borrow().meta("page").title;
+                        let body = title.strip_prefix("S ").unwrap_or("0#");
+                        let (n, rest) = body.split_once('#').unwrap_or(("0", ""));
+                        let n: usize = n.parse().unwrap_or(0);
+                        let fresh = n.saturating_sub(shown);
+                        let parts: Vec<&str> = rest.split(" ; ").filter(|s| !s.is_empty()).collect();
+                        let keep = parts.len().saturating_sub(fresh);
+                        say(&format!("{tag}: {fresh} new:\n    {}", parts[keep..].join("\n    ")));
+                        shown = n;
+                    };
+                    // Window coordinates of a point in the page (the WKWebView is flipped: y runs down).
+                    let at = |x: f64, y: f64| -> Point {
+                        unsafe { msg_send![web, convertPoint: Point { x, y }, toView: std::ptr::null_mut::<AnyObject>()] }
+                    };
+                    let up = |p: Point, kind: usize, clicks: isize, flags: usize| -> *mut AnyObject {
+                        unsafe {
+                            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+                            let stamp: f64 = msg_send![info, systemUptime];
+                            msg_send![class!(NSEvent), mouseEventWithType: kind, location: p, modifierFlags: flags,
+                                timestamp: stamp, windowNumber: number, context: std::ptr::null_mut::<AnyObject>(), eventNumber: 1isize,
+                                clickCount: clicks, pressure: 1.0f32]
+                        }
+                    };
+                    let key = |base: &str, code: u16, down: bool| -> *mut AnyObject {
+                        let text = |s: &str| -> *mut AnyObject {
+                            let c = std::ffi::CString::new(s).unwrap();
+                            unsafe { msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()] }
+                        };
+                        unsafe {
+                            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+                            let stamp: f64 = msg_send![info, systemUptime];
+                            msg_send![class!(NSEvent), keyEventWithType: if down { 10usize } else { 11usize }, location: Point { x: 0., y: 0. }, modifierFlags: 0usize,
+                                timestamp: stamp, windowNumber: number, context: std::ptr::null_mut::<AnyObject>(), characters: text(base),
+                                charactersIgnoringModifiers: text(base), isARepeat: Bool::NO, keyCode: code]
+                        }
+                    };
+                    // The person's window has the keyboard in the GPUI view: so does this one.
+                    unsafe {
+                        let _: Bool = msg_send![window, makeFirstResponder: view];
+                    }
+                    state("start (the GPUI view is the responder)");
+                    report("load").await;
+                    let ev = |p: Point, kind: usize, clicks: isize, flags: usize| up(p, kind, clicks, flags);
+                    let send_view = |e: *mut AnyObject, sel: objc2::runtime::Sel| unsafe {
+                        let _: () = msg_send![web, performSelector: sel, withObject: e];
+                    };
+                    let (down, release, drag, moved) = (objc2::sel!(mouseDown:), objc2::sel!(mouseUp:), objc2::sel!(mouseDragged:), objc2::sel!(mouseMoved:));
+                    let button = at(80., 40.);
+                    if std::env::var("PERCH_SPIKE_SUPPRESS").is_ok() {
+                        unsafe {
+                            let set: unsafe extern "C-unwind" fn(*mut AnyObject, objc2::runtime::Sel, Bool) =
+                                std::mem::transmute(objc2::ffi::objc_msgSend as *const ());
+                            set(web, objc2::sel!(_setShouldSuppressFirstResponderChanges:), Bool::YES);
+                        }
+                        say("WebKit's own switch _setShouldSuppressFirstResponderChanges: is on");
+                    }
+                    // 1. a click straight to the view.
+                    send_view(ev(button, 1, 1, 0), down);
+                    send_view(ev(button, 2, 1, 0), release);
+                    state("after view click on the button");
+                    report("view click").await;
+                    // 2. a click on the input; DOM focus lands in it.
+                    let field = at(100., 110.);
+                    send_view(ev(field, 1, 1, 0), down);
+                    send_view(ev(field, 2, 1, 0), release);
+                    report("view click on input").await;
+                    state("after view click on the input, settled");
+                    // 3. typing, straight to the view.
+                    for (ch, code) in [("a", 0u16), ("b", 11)] {
+                        unsafe {
+                            let _: () = msg_send![web, keyDown: key(ch, code, true)];
+                            let _: () = msg_send![web, keyUp: key(ch, code, false)];
+                        }
+                    }
+                    report("view typing").await;
+                    state("after view keys a b");
+                    // 4. arrows and Home in the field: the caret.
+                    for (ch, code) in [("\u{f702}", 123u16), ("\u{f729}", 115)] {
+                        unsafe {
+                            let _: () = msg_send![web, keyDown: key(ch, code, true)];
+                            let _: () = msg_send![web, keyUp: key(ch, code, false)];
+                        }
+                    }
+                    report("view arrows (ArrowLeft, Home)").await;
+                    if std::env::var("PERCH_SPIKE_SUPPRESS").is_ok() {
+                        unsafe {
+                            let set: unsafe extern "C-unwind" fn(*mut AnyObject, objc2::runtime::Sel, Bool) =
+                                std::mem::transmute(objc2::ffi::objc_msgSend as *const ());
+                            set(web, objc2::sel!(_setShouldSuppressFirstResponderChanges:), Bool::NO);
+                        }
+                        pause(800).await;
+                        state("switch turned off again, 800 ms on");
+                    }
+                    // 5. a shift click.
+                    send_view(ev(button, 1, 1, 1 << 17), down);
+                    send_view(ev(button, 2, 1, 1 << 17), release);
+                    report("shift click").await;
+                    // 6. hover: a move over the box with a :hover style, then another event to read the style.
+                    send_view(ev(at(60., 220.), 5, 0, 0), moved);
+                    send_view(ev(at(62., 222.), 5, 0, 0), moved);
+                    report("hover (mouseMoved)").await;
+                    unsafe {
+                        let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+                        let stamp: f64 = msg_send![info, systemUptime];
+                        let entered: *mut AnyObject = msg_send![class!(NSEvent), enterExitEventWithType: 8usize, location: at(60., 220.), modifierFlags: 0usize,
+                            timestamp: stamp, windowNumber: number, context: std::ptr::null_mut::<AnyObject>(), eventNumber: 2isize, trackingNumber: 1isize, userData: std::ptr::null_mut::<std::ffi::c_void>()];
+                        let _: () = msg_send![web, mouseEntered: entered];
+                    }
+                    send_view(ev(at(64., 224.), 5, 0, 0), moved);
+                    report("hover (mouseEntered, then mouseMoved)").await;
+                    send_view(ev(at(66., 226.), 6, 0, 0), drag);
+                    report("hover (mouseDragged with no button down)").await;
+                    // 7. drag, as a pointer would: down, moves, up.
+                    send_view(ev(at(60., 280.), 1, 1, 0), down);
+                    send_view(ev(at(120., 285.), 6, 1, 0), drag);
+                    send_view(ev(at(230., 280.), 6, 1, 0), drag);
+                    send_view(ev(at(230., 280.), 2, 1, 0), release);
+                    report("drag (down, dragged, dragged, up)").await;
+                    state("after drag");
+                    // 8. the same click through the window, for comparison.
+                    unsafe {
+                        let _: () = msg_send![window, sendEvent: ev(button, 1, 1, 0)];
+                        let _: () = msg_send![window, sendEvent: ev(button, 2, 1, 0)];
+                    }
+                    report("window.sendEvent click").await;
+                    // 9. a double click.
+                    send_view(ev(button, 1, 2, 0), down);
+                    send_view(ev(button, 2, 2, 0), release);
+                    report("double click").await;
+                    // A native right click is not tried: WebKit opens its own context menu (an NSPopupMenuWindow at level 101,
+                    // measured once and not repeated), which no probe may show.
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            });
+    }
+
     pub fn run() {
         // Downloads go to $HOME/Downloads: this probe's own, never the person's.
         let home = std::env::temp_dir().join(format!("perch-webkit-probe-{}", std::process::id()));
@@ -426,6 +706,9 @@ mod probe {
         let port = serve();
         let url = format!("http://127.0.0.1:{port}/");
         let form = format!("http://127.0.0.1:{port}/form");
+        if std::env::var("PERCH_INPUT_SPIKE").is_ok() {
+            return spike(port);
+        }
         let before = webkit();
         gpui_platform::application()
             .with_activation_policy(gpui::ActivationPolicy::Prohibited)
