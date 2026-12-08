@@ -310,6 +310,26 @@ mod probe {
         Err("no answer".into())
     }
 
+    /// The script for an agent's action, as the core builds it (`native`: as the window adds when its view sends real input).
+    fn act_script(
+        request: &perch_core::browser_agent::Request,
+        seen: Option<(&str, &perch_core::browser_agent::Said)>,
+        origin: &str,
+        expect_href: Option<&str>,
+        secret_ok: bool,
+        files: Option<serde_json::Value>,
+    ) -> Option<String> {
+        perch_core::browser_agent::action_script(
+            request,
+            seen,
+            None,
+            origin,
+            expect_href,
+            secret_ok,
+            files,
+        )
+    }
+
     fn check(what: &str, ok: bool) {
         if !ok {
             eprintln!("browser_webkit: FAILED: {what}");
@@ -434,7 +454,6 @@ mod probe {
             let _: () = msg_send![app, sendEvent: event];
         }
     }
-
 
     /// Phase 10C's spike (PERCH_INPUT_SPIKE=1): can NSEvents go straight to a WKWebView in a window never shown?
     /// Prints what the page heard (isTrusted per event) and what the window's keyboard did meanwhile.
@@ -1222,7 +1241,7 @@ mod probe {
                         let acting = |body: serde_json::Value| {
                             let said = said(&body["ref"]);
                             let seen = said.as_ref().map(|said| (doc.as_str(), said));
-                            rules::action_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, true, None)
+                            act_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, true, None)
                         };
                         // What the core sends a window that runs only the script it ships: the call, never code.
                         let none = |script: Option<String>| json!({ "call": rules::call_of(&script.unwrap()).unwrap() });
@@ -1309,7 +1328,7 @@ mod probe {
                         let (remove, said_remove) = named("Remove");
                         let click = |reference: &str, said: &rules::Said| {
                             let request = rules::parse_request(&json!({ "verb": "click", "ref": reference })).unwrap();
-                            rules::action_script(&request, Some((doc.as_str(), said)), &origin, None, true, None).unwrap()
+                            act_script(&request, Some((doc.as_str(), said)), &origin, None, true, None).unwrap()
                         };
                         let (words, said_words) = named("Show more");
                         run!("document.getElementById('words').addEventListener('click', () => window.__clicks.push('words'), { once: true })");
@@ -1423,7 +1442,7 @@ mod probe {
                         let remote = |body: serde_json::Value| {
                             let said = said(&body["ref"]);
                             let seen = said.as_ref().map(|said| (doc.as_str(), said));
-                            rules::action_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, false, None)
+                            act_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, false, None)
                         };
                         pages
                             .borrow_mut()
@@ -1482,7 +1501,7 @@ mod probe {
                         // A navigation runs in the page, checking where it is in the same step.
                         let now = pages.borrow().meta(&key).url;
                         let nav = |verb: &str, expect: &str| {
-                            rules::action_script(&rules::parse_request(&json!({ "verb": verb })).unwrap(), None, &origin, Some(expect), true, None)
+                            act_script(&rules::parse_request(&json!({ "verb": verb })).unwrap(), None, &origin, Some(expect), true, None)
                         };
                         pages
                             .borrow_mut()
@@ -1623,7 +1642,7 @@ mod probe {
                                 let node = seen["nodes"].as_array().into_iter().flatten().find(|n| n["name"] == name).expect("a button");
                                 let said = rules::Said { role: node["role"].as_str().unwrap().into(), name: name.into() };
                                 let body = json!({ "verb": "click", "ref": node["ref"] });
-                                let click = rules::action_script(&rules::parse_request(&body).unwrap(), Some((&doc, &said)), &origin, None, true, None);
+                                let click = act_script(&rules::parse_request(&body).unwrap(), Some((&doc, &said)), &origin, None, true, None);
                                 let call = json!({ "call": rules::call_of(&click.unwrap()).unwrap() });
                                 pages.borrow_mut().agent_command(&unseen, name, "click", &call).unwrap();
                                 let clicked = answer(&mut rx, &pages, &exec, name).await;

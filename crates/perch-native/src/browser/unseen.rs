@@ -85,12 +85,73 @@ pub(super) fn quietly<T>(make: impl FnOnce() -> T) -> T {
     }
 }
 
-pub(super) struct Inner(Retained<AnyObject>);
+pub(super) struct Inner(Retained<AnyObject>, bool);
+
+thread_local! {
+    /// How an agent chose to answer a dialog its last action raises, by `WKWebView`, and when it acted.
+    static ARMED: std::cell::RefCell<std::collections::HashMap<usize, (String, std::time::Instant)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    /// Dialogs answered for an agent, by `WKWebView`: how many so far, and the latest.
+    static NOTES: std::cell::RefCell<std::collections::HashMap<usize, (u64, std::collections::VecDeque<serde_json::Value>)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// How long after an agent's action a dialog is still its own: one a script raises on a timer comes late.
+const DIALOG_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// An agent acts on `web`: a dialog its action raises is answered as `answer` (`accept`, `dismiss` or a prompt's text).
+pub(super) fn arm(web: *mut AnyObject, answer: &str) {
+    ARMED.with(|armed| {
+        armed.borrow_mut().insert(
+            web as usize,
+            (answer.to_string(), std::time::Instant::now()),
+        )
+    });
+}
+
+/// The dialogs answered for agents on `web` so far, and the latest ones (at most 20).
+pub(super) fn notes(web: *mut AnyObject) -> (u64, Vec<serde_json::Value>) {
+    NOTES.with(|notes| {
+        notes
+            .borrow()
+            .get(&(web as usize))
+            .map_or((0, Vec::new()), |(count, latest)| {
+                (*count, latest.iter().cloned().collect())
+            })
+    })
+}
+
+/// The agent's answer when it is the agent's dialog: it acted in the last `DIALOG_WINDOW` and the person has not
+/// used the page since. A dialog the person's own input raises is theirs, and goes where it went before.
+fn agents_answer(web: &AnyObject) -> Option<String> {
+    let page = web as *const AnyObject as *mut AnyObject;
+    let (answer, at) = ARMED.with(|armed| armed.borrow().get(&(page as usize)).cloned())?;
+    (at.elapsed() < DIALOG_WINDOW && super::keys::input_at(page).is_none_or(|input| input < at))
+        .then_some(answer)
+}
+
+fn note(web: &AnyObject, kind: &str, message: *mut AnyObject, answer: &str) {
+    // SAFETY: WebKit's message is nil or a live NSString, main thread.
+    let message = unsafe { super::view::nsstring(message) }.unwrap_or_default();
+    NOTES.with(|notes| {
+        let mut notes = notes.borrow_mut();
+        let entry = notes.entry(web as *const AnyObject as usize).or_default();
+        entry.0 += 1;
+        entry
+            .1
+            .push_back(serde_json::json!({ "kind": kind, "message": message, "answer": answer }));
+        while entry.1.len() > 20 {
+            entry.1.pop_front();
+        }
+    });
+}
 
 define_class!(
-    /// The UI delegate of a page an agent opened (over wry's, which gets every other call): a file panel opens, and the
-    /// microphone or camera is used, only when the person just used the page themselves. An agent's click would
-    /// otherwise open a panel over whatever they are doing.
+    /// The UI delegate of a page (over wry's, which gets every other call). On a page an agent opened, a file panel
+    /// opens, and the microphone or camera is used, only when the person just used the page themselves: an agent's
+    /// click would otherwise open a panel over whatever they are doing. On every page, a dialog (`alert`,
+    /// `confirm`, `prompt`) an agent's action raises is answered as the agent chose, and one the person's own input
+    /// raises goes where it went before.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "PerchUnaskedWatch"]
@@ -118,12 +179,97 @@ define_class!(
             frame: &AnyObject,
             done: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
         ) {
-            if !asked(web) {
+            if self.ivars().1 && !asked(web) {
                 return done.call((std::ptr::null_mut(),));
             }
             // SAFETY: passed on as WebKit gave it, main thread.
             unsafe {
                 msg_send![&*self.ivars().0, webView: web, runOpenPanelWithParameters: parameters, initiatedByFrame: frame, completionHandler: done]
+            }
+        }
+
+        #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn alert(
+            &self,
+            web: &AnyObject,
+            message: *mut AnyObject,
+            frame: &AnyObject,
+            done: &block2::DynBlock<dyn Fn()>,
+        ) {
+            if let Some(answer) = agents_answer(web) {
+                note(web, "alert", message, if answer == "dismiss" { "dismissed" } else { "accepted" });
+                return done.call(());
+            }
+            let inner = &*self.ivars().0;
+            // SAFETY: a live object, main thread; passed on as WebKit gave it.
+            unsafe {
+                let has: bool = msg_send![inner, respondsToSelector: sel!(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:)];
+                if has {
+                    let _: () = msg_send![inner, webView: web, runJavaScriptAlertPanelWithMessage: message, initiatedByFrame: frame, completionHandler: done];
+                } else {
+                    done.call(());
+                }
+            }
+        }
+
+        #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn confirm(
+            &self,
+            web: &AnyObject,
+            message: *mut AnyObject,
+            frame: &AnyObject,
+            done: &block2::DynBlock<dyn Fn(Bool)>,
+        ) {
+            if let Some(answer) = agents_answer(web) {
+                let accept = answer != "dismiss";
+                note(web, "confirm", message, if accept { "accepted" } else { "dismissed" });
+                return done.call((Bool::new(accept),));
+            }
+            let inner = &*self.ivars().0;
+            // SAFETY: a live object, main thread; passed on as WebKit gave it.
+            unsafe {
+                let has: bool = msg_send![inner, respondsToSelector: sel!(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:)];
+                if has {
+                    let _: () = msg_send![inner, webView: web, runJavaScriptConfirmPanelWithMessage: message, initiatedByFrame: frame, completionHandler: done];
+                } else {
+                    done.call((Bool::NO,));
+                }
+            }
+        }
+
+        #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+        fn prompt(
+            &self,
+            web: &AnyObject,
+            message: *mut AnyObject,
+            default: *mut AnyObject,
+            frame: &AnyObject,
+            done: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
+        ) {
+            if let Some(answer) = agents_answer(web) {
+                if answer == "dismiss" {
+                    note(web, "prompt", message, "dismissed");
+                    return done.call((std::ptr::null_mut(),));
+                }
+                // SAFETY: WebKit's default text is nil or a live NSString, main thread.
+                let given = if answer == "accept" {
+                    unsafe { super::view::nsstring(default) }.unwrap_or_default()
+                } else {
+                    answer
+                };
+                note(web, "prompt", message, if given.is_empty() { "accepted" } else { &given });
+                let text = objc2_foundation::NSString::from_str(&given);
+                return done.call((Retained::as_ptr(&text) as *mut AnyObject,));
+            }
+            let inner = &*self.ivars().0;
+            // SAFETY: a live object, main thread; passed on as WebKit gave it.
+            unsafe {
+                let has: bool = msg_send![inner, respondsToSelector: sel!(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:)];
+                if has {
+                    let _: () = msg_send![inner, webView: web, runJavaScriptTextInputPanelWithPrompt: message, defaultText: default, initiatedByFrame: frame, completionHandler: done];
+                } else {
+                    done.call((std::ptr::null_mut(),));
+                }
             }
         }
 
@@ -136,7 +282,7 @@ define_class!(
             kind: isize,
             decide: &block2::DynBlock<dyn Fn(isize)>,
         ) {
-            if !asked(web) {
+            if self.ivars().1 && !asked(web) {
                 // WKPermissionDecisionDeny
                 return decide.call((2,));
             }
@@ -159,11 +305,11 @@ impl Unasked {
     ///
     /// # Safety
     /// `web` is a live `WKWebView` with wry's delegates set.
-    pub(super) unsafe fn watch(web: *mut AnyObject) -> Option<Retained<Self>> {
+    pub(super) unsafe fn watch(web: *mut AnyObject, agent: bool) -> Option<Retained<Self>> {
         let mtm = MainThreadMarker::new()?;
         unsafe {
             let inner: Option<Retained<AnyObject>> = msg_send![web, UIDelegate];
-            let watch = Self::alloc(mtm).set_ivars(Inner(inner?));
+            let watch = Self::alloc(mtm).set_ivars(Inner(inner?, agent));
             let watch: Retained<Self> = msg_send![super(watch), init];
             let _: () = msg_send![web, setUIDelegate: &*watch];
             Some(watch)

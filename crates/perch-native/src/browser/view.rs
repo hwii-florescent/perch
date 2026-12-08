@@ -348,10 +348,9 @@ fn build(
         capture,
         _watch: watch,
         // SAFETY: main thread, the live WKWebView with wry's delegates.
-        _unasked: agent_page
-            .then(|| unsafe { super::unseen::Unasked::watch(page_web) })
-            .flatten(),
+        _unasked: unsafe { super::unseen::Unasked::watch(page_web, agent_page) },
         downloads: started,
+        zoom: 1.,
         highlight: None,
     };
     // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
@@ -490,8 +489,10 @@ pub struct WryPage {
     capture: Option<super::capture::Capture>,
     /// Its loads, downloads and (a popup's) close, for everyday browsing.
     _watch: Option<super::webkit::Watch>,
-    /// An agent's page opens no panel by itself.
+    /// An agent's page opens no panel by itself, and a dialog its action raises gets the agent's answer.
     _unasked: Option<Retained<super::unseen::Unasked>>,
+    /// The page's zoom: a point in CSS pixels is that many points in the view.
+    zoom: f64,
     /// Downloads the page started; every agent answer says how many (an action's effects).
     downloads: Rc<std::cell::Cell<u64>>,
 }
@@ -611,8 +612,12 @@ unsafe fn evaluate_in_world(
     world: Option<Retained<AnyObject>>,
     script: &str,
     done: Done,
+    asynchronous: bool,
 ) {
     unsafe {
+        // `asynchronous`: the script may answer with a promise (a list the page draws later), which WebKit waits for.
+        let awaits: Bool = msg_send![web, respondsToSelector: sel!(callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:)];
+        let asynchronous = asynchronous && awaits.as_bool();
         let responds: Bool = msg_send![web, respondsToSelector: sel!(evaluateJavaScript:inFrame:inContentWorld:completionHandler:)];
         let (Some(world), true) = (world, responds.as_bool()) else {
             return done(Err("engine_unavailable".into()));
@@ -641,15 +646,26 @@ unsafe fn evaluate_in_world(
             );
         });
         let main_frame: *mut AnyObject = std::ptr::null_mut();
+        if asynchronous {
+            let body = ns(&format!(
+                "return (\n{}\n);",
+                nsstring(script).unwrap_or_default()
+            ));
+            let arguments: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+            if let Some(body) = body {
+                let _: () = msg_send![web, callAsyncJavaScript: body, arguments: arguments, inFrame: main_frame, inContentWorld: &*world, completionHandler: &*block];
+                return;
+            }
+        }
         let _: () = msg_send![web, evaluateJavaScript: script, inFrame: main_frame, inContentWorld: &*world, completionHandler: &*block];
     }
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct CgPoint {
-    x: f64,
-    y: f64,
+pub(super) struct CgPoint {
+    pub(super) x: f64,
+    pub(super) y: f64,
 }
 
 #[repr(C)]
@@ -829,9 +845,14 @@ impl WryPage {
     fn answer(&self, request: &str) -> Done {
         let (events, key, request) = (self.events.clone(), self.key.clone(), request.to_string());
         let downloads = self.downloads.clone();
+        let web = self.web() as usize;
         Box::new(move |mut result| {
             if let Ok(Value::Object(answer)) = &mut result {
                 answer.insert("downloads".into(), json!(downloads.get()));
+                // Dialogs answered for agents on this page so far (an action's effects are the new ones).
+                let (count, latest) = super::unseen::notes(web as *mut AnyObject);
+                answer.insert("dialogs".into(), json!(count));
+                answer.insert("dialogNotes".into(), json!(latest));
             }
             let _ = events.unbounded_send((key, PageEvent::Answer { request, result }));
         })
@@ -854,6 +875,7 @@ impl WryPage {
                         world,
                         &script,
                         again,
+                        false,
                     )
                 }
             }
@@ -897,6 +919,7 @@ impl PageView for WryPage {
     }
 
     fn set_zoom(&mut self, zoom: f64) {
+        self.zoom = zoom;
         let _ = self.view.zoom(zoom);
     }
 
@@ -939,6 +962,14 @@ impl PageView for WryPage {
         super::keys::agent_acted(self.web());
     }
 
+    fn native_input(&self) -> bool {
+        true
+    }
+
+    fn agent_dialogs(&mut self, answer: &str) {
+        super::unseen::arm(self.web(), answer);
+    }
+
     fn history(&self) -> (Option<String>, Option<String>) {
         // SAFETY: the window calls this on the main thread; the WKWebView is alive (held).
         unsafe { history(&self.web) }
@@ -968,7 +999,7 @@ impl PageView for WryPage {
             }))
         });
         // SAFETY: main thread, live WKWebView.
-        unsafe { evaluate_in_world(self.web(), world, script, with_history) }
+        unsafe { evaluate_in_world(self.web(), world, script, with_history, false) }
     }
 
     fn has_focus(&self) -> bool {
@@ -1051,8 +1082,36 @@ impl PageView for WryPage {
 
     fn evaluate(&mut self, request: &str, script: &str) {
         let (done, world) = (self.answer(request), self.world());
+        // What the script planned as real input is sent now, and the agent is told it was real (not synthetic).
+        let (web, zoom) = (self.web.clone(), self.zoom);
+        let done: Done = Box::new(move |result| {
+            let Ok(Value::Object(mut answer)) = result else {
+                return done(result);
+            };
+            let Some(plan) = answer.remove("plan") else {
+                return done(Ok(Value::Object(answer)));
+            };
+            let sent = super::input::plan_of(&plan)
+                // SAFETY: WebKit answers the script on the main thread; the WKWebView is alive (held).
+                .ok_or("no_native_input")
+                .and_then(|plan| unsafe {
+                    super::input::send(Retained::as_ptr(&web) as *mut AnyObject, &plan, zoom)
+                });
+            match sent {
+                Ok(()) => {
+                    answer.insert("synthetic".into(), json!(false));
+                    done(Ok(Value::Object(answer)))
+                }
+                Err(code) => done(Ok(
+                    json!({ "ok": false, "error": code, "mayHaveStarted": false }),
+                )),
+            }
+        });
+        // A list the page draws when it likes is waited for in the script, which answers when it has chosen.
+        let asynchronous = perch_core::browser_agent::call_of(script)
+            .is_some_and(|call| call["action"] == "select");
         // SAFETY: main thread, live WKWebView.
-        unsafe { evaluate_in_world(self.web(), world, script, done) }
+        unsafe { evaluate_in_world(self.web(), world, script, done, asynchronous) }
     }
 
     fn picture(&mut self, request: &str, script: &str, zoom: f64) {
@@ -1076,7 +1135,7 @@ impl PageView for WryPage {
             }
         });
         // SAFETY: main thread, live WKWebView.
-        unsafe { evaluate_in_world(self.web(), world, script, found) }
+        unsafe { evaluate_in_world(self.web(), world, script, found, false) }
     }
 
     fn highlight(&mut self, rect: Option<Frame>) {
@@ -1132,7 +1191,7 @@ impl PageView for WryPage {
             done = capture.with_navigation(done);
         }
         // SAFETY: main thread, live WKWebView.
-        unsafe { evaluate_in_world(self.web(), world, script, done) }
+        unsafe { evaluate_in_world(self.web(), world, script, done, false) }
     }
 
     fn pdf(&mut self, request: &str, script: &str) {
@@ -1155,7 +1214,7 @@ impl PageView for WryPage {
             Err(code) => done(Err(code)),
         });
         // SAFETY: main thread, live WKWebView.
-        unsafe { evaluate_in_world(self.web(), world, script, counted) }
+        unsafe { evaluate_in_world(self.web(), world, script, counted, false) }
     }
 
     fn find(&mut self, query: &str, backwards: bool) {
