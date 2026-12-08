@@ -146,14 +146,17 @@ pub(crate) fn next_shell_agent(
 ) -> Option<ShellAgent> {
     let alive = |agent: &&ShellAgent| foreground == Some(agent.pid);
     match marker {
-        Ok(Some(agent)) => Some(agent).filter(alive).cloned(),
-        Ok(None) | Err(_) => current.filter(alive).cloned(),
+        // The marker names the foreground agent: it, or its replacement.
+        Ok(Some(agent)) if alive(&agent) => Some(agent.clone()),
+        // Missing, unreadable, or naming a process that is not in the foreground (a nested
+        // launch that took a cleaned marker): the known agent stays while it is the foreground one.
+        _ => current.filter(alive).cloned(),
     }
 }
 
-/// Write the launch marker back for `agent`, which the core knows is running, when the file is
-/// gone. The shim reads it to keep a second agent from taking the shell's native bridge. Never
-/// replaces a marker another launch wrote meanwhile (a hard link fails when the name exists).
+/// Write the launch marker for `agent`, which the core knows is the foreground agent, when the
+/// file is gone or names another process. The shim reads it to keep a second agent from taking
+/// the shell's native bridge. Replaced atomically.
 pub(crate) fn restore_marker(key: &AgentKey, agent: &ShellAgent) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
@@ -184,12 +187,11 @@ pub(crate) fn restore_marker(key: &AgentKey, agent: &ShellAgent) -> anyhow::Resu
             .open(&temporary)?;
         writeln!(file, "{} {}", agent.key.agent_id, agent.pid)?;
         drop(file);
-        let linked = fs::hard_link(&temporary, &active);
-        let _ = fs::remove_file(&temporary);
-        match linked {
-            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => Err(error.into()),
-            _ => Ok(()),
+        let renamed = fs::rename(&temporary, &active);
+        if renamed.is_err() {
+            let _ = fs::remove_file(&temporary);
         }
+        Ok(renamed?)
     }
     #[cfg(not(unix))]
     {
@@ -1407,14 +1409,19 @@ mod tests {
         assert_eq!(next_shell_agent(Some(&agent), &Ok(None), None), None);
         assert_eq!(
             next_shell_agent(Some(&agent), &Ok(Some(other.clone())), Some(77)),
-            Some(other)
+            Some(other.clone())
+        );
+        // A nested launch took the marker, but the known agent is still the foreground one.
+        assert_eq!(
+            next_shell_agent(Some(&agent), &Ok(Some(other)), Some(4242)),
+            Some(agent.clone())
         );
         assert_eq!(
             next_shell_agent(Some(&agent), &Ok(Some(agent.clone())), Some(10)),
             None
         );
 
-        // The core puts a deleted marker back, exactly as the shim writes it, and only once.
+        // The core puts a deleted marker back, exactly as the shim writes it.
         let dir = directory(&key).unwrap();
         fs::create_dir_all(&dir).unwrap();
         // Perch's own wrapper directory is private; one that is not is never written into.
@@ -1427,17 +1434,10 @@ mod tests {
             "claude 4242\n"
         );
         assert_eq!(launched(&key).unwrap(), Some(agent.clone()));
-        let newer = ShellAgent {
-            key: bridge_key(&key, "pi").unwrap(),
-            pid: 99,
-        };
+        // A marker naming another process (a nested launch that took the cleaned one) is replaced too.
         fs::write(dir.join("active"), "pi 99\n").unwrap();
         restore_marker(&key, &agent).unwrap();
-        assert_eq!(
-            launched(&key).unwrap(),
-            Some(newer),
-            "a newer launch is never replaced"
-        );
+        assert_eq!(launched(&key).unwrap(), Some(agent.clone()));
         assert_eq!(
             fs::read_dir(&dir).unwrap().count(),
             1,

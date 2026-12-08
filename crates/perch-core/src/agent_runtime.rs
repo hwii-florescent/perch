@@ -318,6 +318,8 @@ pub struct AgentRuntimeAdapter {
     instructions: std::sync::OnceLock<InstructionsResolver>,
     bare: std::sync::OnceLock<BareResolver>,
     identities: std::sync::OnceLock<Arc<dyn crate::agent_identity::IdentityStore>>,
+    /// When the private files of the live runtimes were last kept from the OS's cleaning, and whose.
+    kept: Mutex<(Option<std::time::Instant>, HashSet<AgentKey>)>,
     /// Per terminal, the desktop view a phone took the size from and the PTY size it had then:
     /// when the phone gives the size up, that view has it again at that size
     /// ([`Self::give_size_back`]). A desktop taking the size clears it.
@@ -361,6 +363,7 @@ impl AgentRuntimeAdapter {
             instructions: std::sync::OnceLock::new(),
             bare: std::sync::OnceLock::new(),
             identities: std::sync::OnceLock::new(),
+            kept: Mutex::new((None, HashSet::new())),
             size_before_phone: Mutex::new(HashMap::new()),
             process_table: Mutex::new(None),
             nudge: Arc::new(tokio::sync::Notify::new()),
@@ -636,17 +639,20 @@ impl AgentRuntimeAdapter {
             // tab and is the live foreground agent, it is that agent (once per process).
             let markerless = matches!(marker, Ok(None));
             // Only the very process the identity was issued to is revived: unknown is refused.
-            let reinstate = |pid: u32, provider: &str| -> bool {
-                let (Some(identities), Some(started_ms)) = (self.identities.get(), started(pid))
-                else {
-                    return false;
+            let reinstate = |pid: u32, provider: &str| -> Option<bool> {
+                let Some(identities) = self.identities.get() else {
+                    return Some(false);
                 };
-                identities
-                    .reinstate_launch(&key.session_id, pid, provider, started_ms)
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(%error, "could not look up the agent's identity");
-                        false
-                    })
+                // An unknown start time is no answer: the lookup is tried again.
+                let started_ms = started(pid)?;
+                Some(
+                    identities
+                        .reinstate_launch(&key.session_id, pid, provider, started_ms)
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "could not look up the agent's identity");
+                            false
+                        }),
+                )
             };
             let mut reinstated = false;
             match foreground.as_ref() {
@@ -656,9 +662,12 @@ impl AgentRuntimeAdapter {
                         && provider != crate::agent_fleet::TERMINAL_PROVIDER
                         && runtime.adoption_tried != Some(*pid) =>
                 {
-                    runtime.adoption_tried = Some(*pid);
                     if let Ok(bridge) = crate::shell_integration::bridge_key(key, provider) {
-                        if reinstate(*pid, provider) {
+                        let answer = reinstate(*pid, provider);
+                        if answer.is_some() {
+                            runtime.adoption_tried = Some(*pid);
+                        }
+                        if answer == Some(true) {
                             reinstated = true;
                             launched = Some(crate::shell_integration::ShellAgent {
                                 key: bridge,
@@ -679,8 +688,13 @@ impl AgentRuntimeAdapter {
                 // the process is the one it was issued to.
                 reinstate(agent.pid, &agent.key.agent_id);
             }
-            if let Some(agent) = launched.as_ref().filter(|_| markerless) {
-                // The shim reads the marker to refuse a second foreground agent: put it back.
+            let on_disk = marker.as_ref().ok().cloned().flatten();
+            if let Some(agent) = launched
+                .as_ref()
+                .filter(|agent| on_disk.as_ref() != Some(agent))
+            {
+                // The marker is gone, unreadable or names a nested launch. The shim reads it to
+                // refuse a second foreground agent: put the foreground agent's back.
                 if let Err(error) = crate::shell_integration::restore_marker(key, agent) {
                     tracing::debug!(%error, "could not restore the shell agent marker");
                 }
@@ -895,10 +909,23 @@ impl AgentRuntimeAdapter {
     /// Mark the private files of every live runtime (and its shell's agents) as used, so the OS's
     /// temp cleaning leaves them while the runtime lives. `run_of` names a session's current run,
     /// whose notes folder is kept too (the first run is named by the session itself).
+    /// Cheap to call every tick: it acts when a runtime it has not kept yet is live (a tab that
+    /// reattaches after the core started), and otherwise once an hour.
     pub fn keep_private_files(&self, run_of: &dyn Fn(&str) -> Option<String>) {
+        let live: HashSet<AgentKey> = self.active.lock().unwrap().keys().cloned().collect();
+        {
+            let mut kept = self.kept.lock().unwrap();
+            let due = kept
+                .0
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(3600));
+            if !due && live.is_subset(&kept.1) {
+                return;
+            }
+            *kept = (Some(std::time::Instant::now()), live.clone());
+        }
         let mut keys = Vec::new();
         let mut notes = Vec::new();
-        for key in self.active.lock().unwrap().keys() {
+        for key in &live {
             keys.extend(crate::shell_integration::private_keys(key));
             notes.push(key.session_id.clone());
             notes.extend(run_of(&key.session_id));
@@ -3781,35 +3808,34 @@ mod tests {
         assert_eq!(adapter.shell_agents().len(), 1);
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
 
+        // A nested launch took the cleaned marker while the agent is still the foreground one: it stays,
+        // and the marker is put back.
+        std::fs::write(&marker, "pi 99\n").unwrap();
+        adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(
+            alive(),
+            "a nested launch's marker revoked the foreground agent"
+        );
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
+
         // The core restarts after the marker was cleaned, and an earlier build had already ended the
         // token: the newest identity of the tab, issued to this very process, is the agent. It lives again.
         std::fs::remove_file(&marker).unwrap();
         db.revoke_launch_pid(&session, 11).unwrap();
         assert!(!alive());
-        let restarted = adapter_like(&adapter);
-        let tab = shell_tab(&restarted, &session);
         // A process that started after the token was issued is another one with a reused pid.
-        let reused = |_: u32| Some(now_millis() + 60_000);
-        restarted.observe_processes(WITH_AGENT, &reused).unwrap();
+        let other_core = adapter_like(&adapter);
+        shell_tab(&other_core, &session);
+        other_core
+            .observe_processes(WITH_AGENT, &|_| Some(now_millis() + 60_000))
+            .unwrap();
         assert!(!alive(), "a reused pid revived someone else's token");
-        assert!(restarted.shell_agents().is_empty());
-        restarted
-            .active
-            .lock()
-            .unwrap()
-            .get_mut(&tab)
-            .unwrap()
-            .adoption_tried = None;
-        // The start time of the process is unknown: nothing is revived.
+        assert!(other_core.shell_agents().is_empty());
+        let restarted = adapter_like(&adapter);
+        shell_tab(&restarted, &session);
+        // The start time of the process is unknown: nothing is revived, and the lookup is retried.
         restarted.observe_processes(WITH_AGENT, &|_| None).unwrap();
         assert!(!alive());
-        restarted
-            .active
-            .lock()
-            .unwrap()
-            .get_mut(&tab)
-            .unwrap()
-            .adoption_tried = None;
         restarted.observe_processes(WITH_AGENT, &long_ago).unwrap();
         assert!(alive(), "a live agent's token was not reinstated");
         assert_eq!(restarted.shell_agents().len(), 1);
@@ -3832,7 +3858,42 @@ mod tests {
         restarted.observe_processes(AT_PROMPT, &long_ago).unwrap();
         assert!(!alive());
         assert!(restarted.shell_agents().is_empty());
-        let _ = (tab, std::fs::remove_dir_all(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The private files of a live runtime are kept at once when it appears and then hourly, not
+    /// every tick, and a tab that attaches after the first pass is not left for an hour.
+    #[test]
+    fn private_files_are_kept_when_a_runtime_appears_and_then_hourly() {
+        let adapter = adapter();
+        let asked = std::cell::Cell::new(0);
+        let run_of = |_: &str| {
+            asked.set(asked.get() + 1);
+            None
+        };
+        adapter.keep_private_files(&run_of);
+        assert_eq!(asked.get(), 0, "nothing is live");
+        let id = uuid::Uuid::new_v4();
+        shell_tab(&adapter, &format!("kept-a-{id}"));
+        adapter.keep_private_files(&run_of);
+        assert_eq!(asked.get(), 1);
+        adapter.keep_private_files(&run_of);
+        assert_eq!(
+            asked.get(),
+            1,
+            "the same runtimes are not kept again within the hour"
+        );
+        shell_tab(&adapter, &format!("kept-b-{id}"));
+        adapter.keep_private_files(&run_of);
+        assert_eq!(
+            asked.get(),
+            3,
+            "a runtime that appeared later is kept at once"
+        );
+        adapter.kept.lock().unwrap().0 =
+            std::time::Instant::now().checked_sub(Duration::from_secs(3601));
+        adapter.keep_private_files(&run_of);
+        assert_eq!(asked.get(), 5, "and every runtime again after an hour");
     }
 
     #[test]

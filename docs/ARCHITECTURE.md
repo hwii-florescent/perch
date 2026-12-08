@@ -596,17 +596,17 @@ of a picker agent's environment and returns it to the login shell. A confirmed i
 boot check (by the tab's own runtime key, `owner_provider_id`) end an identity; the launcher ends
 with the shell runtime. A reattach never mints, and shells started before this keep the terminal-level
 token they hold. A shell agent ends only when its process is seen gone or replaced, never because its launch
-marker is missing or unreadable: macOS deletes temp files idle for days, and a long-lived agent's marker
+marker is missing, unreadable or names another process: macOS deletes temp files idle for days, and a long-lived agent's marker
 goes with them. The core then keeps the agent it knows, writes the marker back (the shim reads it
 to refuse a second foreground agent) and, for an agent that is adopted (a core restart, or `fg` after Ctrl-Z, which ends the
 invocation), reinstates the tab's newest identity when it was issued to that very live foreground pid
 and the process started before the identity did (a reused pid started later; an unknown start refuses).
 `/tmp/perch-native-<uid>` files of a live runtime (settings, sockets, hook events, Instructions, the shell
-wrapper and its marker, the run's notes) are touched at start and hourly (`keep_private_files`) so that
+wrapper and its marker, the run's notes) are touched when the runtime appears and hourly (`keep_private_files`) so that
 cleaning leaves them (hook events get their access time only: the bridge orders them by modification
 time), and a reattach rewrites the shell wrappers. Limits: with the core down, `perchd` keeps agents
-alive but nothing keeps their files; a nested shim launched in the moment between the cleaning and the
-next tick still takes the marker (and, by a newer launch, the identity); a typed Codex, whose issued pid
+alive but nothing keeps their files; a nested shim launched between the cleaning and the next tick takes the
+marker, which the next tick puts back (the foreground agent stays); a typed Codex, whose issued pid
 is its shim, is not reinstated. The token opens `/agent/*`
 (`server/agent.rs`) for its own session and nothing else: `authorize_request` refuses it on every other route, loopback included. A launch is a new run.
 
