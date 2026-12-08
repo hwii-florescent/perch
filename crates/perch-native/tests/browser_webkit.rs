@@ -179,8 +179,8 @@ mod probe {
                     }
                     let (status, body) = if path.starts_with("/form") {
                         ("200 OK", FORM.replace("PORT", &port.to_string()))
-                    } else if path.starts_with("/spike") {
-                        ("200 OK", SPIKE.to_string())
+                    } else if path.starts_with("/input") {
+                        ("200 OK", INPUT.to_string())
                     } else if path.starts_with("/act") {
                         ("200 OK", ACT.to_string())
                     } else if path.starts_with("/unseen") {
@@ -213,20 +213,38 @@ mod probe {
         port
     }
 
-    /// Phase 10C's spike page: every input event it hears, with isTrusted, in the title.
-    const SPIKE: &str = "<title>spike</title><body style='margin:0'>\
-        <button id=b style='position:absolute;left:20px;top:20px;width:120px;height:40px'>Go</button>\
-        <input id=i autofocus style='position:absolute;left:20px;top:100px;width:200px'>\
-        <input id=r type=range min=0 max=10 value=5 style='position:absolute;left:20px;top:150px;width:200px'>\
-        <style>#h { position: absolute; left: 20px; top: 200px; width: 100px; height: 40px; background: blue } #h:hover { background: red }</style>\
-        <div id=h></div>\
-        <div id=d draggable=true style='position:absolute;left:20px;top:260px;width:100px;height:40px;background:gray'></div>\
-        <div id=t style='position:absolute;left:200px;top:260px;width:100px;height:40px;background:green'></div>\
-        <script>const L = [];\
-        for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown', 'keyup', 'input', 'mouseover', 'mousemove', 'dragstart', 'dragenter', 'drop', 'dragend'])\
-        addEventListener(t, e => { L.push([t, e.isTrusted ? 'trusted' : 'SYNTH', 'key=' + (e.key || ''), 'kc=' + (e.keyCode || 0), 'at=' + (e.clientX | 0) + ',' + (e.clientY | 0), e.target.id || e.target.tagName, 'val=' + document.getElementById('i').value, e.shiftKey ? 'shift' : '-', 'btn=' + e.button, 'detail=' + e.detail, 'hover=' + getComputedStyle(document.getElementById('h')).backgroundColor, 'range=' + document.getElementById('r').value, 'caret=' + document.getElementById('i').selectionStart].join(' ')); document.title = 'S ' + L.length + '#' + L.slice(-16).join(' ; '); }, true);\
-        document.getElementById('t').addEventListener('dragover', e => e.preventDefault());\
-        </script>";
+    /// Phase 10C's page: what an agent's action does with real input, and every event it heard (isTrusted among them).
+    const INPUT: &str = r#"<title>Input</title><body style='margin:0;font:14px sans-serif'>
+        <button id=plain style='position:absolute;left:20px;top:10px;width:100px;height:30px'>Plain</button>
+        <button id=blocked style='position:absolute;left:20px;top:50px;width:100px;height:30px'>Blocked</button>
+        <div id=veil style='position:absolute;left:0;top:40px;width:160px;height:50px;z-index:5;background:#ccc'>Cookie banner</div>
+        <button id=dbl style='position:absolute;left:20px;top:100px;width:100px;height:30px'>Twice</button>
+        <div id=card role=button tabindex=0 style='position:absolute;left:20px;top:150px;width:100px;height:30px;background:#9cf'>Card</div>
+        <div id=slot role=button tabindex=0 style='position:absolute;left:200px;top:150px;width:100px;height:30px;background:#9fc'>Slot</div>
+        <input id=range type=range min=0 max=10 value=5 aria-label=Level style='position:absolute;left:20px;top:200px;width:200px'>
+        <input id=txt value=hello aria-label=Words style='position:absolute;left:20px;top:230px;width:200px'>
+        <div id=combo role=combobox aria-label=Colour aria-expanded=false tabindex=0 style='position:absolute;left:20px;top:270px;width:120px;height:30px;background:#eee'>Pick</div>
+        <ul id=list role=listbox hidden style='position:absolute;left:20px;top:300px;margin:0;padding:0;list-style:none;width:120px;background:#fff'>
+          <li role=option style='height:24px'>Red</li><li role=option style='height:24px'>Blue</li><li role=option style='height:24px'>Green</li></ul>
+        <input id=f type=file multiple aria-label=Files style='position:absolute;left:300px;top:10px;width:200px'>
+        <select id=sel aria-label=Size style='position:absolute;left:300px;top:170px'><option>S</option><option>M</option></select>
+        <button id=alert style='position:absolute;left:300px;top:50px'>Alert</button>
+        <button id=confirm style='position:absolute;left:300px;top:90px'>Confirm</button>
+        <button id=prompt style='position:absolute;left:300px;top:130px'>Prompt</button>
+        <script>
+        // The agent's script lives in its own world and sees the page's DOM, not its variables: the log is in the DOM.
+        const L = [], D = [];
+        const said = (list, key, row) => { list.push(row); document.body.dataset[key] = JSON.stringify(list); };
+        for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown'])
+          addEventListener(t, e => said(L, 'l', [t, e.isTrusted ? 'trusted' : 'SYNTH', e.target.id || e.target.tagName, e.detail, e.key || '', e.code || '', e.keyCode || 0, e.shiftKey ? 1 : 0]), true);
+        const list = document.getElementById('list'), combo = document.getElementById('combo');
+        combo.addEventListener('click', () => { list.hidden = !list.hidden; combo.setAttribute('aria-expanded', String(!list.hidden)); });
+        for (const li of list.children) li.addEventListener('click', () => { combo.textContent = li.textContent; list.hidden = true; combo.setAttribute('aria-expanded', 'false'); });
+        document.getElementById('slot').addEventListener('mouseup', e => said(D, 'd', 'dropped:' + e.isTrusted));
+        document.getElementById('alert').addEventListener('click', () => { alert('Hi'); said(D, 'd', 'alert'); });
+        document.getElementById('confirm').addEventListener('click', () => said(D, 'd', 'confirm:' + confirm('Sure?')));
+        document.getElementById('prompt').addEventListener('click', () => said(D, 'd', 'prompt:' + prompt('Name?', 'def')));
+        </script>"#;
 
     /// A form an agent fills in and sends.
     const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>\
@@ -455,268 +473,6 @@ mod probe {
         }
     }
 
-    /// Phase 10C's spike (PERCH_INPUT_SPIKE=1): can NSEvents go straight to a WKWebView in a window never shown?
-    /// Prints what the page heard (isTrusted per event) and what the window's keyboard did meanwhile.
-    pub fn spike(port: u16) {
-        let url = format!("http://127.0.0.1:{port}/spike");
-        gpui_platform::application()
-            .with_activation_policy(gpui::ActivationPolicy::Prohibited)
-            .run(move |cx: &mut App| {
-                let bounds = Bounds::new(gpui::point(px(0.), px(0.)), size(px(800.), px(600.)));
-                let options = WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    focus: false,
-                    show: false,
-                    ..Default::default()
-                };
-                let (tx, mut rx) = futures::channel::mpsc::unbounded();
-                let pages: Rc<RefCell<Option<Shared>>> = Rc::default();
-                let slot = pages.clone();
-                let handle = cx
-                    .open_window(options, move |window, cx| {
-                        let factory = WryFactory::new(&*window, tx).expect("an AppKit window");
-                        let mut ids = 0;
-                        let b = Browsers::new(
-                            Box::new(factory),
-                            Box::new(move || {
-                                ids += 1;
-                                format!("{ids}")
-                            }),
-                        );
-                        let shared: Shared = Rc::new(RefCell::new(b));
-                        *slot.borrow_mut() = Some(shared.clone());
-                        cx.new(|_| Host { pages: shared, cover: false, key: "page".into() })
-                    })
-                    .unwrap();
-                let pages = pages.borrow().clone().unwrap();
-                cx.spawn(async move |cx| {
-                    let exec = cx.background_executor().clone();
-                    let pause = |ms| exec.timer(Duration::from_millis(ms));
-                    let redraw = |cx: &mut gpui::AsyncApp| {
-                        handle.update(cx, |_, _, cx| cx.notify()).unwrap();
-                        cx.update_window(handle.into(), |_, window, cx| {
-                            let _ = window.draw(cx);
-                        })
-                        .unwrap();
-                    };
-                    unsafe { count_responders() };
-                    pages.borrow_mut().ensure("page", &url);
-                    redraw(cx);
-                    pause(2500).await;
-                    let view = handle
-                        .update(cx, |_, window, _| {
-                            let RawWindowHandle::AppKit(h) =
-                                HasWindowHandle::window_handle(&*window).unwrap().as_raw()
-                            else {
-                                unreachable!()
-                            };
-                            h.ns_view.as_ptr() as *mut AnyObject
-                        })
-                        .unwrap();
-                    let (web, number): (*mut AnyObject, isize) = unsafe {
-                        let mut left = vec![view];
-                        let mut found = std::ptr::null_mut();
-                        while let Some(v) = left.pop() {
-                            if (*v).class().instance_method(objc2::sel!(UIDelegate)).is_some() {
-                                found = v;
-                                break;
-                            }
-                            let subviews: *mut AnyObject = msg_send![v, subviews];
-                            let count: usize = msg_send![subviews, count];
-                            for at in 0..count {
-                                left.push(msg_send![subviews, objectAtIndex: at]);
-                            }
-                        }
-                        let w: *mut AnyObject = msg_send![view, window];
-                        (found, msg_send![w, windowNumber])
-                    };
-                    assert!(!web.is_null(), "no WKWebView");
-                    let window: *mut AnyObject = unsafe { msg_send![web, window] };
-                    let say = |what: &str| println!("spike: {what}");
-                    unsafe {
-                        let class = (*web).class().name().to_string_lossy().into_owned();
-                        let mut has = Vec::new();
-                        for (name, sel) in [
-                            ("mouseDown:", objc2::sel!(mouseDown:)),
-                            ("mouseUp:", objc2::sel!(mouseUp:)),
-                            ("keyDown:", objc2::sel!(keyDown:)),
-                            ("rightMouseDown:", objc2::sel!(rightMouseDown:)),
-                        ] {
-                            let yes: Bool = msg_send![web, respondsToSelector: sel];
-                            has.push(format!("{name}={}", yes.as_bool()));
-                        }
-                        say(&format!("web {class} window {number} {}", has.join(" ")));
-                    }
-                    let state = |tag: &str| unsafe {
-                        let fr: *mut AnyObject = msg_send![window, firstResponder];
-                        let key: Bool = msg_send![window, isKeyWindow];
-                        let vis: Bool = msg_send![window, isVisible];
-                        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-                        let active: Bool = msg_send![app, isActive];
-                        let at: Point = msg_send![class!(NSEvent), mouseLocation];
-                        let name = if fr.is_null() {
-                            "nil".to_string()
-                        } else {
-                            (*fr).class().name().to_string_lossy().into_owned()
-                        };
-                        say(&format!(
-                            "{tag}: responder {name} {fr:p} key={} visible={} active={} pointer=({:.0},{:.0}) responder-changes={}",
-                            key.as_bool(), vis.as_bool(), active.as_bool(), at.x, at.y,
-                            RESPONDERS.load(std::sync::atomic::Ordering::Relaxed)
-                        ));
-                    };
-                    let mut shown = 0usize;
-                    let mut report = async |tag: &str| {
-                        let mut last = String::new();
-                        for _ in 0..20 {
-                            pause(150).await;
-                            pages.borrow_mut().poll();
-                            while let Ok((k, event)) = rx.try_recv() {
-                                pages.borrow_mut().on_event(&k, event);
-                            }
-                            let now = pages.borrow().meta("page").title;
-                            if now == last && !now.is_empty() {
-                                break;
-                            }
-                            last = now;
-                        }
-                        let title = pages.borrow().meta("page").title;
-                        let body = title.strip_prefix("S ").unwrap_or("0#");
-                        let (n, rest) = body.split_once('#').unwrap_or(("0", ""));
-                        let n: usize = n.parse().unwrap_or(0);
-                        let fresh = n.saturating_sub(shown);
-                        let parts: Vec<&str> = rest.split(" ; ").filter(|s| !s.is_empty()).collect();
-                        let keep = parts.len().saturating_sub(fresh);
-                        say(&format!("{tag}: {fresh} new:\n    {}", parts[keep..].join("\n    ")));
-                        shown = n;
-                    };
-                    // Window coordinates of a point in the page (the WKWebView is flipped: y runs down).
-                    let at = |x: f64, y: f64| -> Point {
-                        unsafe { msg_send![web, convertPoint: Point { x, y }, toView: std::ptr::null_mut::<AnyObject>()] }
-                    };
-                    let up = |p: Point, kind: usize, clicks: isize, flags: usize| -> *mut AnyObject {
-                        unsafe {
-                            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
-                            let stamp: f64 = msg_send![info, systemUptime];
-                            msg_send![class!(NSEvent), mouseEventWithType: kind, location: p, modifierFlags: flags,
-                                timestamp: stamp, windowNumber: number, context: std::ptr::null_mut::<AnyObject>(), eventNumber: 1isize,
-                                clickCount: clicks, pressure: 1.0f32]
-                        }
-                    };
-                    let key = |base: &str, code: u16, down: bool| -> *mut AnyObject {
-                        let text = |s: &str| -> *mut AnyObject {
-                            let c = std::ffi::CString::new(s).unwrap();
-                            unsafe { msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()] }
-                        };
-                        unsafe {
-                            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
-                            let stamp: f64 = msg_send![info, systemUptime];
-                            msg_send![class!(NSEvent), keyEventWithType: if down { 10usize } else { 11usize }, location: Point { x: 0., y: 0. }, modifierFlags: 0usize,
-                                timestamp: stamp, windowNumber: number, context: std::ptr::null_mut::<AnyObject>(), characters: text(base),
-                                charactersIgnoringModifiers: text(base), isARepeat: Bool::NO, keyCode: code]
-                        }
-                    };
-                    // The person's window has the keyboard in the GPUI view: so does this one.
-                    unsafe {
-                        let _: Bool = msg_send![window, makeFirstResponder: view];
-                    }
-                    state("start (the GPUI view is the responder)");
-                    report("load").await;
-                    let ev = |p: Point, kind: usize, clicks: isize, flags: usize| up(p, kind, clicks, flags);
-                    let send_view = |e: *mut AnyObject, sel: objc2::runtime::Sel| unsafe {
-                        let _: () = msg_send![web, performSelector: sel, withObject: e];
-                    };
-                    let (down, release, drag, moved) = (objc2::sel!(mouseDown:), objc2::sel!(mouseUp:), objc2::sel!(mouseDragged:), objc2::sel!(mouseMoved:));
-                    let button = at(80., 40.);
-                    if std::env::var("PERCH_SPIKE_SUPPRESS").is_ok() {
-                        unsafe {
-                            let set: unsafe extern "C-unwind" fn(*mut AnyObject, objc2::runtime::Sel, Bool) =
-                                std::mem::transmute(objc2::ffi::objc_msgSend as *const ());
-                            set(web, objc2::sel!(_setShouldSuppressFirstResponderChanges:), Bool::YES);
-                        }
-                        say("WebKit's own switch _setShouldSuppressFirstResponderChanges: is on");
-                    }
-                    // 1. a click straight to the view.
-                    send_view(ev(button, 1, 1, 0), down);
-                    send_view(ev(button, 2, 1, 0), release);
-                    state("after view click on the button");
-                    report("view click").await;
-                    // 2. a click on the input; DOM focus lands in it.
-                    let field = at(100., 110.);
-                    send_view(ev(field, 1, 1, 0), down);
-                    send_view(ev(field, 2, 1, 0), release);
-                    report("view click on input").await;
-                    state("after view click on the input, settled");
-                    // 3. typing, straight to the view.
-                    for (ch, code) in [("a", 0u16), ("b", 11)] {
-                        unsafe {
-                            let _: () = msg_send![web, keyDown: key(ch, code, true)];
-                            let _: () = msg_send![web, keyUp: key(ch, code, false)];
-                        }
-                    }
-                    report("view typing").await;
-                    state("after view keys a b");
-                    // 4. arrows and Home in the field: the caret.
-                    for (ch, code) in [("\u{f702}", 123u16), ("\u{f729}", 115)] {
-                        unsafe {
-                            let _: () = msg_send![web, keyDown: key(ch, code, true)];
-                            let _: () = msg_send![web, keyUp: key(ch, code, false)];
-                        }
-                    }
-                    report("view arrows (ArrowLeft, Home)").await;
-                    if std::env::var("PERCH_SPIKE_SUPPRESS").is_ok() {
-                        unsafe {
-                            let set: unsafe extern "C-unwind" fn(*mut AnyObject, objc2::runtime::Sel, Bool) =
-                                std::mem::transmute(objc2::ffi::objc_msgSend as *const ());
-                            set(web, objc2::sel!(_setShouldSuppressFirstResponderChanges:), Bool::NO);
-                        }
-                        pause(800).await;
-                        state("switch turned off again, 800 ms on");
-                    }
-                    // 5. a shift click.
-                    send_view(ev(button, 1, 1, 1 << 17), down);
-                    send_view(ev(button, 2, 1, 1 << 17), release);
-                    report("shift click").await;
-                    // 6. hover: a move over the box with a :hover style, then another event to read the style.
-                    send_view(ev(at(60., 220.), 5, 0, 0), moved);
-                    send_view(ev(at(62., 222.), 5, 0, 0), moved);
-                    report("hover (mouseMoved)").await;
-                    unsafe {
-                        let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
-                        let stamp: f64 = msg_send![info, systemUptime];
-                        let entered: *mut AnyObject = msg_send![class!(NSEvent), enterExitEventWithType: 8usize, location: at(60., 220.), modifierFlags: 0usize,
-                            timestamp: stamp, windowNumber: number, context: std::ptr::null_mut::<AnyObject>(), eventNumber: 2isize, trackingNumber: 1isize, userData: std::ptr::null_mut::<std::ffi::c_void>()];
-                        let _: () = msg_send![web, mouseEntered: entered];
-                    }
-                    send_view(ev(at(64., 224.), 5, 0, 0), moved);
-                    report("hover (mouseEntered, then mouseMoved)").await;
-                    send_view(ev(at(66., 226.), 6, 0, 0), drag);
-                    report("hover (mouseDragged with no button down)").await;
-                    // 7. drag, as a pointer would: down, moves, up.
-                    send_view(ev(at(60., 280.), 1, 1, 0), down);
-                    send_view(ev(at(120., 285.), 6, 1, 0), drag);
-                    send_view(ev(at(230., 280.), 6, 1, 0), drag);
-                    send_view(ev(at(230., 280.), 2, 1, 0), release);
-                    report("drag (down, dragged, dragged, up)").await;
-                    state("after drag");
-                    // 8. the same click through the window, for comparison.
-                    unsafe {
-                        let _: () = msg_send![window, sendEvent: ev(button, 1, 1, 0)];
-                        let _: () = msg_send![window, sendEvent: ev(button, 2, 1, 0)];
-                    }
-                    report("window.sendEvent click").await;
-                    // 9. a double click.
-                    send_view(ev(button, 1, 2, 0), down);
-                    send_view(ev(button, 2, 2, 0), release);
-                    report("double click").await;
-                    // A native right click is not tried: WebKit opens its own context menu (an NSPopupMenuWindow at level 101,
-                    // measured once and not repeated), which no probe may show.
-                    cx.update(|cx| cx.quit());
-                })
-                .detach();
-            });
-    }
-
     pub fn run() {
         // Downloads go to $HOME/Downloads: this probe's own, never the person's.
         let home = std::env::temp_dir().join(format!("perch-webkit-probe-{}", std::process::id()));
@@ -725,9 +481,6 @@ mod probe {
         let port = serve();
         let url = format!("http://127.0.0.1:{port}/");
         let form = format!("http://127.0.0.1:{port}/form");
-        if std::env::var("PERCH_INPUT_SPIKE").is_ok() {
-            return spike(port);
-        }
         let before = webkit();
         gpui_platform::application()
             .with_activation_policy(gpui::ActivationPolicy::Prohibited)
@@ -1681,6 +1434,205 @@ mod probe {
                             );
                             check("unseen pages never move the window's first responder", RESPONDERS.load(Ordering::Relaxed) == 0 && responder(cx) == before);
                             check("nor bring Perch forward", ACTIVATIONS.load(Ordering::Relaxed) == 0);
+                            // Phase 10C: an agent's actions go in as real input (trusted events), as the window runs them.
+                            {
+                                let page = form.replace("/form", "/input");
+                                let inp = of("0a1e");
+                                pages.borrow_mut().ensure(&inp, &page);
+                                check("an agent's input page is live", pages.borrow_mut().background(&inp));
+                                let loaded = titled!(&inp, "Input");
+                                check("the input page loads", loaded);
+                                let origin = rules::origin(&page).unwrap();
+                                let mut asked = 0;
+                                macro_rules! inp_ask {
+                                    ($verb:expr, $script:expr) => {{
+                                        asked += 1;
+                                        let id = format!("i{asked}");
+                                        pages.borrow_mut().command(&inp, &id, $verb, Some(&$script)).unwrap();
+                                        answer(&mut rx, &pages, &exec, &id).await.expect("answered")
+                                    }};
+                                }
+                                let seen = inp_ask!("snapshot", script(json!({ "verb": "snapshot", "interactive": true }), None).unwrap());
+                                let doc = seen["doc"].as_str().unwrap_or_default().to_string();
+                                let node = |name: &str| {
+                                    seen["nodes"].as_array().into_iter().flatten()
+                                        .find(|n| n["name"].as_str().is_some_and(|n| n.contains(name)))
+                                        .cloned()
+                                        .unwrap_or_else(|| panic!("{name} in the snapshot"))
+                                };
+                                let said = |n: &serde_json::Value| rules::Said {
+                                    role: n["role"].as_str().unwrap_or_default().into(),
+                                    name: n["name"].as_str().unwrap_or_default().into(),
+                                };
+                                // The call the core sends for a request: refs with the document and reading the snapshot showed.
+                                let call_for = |body: serde_json::Value, from: Option<&serde_json::Value>, to: Option<&serde_json::Value>, files: Option<serde_json::Value>| {
+                                    let request = rules::parse_request(&body).unwrap();
+                                    let (from, to) = (from.map(said), to.map(said));
+                                    let seen = from.as_ref().map(|said| (doc.as_str(), said));
+                                    let script = rules::action_script(&request, seen, to.as_ref(), &origin, None, true, files).unwrap();
+                                    rules::call_of(&script).unwrap()
+                                };
+                                let mut acted = 0;
+                                macro_rules! act {
+                                    ($verb:expr, $call:expr) => {{
+                                        acted += 1;
+                                        let id = format!("n{acted}");
+                                        pages.borrow_mut().agent_command(&inp, &id, $verb, &json!({ "call": $call })).unwrap();
+                                        let said = answer(&mut rx, &pages, &exec, &id).await.expect("the action is answered");
+                                        // The page's own handlers run a moment after the window sent its events.
+                                        pause(300).await;
+                                        said
+                                    }};
+                                }
+                                macro_rules! page_says {
+                                    ($js:expr) => {
+                                        inp_ask!("text", format!("(() => {{ return JSON.stringify({{ ok: true, got: ({}) }}); }})()", $js))
+                                    };
+                                }
+                                let logged = |log: &serde_json::Value, kind: &str, id: &str| {
+                                    log["got"].as_array().into_iter().flatten()
+                                        .filter(|e| e[0] == kind && e[2] == id)
+                                        .cloned()
+                                        .collect::<Vec<_>>()
+                                };
+
+                                // A plain click arrives as the page's own: trusted, and the answer says it is not synthetic.
+                                let plain = node("Plain");
+                                let clicked = act!("click", call_for(json!({ "verb": "click", "ref": plain["ref"] }), Some(&plain), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a click is trusted input, and the answer says it is not synthetic",
+                                    clicked["ok"] == json!(true) && clicked["synthetic"] == json!(false)
+                                        && logged(&log, "click", "plain").iter().all(|e| e[1] == "trusted")
+                                        && !logged(&log, "click", "plain").is_empty(),
+                                );
+                                // A double click: two clicks and a dblclick.
+                                let twice = node("Twice");
+                                act!("click", call_for(json!({ "verb": "click", "ref": twice["ref"], "clicks": 2 }), Some(&twice), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a double click is a dblclick of trusted input with a click count of 2",
+                                    logged(&log, "dblclick", "dbl").len() == 1
+                                        && logged(&log, "click", "dbl").iter().any(|e| e[3] == json!(2))
+                                        && logged(&log, "dblclick", "dbl").iter().all(|e| e[1] == "trusted"),
+                                );
+                                // A button under a banner is not clicked: the answer is refused as covered.
+                                let blocked = node("Blocked");
+                                let refused = act!("click", call_for(json!({ "verb": "click", "ref": blocked["ref"] }), Some(&blocked), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a covered button is refused as covered and not clicked",
+                                    refused["ok"] == json!(false) && refused["error"] == json!("covered")
+                                        && logged(&log, "click", "blocked").is_empty() && logged(&log, "mousedown", "blocked").is_empty(),
+                                );
+                                // A right click is the DOM's own (a contextmenu event), never a native one: no menu opens.
+                                let right = act!("click", call_for(json!({ "verb": "click", "ref": plain["ref"], "button": "right" }), Some(&plain), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a right click is the page's own event, said so, and opens no menu",
+                                    right["ok"] == json!(true) && right["synthetic"] == json!(true)
+                                        && logged(&log, "contextmenu", "plain").iter().all(|e| e[1] == "SYNTH"),
+                                );
+                                // Drag: from one ref to another, with pressed and moving trusted mouse events.
+                                let (card, slot) = (node("Card"), node("Slot"));
+                                let dragged = act!("drag", call_for(json!({ "verb": "drag", "ref": card["ref"], "to": slot["ref"] }), Some(&card), Some(&slot), None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                let dropped = page_says!("JSON.parse(document.body.dataset.d || '[]')");
+                                check(
+                                    "a drag presses on one element and releases on the other as trusted input",
+                                    dragged["ok"] == json!(true) && dragged["synthetic"] == json!(false)
+                                        && !logged(&log, "mousedown", "card").is_empty()
+                                        && dropped["got"] == json!(["dropped:true"]),
+                                );
+                                // Keys move a slider and a caret as they would for a person.
+                                let (level, words) = (node("Level"), node("Words"));
+                                act!("press", call_for(json!({ "verb": "press", "key": "ArrowRight", "ref": level["ref"] }), Some(&level), None, None));
+                                let moved = page_says!("document.getElementById('range').value");
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                // On a Mac Home and End scroll a text field's page, but they set a slider's ends; arrows move a caret.
+                                act!("press", call_for(json!({ "verb": "press", "key": "End", "ref": level["ref"] }), Some(&level), None, None));
+                                let top = page_says!("document.getElementById('range').value");
+                                act!("press", call_for(json!({ "verb": "press", "key": "Home", "ref": level["ref"] }), Some(&level), None, None));
+                                let bottom = page_says!("document.getElementById('range').value");
+                                act!("press", call_for(json!({ "verb": "press", "key": "ArrowRight", "ref": words["ref"] }), Some(&words), None, None));
+                                act!("press", call_for(json!({ "verb": "press", "key": "ArrowRight", "ref": words["ref"] }), Some(&words), None, None));
+                                let right = page_says!("document.getElementById('txt').selectionStart");
+                                act!("press", call_for(json!({ "verb": "press", "key": "ArrowLeft", "ref": words["ref"] }), Some(&words), None, None));
+                                let left = page_says!("document.getElementById('txt').selectionStart");
+                                let log2 = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "an arrow key moves a slider and a caret, Home and End a slider's ends",
+                                    moved["got"] == json!("6") && top["got"] == json!("10") && bottom["got"] == json!("0")
+                                        && right["got"].as_i64().is_some_and(|at| at > 0) && left["got"].as_i64() == right["got"].as_i64().map(|at| at - 1),
+                                );
+                                check(
+                                    "a key carries its key, code and keyCode, trusted",
+                                    logged(&log, "keydown", "range").iter().any(|e| e[1] == "trusted" && e[4] == "ArrowRight" && e[5] == "ArrowRight" && e[6] == json!(39))
+                                        && logged(&log2, "keydown", "range").iter().any(|e| e[4] == "Home" && e[5] == "Home" && e[6] == json!(36)),
+                                );
+                                // What would open a menu or a picker over the screen stays the DOM's own, and says so.
+                                let size = node("Size");
+                                let on_select = act!("click", call_for(json!({ "verb": "click", "ref": size["ref"] }), Some(&size), None, None));
+                                let key_on_select = act!("press", call_for(json!({ "verb": "press", "key": "ArrowDown", "ref": size["ref"] }), Some(&size), None, None));
+                                let with_control = act!("press", call_for(json!({ "verb": "press", "key": "Control+a", "ref": words["ref"] }), Some(&words), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a click or key at a select, or a key with Control, is the page's own event: no pop-up, no shortcut",
+                                    [&on_select, &key_on_select, &with_control].iter().all(|said| said["ok"] == json!(true) && said["synthetic"] == json!(true))
+                                        && logged(&log, "mousedown", "sel").iter().all(|e| e[1] == "SYNTH")
+                                        && logged(&log, "keydown", "sel").iter().all(|e| e[1] == "SYNTH"),
+                                );
+                                // A list the page draws: its option is found by its text and chosen; one that is not there leaves nothing open.
+                                let combo = node("Colour");
+                                let chose = act!("select", call_for(json!({ "verb": "select", "ref": combo["ref"], "values": ["Blue"] }), Some(&combo), None, None));
+                                let shown = page_says!("document.getElementById('combo').textContent + '/' + document.getElementById('list').hidden");
+                                check(
+                                    "a custom list is opened, the option chosen by its text, and the list closed",
+                                    chose["ok"] == json!(true) && shown["got"] == json!("Blue/true"),
+                                );
+                                let none = act!("select", call_for(json!({ "verb": "select", "ref": combo["ref"], "values": ["Mauve"] }), Some(&combo), None, None));
+                                let shown = page_says!("document.getElementById('list').hidden");
+                                check(
+                                    "an option that is not there is refused and leaves the list closed",
+                                    none["ok"] == json!(false) && none["error"] == json!("no_option") && shown["got"] == json!(true),
+                                );
+                                // Two files at once.
+                                let choose = node("Files");
+                                let files = json!([
+                                    { "name": "a.txt", "type": "text/plain", "data": "QQ==" },
+                                    { "name": "b.txt", "type": "text/plain", "data": "Qg==" },
+                                ]);
+                                let sent = act!("upload", call_for(json!({ "verb": "upload", "element": choose["ref"], "files": ["a.txt", "b.txt"] }), Some(&choose), None, Some(files)));
+                                let named = page_says!("[...document.getElementById('f').files].map(f => f.name).join(',')");
+                                check(
+                                    "two files are given to one upload",
+                                    sent["ok"] == json!(true) && named["got"] == json!("a.txt,b.txt"),
+                                );
+                                // A dialog an agent's action raises is answered as chosen (dismissed by default) and counted.
+                                let (alert, confirm, prompt) = (node("Alert"), node("Confirm"), node("Prompt"));
+                                act!("click", call_for(json!({ "verb": "click", "ref": alert["ref"] }), Some(&alert), None, None));
+                                act!("click", call_for(json!({ "verb": "click", "ref": confirm["ref"] }), Some(&confirm), None, None));
+                                act!("click", call_for(json!({ "verb": "click", "ref": confirm["ref"], "dialog": "accept" }), Some(&confirm), None, None));
+                                act!("click", call_for(json!({ "verb": "click", "ref": prompt["ref"], "dialog": "Bo" }), Some(&prompt), None, None));
+                                act!("click", call_for(json!({ "verb": "click", "ref": prompt["ref"] }), Some(&prompt), None, None));
+                                let said = page_says!("JSON.parse(document.body.dataset.d || '[]')");
+                                let counted = inp_ask!("text", "JSON.stringify({ ok: true })".to_string());
+                                let notes: Vec<String> = counted["dialogNotes"].as_array().into_iter().flatten()
+                                    .map(|n| format!("{}:{}", n["kind"].as_str().unwrap_or_default(), n["answer"].as_str().unwrap_or_default()))
+                                    .collect();
+                                println!("browser_webkit: dialogs {:?} notes {notes:?}", said["got"]);
+                                check(
+                                    "alert, confirm and prompt are answered as the agent chose, dismissed by default",
+                                    said["got"] == json!(["dropped:true", "alert", "confirm:false", "confirm:true", "prompt:Bo", "prompt:null"])
+                                        && notes == ["alert:dismissed", "confirm:dismissed", "confirm:accepted", "prompt:Bo", "prompt:dismissed"]
+                                        && counted["dialogs"] == json!(5),
+                                );
+                            }
+                            check(
+                                "none of it moved the window's first responder or brought Perch forward",
+                                RESPONDERS.load(Ordering::Relaxed) == 0 && responder(cx) == before && ACTIVATIONS.load(Ordering::Relaxed) == 0,
+                            );
+                            pages.borrow_mut().close(&of("0a1e"));
                             for key in [&unseen, &fresh, &other] {
                                 pages.borrow_mut().close(key);
                             }

@@ -584,6 +584,9 @@
         if (["select", "option", "audio", "video", "object", "embed"].includes(tag)) return false;
         if (tag === "input" && ["file", "color", "date", "time", "datetime-local", "month", "week"].includes(type)) return false;
         if (tag === "a" && n.hasAttribute("href") && n.target && n.target !== "_self") return false;
+        if (tag === "input" && n.hasAttribute("list")) return false;
+        // A label opens what it is for: a picker too.
+        if (tag === "label" && n.control && n.control !== node && !plainHit(n.control, null)) return false;
       }
       return true;
     };
@@ -833,7 +836,9 @@
         if (secret(node) && !request.secretOk && !(plain && name === "Tab")) return refuse("secret_field");
         // Real keys (the window's, when it has them) move carets and sliders as a person's do. Tab moves the page's own
         // focus here and stays the DOM's: the window's key view loop must not leave the page.
-        if (request.native && name !== "Tab" && node !== document.body && node !== document.documentElement) {
+        // Never with Control or Meta (the pasteboard and the browser's own shortcuts), nor at what opens a menu or picker.
+        if (request.native && name !== "Tab" && !mods.ctrlKey && !mods.metaKey && node !== document.body &&
+            node !== document.documentElement && plainHit(node, null)) {
           if (node !== document.activeElement) node.focus({ preventScroll: true });
           return reply({ ok: true, plan: { kind: "press", key: name, modifiers: parts }, before });
         }
