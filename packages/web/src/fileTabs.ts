@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { deletingSessionIds, effectiveWorkspace, usePerchStore } from "./store";
+import { deletingSessionIds, effectiveWorkspace, filesOpen, usePerchStore } from "./store";
 import { readViewerStored, viewerKey } from "./viewer";
 import { recordClosedFile } from "./closedTabs";
 import { recordRecentFile } from "./recentFiles";
@@ -120,6 +120,7 @@ export const useFileTabs = create<FileTabsState>((set, get) => ({
   },
   showSession: () => set({ active: null }),
 }));
+filesOpen.in = (workspaceId) => useFileTabs.getState().tabs.some((tab) => tab.workspaceId === workspaceId);
 
 useFileTabs.subscribe((state, previous) => {
   if (state.tabs === previous.tabs) return;

@@ -10,7 +10,7 @@ vi.mock("./agentTerminals", () => ({ onStopNotConfirmed: () => {}, isWatchingAge
 const { usePerchStore } = await import("./store");
 const { useSplitSets } = await import("./splitSets");
 const { useFileTabs } = await import("./fileTabs");
-const { activeWorkspaceSessions } = await import("./store");
+const { activeWorkspaceSessions, leaveSession } = await import("./store");
 const { requestCloseSession, requestStopAgent, useCloseGuard } = await import("./closeGuard");
 const { default: CloseGuard } = await import("./stock-ui/close-guard/main");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -82,6 +82,33 @@ it("a bot's closed tab leaves the strip and the files stay on screen, until its 
   usePerchStore.getState().switchSession("bot");
   expect(strip()).toContain("bot");
   useFileTabs.setState({ tabs: [], active: null });
+});
+
+it("closing the former session of a deleted bot leaves its home for the app's home, as closing a live bot's tab does, and keeps a file open there", () => {
+  // The bot is gone: the session has no botName, and its Project is still listed to no one.
+  const former = { ...(session("former") as object), cliProviderId: "claude", workspaceId: "w" };
+  const deleted: unknown[][] = [];
+  const state = (workspaceProjects: unknown[], hostId = "local") => usePerchStore.setState({
+    sessions: [{ ...former, hostId }], sessionId: "former", activeWorkspaceId: "w", settings: { warnCloseAgent: false } as never,
+    workspaces: [{ id: "w", projectId: "bots", hostId, path: "/home/.perch/bots/night" }] as never, workspaceProjects: workspaceProjects as never,
+    deleteSession: (...args: unknown[]) => { deleted.push(args); usePerchStore.getState().sessionId === "former" && leaveSession(usePerchStore.getState(), "former"); },
+  } as never);
+  state([{ id: "p" }]);
+  requestCloseSession("former");
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: null });
+  // With a file open in the home, the workspace stays on screen.
+  state([{ id: "p" }]);
+  useFileTabs.setState({ tabs: [{ workspaceId: "w", path: "a.md" }] as never, active: "w\na.md" });
+  requestCloseSession("former");
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: "w" });
+  useFileTabs.setState({ tabs: [], active: null });
+  // A Project that is listed, another computer's, or a list not yet known is no bot's home.
+  for (const [projects, host] of [[[{ id: "bots" }], "local"], [[{ id: "p" }], "h"], [[], "local"]] as const) {
+    state([...projects], host);
+    requestCloseSession("former");
+    expect(usePerchStore.getState().activeWorkspaceId).toBe("w");
+  }
+  expect(deleted).toHaveLength(5);
 });
 
 it("the guard keeps the sub-sessions by default and closes them on its own button", () => {

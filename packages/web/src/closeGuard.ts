@@ -8,8 +8,8 @@
 import { create } from "zustand";
 import type { SessionSummary } from "@perch/shared";
 import { useSplitSets } from "./splitSets";
-import { useFileTabs } from "./fileTabs";
-import { deletingSessionIds, effectiveWorkspace, isBotLead, leaveSession, usePerchStore } from "./store";
+import "./fileTabs";
+import { deletingSessionIds, isBotLead, leaveSession, usePerchStore } from "./store";
 import { isWatchingAgent, stopAgent } from "./agentTerminals";
 import { forgetSessionTerminals } from "./terminalKeeper";
 
@@ -52,9 +52,8 @@ export function dismissBot(sessionId: string): void {
   useSplitSets.getState().unsplit(sessionId);
   const state = usePerchStore.getState();
   if (!state.putAway.includes(sessionId)) usePerchStore.setState({ putAway: [...state.putAway, sessionId] });
-  const workspaceId = effectiveWorkspace(state)?.id;
   deletingSessionIds.add(sessionId);
-  try { leaveSession(usePerchStore.getState(), sessionId, useFileTabs.getState().tabs.some((tab) => tab.workspaceId === workspaceId)); } finally { deletingSessionIds.delete(sessionId); }
+  try { leaveSession(usePerchStore.getState(), sessionId); } finally { deletingSessionIds.delete(sessionId); }
 }
 
 /** Owners close for everyone; a watcher can only dismiss its own view. A bot's close asks nothing (`dismissBot`). */
