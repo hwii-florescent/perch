@@ -1685,7 +1685,10 @@ mod tests {
             };
             navigation::navigation(&state.store(), &view).saved_bots_pending
         };
-        assert!(pending(&state, LOCAL), "the heading is drawn before the list");
+        assert!(
+            pending(&state, LOCAL),
+            "the heading is drawn before the list"
+        );
         assert!(!pending(&state, "h"), "another computer's");
 
         let night = json!({"leadSessionId": "lead", "state": "running", "subSessions": 2,
