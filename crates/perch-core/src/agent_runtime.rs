@@ -148,6 +148,8 @@ struct ActiveRuntime {
     title_status: Arc<AtomicBool>,
     native_running: bool,
     shell_agent: Option<crate::shell_integration::ShellAgent>,
+    /// The foreground agent process a markerless lookup of the identity table already tried.
+    adoption_tried: Option<u32>,
     observed_provider: String,
     title_tracker: Arc<Mutex<crate::agent_title::TitleTracker>>,
     output_detection: Arc<Mutex<(crate::agent_fleet::StatusDetection, String)>>,
@@ -457,7 +459,12 @@ impl AgentRuntimeAdapter {
             anyhow::ensure!(output.status.success(), "foreground process query failed");
             String::from_utf8_lossy(&output.stdout).into_owned()
         };
-        let processes = process_snapshot(&text);
+        self.observe_processes(&text)
+    }
+
+    /// Apply one successful process snapshot (`ps` text) to every active runtime.
+    fn observe_processes(&self, text: &str) -> anyhow::Result<Vec<String>> {
+        let processes = process_snapshot(text);
         let mut names = HashMap::new();
         for manifest in self.providers.list() {
             if manifest.id == crate::agent_fleet::TERMINAL_PROVIDER {
@@ -529,11 +536,68 @@ impl AgentRuntimeAdapter {
             }
             // A tool-launched agent is also a descendant, but only the enclosing
             // foreground agent may own this tab's native status (even for the same provider).
-            let launched = crate::shell_integration::launched(key)?.filter(|agent| {
-                foreground
-                    .as_ref()
-                    .is_some_and(|(pid, _)| *pid == agent.pid)
-            });
+            // An agent ends only when its process is seen gone or replaced: a launch marker the
+            // OS's temp cleaning removed (or one that cannot be read) is an unknown, not an exit.
+            let marker = crate::shell_integration::launched(key);
+            if let Err(error) = &marker {
+                tracing::debug!(%error, "could not read the shell agent marker");
+            }
+            let foreground_pid = foreground.as_ref().map(|(pid, _)| *pid);
+            let mut launched = crate::shell_integration::next_shell_agent(
+                runtime.shell_agent.as_ref(),
+                &marker,
+                foreground_pid,
+            );
+            // No marker and nothing known: the core restarted after the marker was cleaned. The
+            // identity table still names the process Perch issued; if it is the newest of this
+            // tab and is the live foreground agent, it is that agent (once per process).
+            let markerless = matches!(marker, Ok(None));
+            match foreground.as_ref() {
+                Some((pid, provider))
+                    if launched.is_none()
+                        && markerless
+                        && provider != crate::agent_fleet::TERMINAL_PROVIDER
+                        && runtime.adoption_tried != Some(*pid) =>
+                {
+                    runtime.adoption_tried = Some(*pid);
+                    if let (Some(identities), Ok(bridge)) = (
+                        self.identities.get(),
+                        crate::shell_integration::bridge_key(key, provider),
+                    ) {
+                        match identities.reinstate_launch(&key.session_id, *pid, provider) {
+                            Ok(true) => {
+                                launched = Some(crate::shell_integration::ShellAgent {
+                                    key: bridge,
+                                    pid: *pid,
+                                })
+                            }
+                            Ok(false) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, "could not look up the agent's identity")
+                            }
+                        }
+                    }
+                }
+                Some(_) => {}
+                None => runtime.adoption_tried = None,
+            }
+            if launched != runtime.shell_agent {
+                // Newly adopted at a core restart: its identity may have been ended by an
+                // earlier build that read a cleaned marker as an exit.
+                if let (Some(agent), Some(identities)) = (&launched, self.identities.get()) {
+                    if let Err(error) =
+                        identities.reinstate_launch(&key.session_id, agent.pid, &agent.key.agent_id)
+                    {
+                        tracing::warn!(%error, "could not look up the agent's identity");
+                    }
+                }
+            }
+            if let Some(agent) = launched.as_ref().filter(|_| markerless) {
+                // The shim reads the marker to refuse a second foreground agent: put it back.
+                if let Err(error) = crate::shell_integration::restore_marker(key, agent) {
+                    tracing::debug!(%error, "could not restore the shell agent marker");
+                }
+            }
             if runtime.shell_agent != launched {
                 if let Some(ended) = runtime.shell_agent.as_ref() {
                     // That invocation's identity ends with it; the shell's launcher stays for
@@ -739,6 +803,20 @@ impl AgentRuntimeAdapter {
             })
             .map(|(key, _)| key.clone())
             .collect()
+    }
+
+    /// Mark the private files of every live runtime (and its shell's agents) as used, so the OS's
+    /// temp cleaning leaves them while the runtime lives. `run_of` names a session's current run,
+    /// whose notes folder is kept too (the first run is named by the session itself).
+    pub fn keep_private_files(&self, run_of: &dyn Fn(&str) -> Option<String>) {
+        let mut keys = Vec::new();
+        let mut notes = Vec::new();
+        for key in self.active.lock().unwrap().keys() {
+            keys.extend(crate::shell_integration::private_keys(key));
+            notes.push(key.session_id.clone());
+            notes.extend(run_of(&key.session_id));
+        }
+        crate::native_ui::keep_files(&keys, &notes);
     }
 
     pub(crate) fn shell_agents(&self) -> Vec<(AgentKey, crate::shell_integration::ShellAgent)> {
@@ -1507,6 +1585,7 @@ impl AgentRuntimeAdapter {
                     title_status,
                     native_running: false,
                     shell_agent: None,
+                    adoption_tried: None,
                     observed_provider: handle.provider_id.clone(),
                     title_tracker,
                     output_detection,
@@ -3247,6 +3326,147 @@ mod tests {
         let lifecycle = Arc::new(AgentLifecycleRegistry::new());
         let terminals = Arc::new(AgentTerminalRegistry::new(Arc::new(|_| {})));
         AgentRuntimeAdapter::new(providers, lifecycle, terminals)
+    }
+
+    /// A shell tab whose pid 10 runs a foreground `claude` (pid 11) typed into it, seen by one tick.
+    const WITH_AGENT: &str = "10 1 S zsh zsh\n11 10 S+ claude claude";
+    const AT_PROMPT: &str = "10 1 S+ zsh zsh";
+
+    fn shell_tab(adapter: &AgentRuntimeAdapter, session: &str) -> AgentKey {
+        let tab = AgentKey::new("ws", session, "terminal").unwrap();
+        adapter
+            .lifecycle
+            .register(AgentRegistration {
+                key: tab.clone(),
+                provider_id: "terminal".into(),
+                provider_session_id: None,
+                resumable: false,
+                now_ms: now_millis(),
+            })
+            .unwrap();
+        adapter.active.lock().unwrap().insert(
+            tab.clone(),
+            ActiveRuntime {
+                handle: AgentRuntimeHandle {
+                    key: tab.clone(),
+                    provider_id: "terminal".into(),
+                    provider_session_id: None,
+                    terminal: TerminalRuntimeIdentity {
+                        session_id: session.into(),
+                        terminal_id: "t".into(),
+                        process_id: Some(10),
+                        daemon_session: Some("d".into()),
+                        incarnation: None,
+                    },
+                },
+                cwd: PathBuf::from("/"),
+                suppress_exit_signal: Arc::new(AtomicBool::new(false)),
+                native_status: Arc::new(AtomicBool::new(false)),
+                title_status: Arc::new(AtomicBool::new(false)),
+                native_running: false,
+                shell_agent: None,
+                adoption_tried: None,
+                observed_provider: "terminal".into(),
+                title_tracker: Arc::new(Mutex::new(Default::default())),
+                output_detection: Arc::new(Mutex::new((
+                    StatusDetection::ExitStatus,
+                    String::new(),
+                ))),
+                replay: Arc::new(Mutex::new(crate::terminal::TerminalReplay::new(80, 24))),
+                _bootstrap: None,
+            },
+        );
+        tab
+    }
+
+    /// macOS deletes temp files nobody touched for days; the launch marker of an agent that has run
+    /// that long goes with them. The agent is alive, so its run, and the token it holds, must not end
+    /// (it did: every `perch` command then said the token was unknown). Only a confirmed exit ends it.
+    #[test]
+    fn a_launch_marker_cleaned_while_the_agent_lives_does_not_end_its_run() {
+        use crate::agent_identity::IdentityStore;
+        let db = Arc::new(
+            crate::db::HistoryDb::open(std::env::temp_dir().join(format!(
+                "perch-cleaned-marker-{}.sqlite",
+                uuid::Uuid::new_v4()
+            )))
+            .unwrap(),
+        );
+        let adapter = adapter();
+        let mut claude = fixture_manifest();
+        claude.id = "claude".into();
+        claude.launch.executable = "claude".into();
+        claude
+            .launch
+            .mode_overrides
+            .get_mut(&AgentMode::Cli)
+            .unwrap()
+            .executable = "claude".into();
+        adapter.providers.register(claude).unwrap();
+        adapter.set_identity_store(db.clone()).unwrap();
+
+        let session = format!("cleaned-marker-{}", uuid::Uuid::new_v4());
+        let tab = shell_tab(&adapter, &session);
+        let launcher = db
+            .authenticate_launcher(&db.issue_launcher(&tab).unwrap())
+            .unwrap()
+            .unwrap();
+        let token = db
+            .issue_for_launch(&launcher, "claude", 11)
+            .unwrap()
+            .unwrap()
+            .token;
+        let alive = || db.authenticate_agent(&token).unwrap().is_some();
+        let dir = crate::native_ui::paths(&tab)
+            .unwrap()
+            .socket
+            .with_extension("shell");
+        let marker = dir.join("active");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&marker, "claude 11\n").unwrap();
+
+        adapter.observe_processes(WITH_AGENT).unwrap();
+        assert_eq!(adapter.shell_agents().len(), 1);
+        assert!(alive());
+
+        // The OS removes the marker. The agent runs on: nothing ends, and the core puts the marker back.
+        std::fs::remove_file(&marker).unwrap();
+        for _ in 0..2 {
+            adapter.observe_processes(WITH_AGENT).unwrap();
+            assert!(alive(), "a missing marker revoked the agent's token");
+        }
+        assert_eq!(adapter.shell_agents().len(), 1);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
+
+        // The core restarts after the marker was cleaned, and an earlier build had already ended the
+        // token: the newest identity of the tab, issued to this very process, is the agent. It lives again.
+        std::fs::remove_file(&marker).unwrap();
+        db.revoke_launch_pid(&session, 11).unwrap();
+        assert!(!alive());
+        let restarted = adapter_like(&adapter);
+        let tab = shell_tab(&restarted, &session);
+        restarted.observe_processes(WITH_AGENT).unwrap();
+        assert!(alive(), "a live agent's token was not reinstated");
+        assert_eq!(restarted.shell_agents().len(), 1);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
+
+        // A confirmed exit still ends the run, with or without a marker.
+        std::fs::remove_file(&marker).unwrap();
+        restarted.observe_processes(AT_PROMPT).unwrap();
+        assert!(!alive());
+        assert!(restarted.shell_agents().is_empty());
+        let _ = (tab, std::fs::remove_dir_all(&dir));
+    }
+
+    /// A second adapter over the same providers and identity store: the core after a restart.
+    fn adapter_like(first: &AgentRuntimeAdapter) -> AgentRuntimeAdapter {
+        let next = adapter();
+        for manifest in first.providers.list() {
+            let _ = next.providers.register(manifest);
+        }
+        next.set_identity_store(first.identities.get().unwrap().clone())
+            .unwrap();
+        next
     }
 
     /// A line entered wakes the foreground observer at once, so a tab shows an agent starting

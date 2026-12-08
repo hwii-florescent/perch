@@ -504,8 +504,15 @@ of a picker agent's environment and returns it to the login shell. A confirmed i
 (`refresh_current_providers`), a newer launch, a confirmed runtime exit, session deletion and the
 boot check (by the tab's own runtime key, `owner_provider_id`) end an identity; the launcher ends
 with the shell runtime. A reattach never mints, and shells started before this keep the terminal-level
-token they hold. The token opens `/agent/*` (`server/agent.rs`) for its own session and nothing else:
-`authorize_request` refuses it on every other route, loopback included. A launch is a new run.
+token they hold. A shell agent ends only when its process is seen gone or replaced, never because its launch
+marker is missing or unreadable: macOS deletes temp files idle for days, and a long-lived agent's marker
+goes with them. The core then keeps the agent it knows, writes the marker back (the shim reads it
+to refuse a second foreground agent) and, for a runtime it just adopted with no marker, takes the tab's
+newest identity issued to that very live foreground pid (reinstating it if an earlier build ended it).
+`/tmp/perch-native-<uid>` files of a live runtime (settings, sockets, hook events, Instructions, the shell
+wrapper and its marker, the run's notes) are touched at start and hourly (`keep_private_files`) so that
+cleaning leaves them, and a reattach rewrites the shell wrappers. The token opens `/agent/*`
+(`server/agent.rs`) for its own session and nothing else: `authorize_request` refuses it on every other route, loopback included. A launch is a new run.
 
 A **run** (`db/agent_runs.rs`) is the family of children, mail, suggestions and notes a conversation
 owns. The lead's first run is named by its session id (no row, so old rows stay valid); every

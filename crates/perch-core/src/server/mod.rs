@@ -1654,6 +1654,7 @@ async fn run_git_poll_pass(state: &AppState) {
 fn spawn_agent_lifecycle_task(state: AppState) {
     tokio::spawn(async move {
         let mut seen = HashMap::new();
+        let mut kept: Option<std::time::Instant> = None;
         loop {
             // A tick, or sooner when a line was entered or a process ended; then a moment for the
             // process table to show what the line started.
@@ -1662,6 +1663,14 @@ fn spawn_agent_lifecycle_task(state: AppState) {
                 _ = state.agent_runtime.nudged() => {
                     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
                 }
+            }
+            // Live runtimes rely on files in Perch's temp directory for days; keep the OS from
+            // cleaning them as idle (at start, then hourly).
+            if kept.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(3600)) {
+                kept = Some(std::time::Instant::now());
+                state
+                    .agent_runtime
+                    .keep_private_files(&|session| state.db.run_of(session).ok().flatten());
             }
             match state.agent_runtime.refresh_current_providers().await {
                 Ok(changed) => {

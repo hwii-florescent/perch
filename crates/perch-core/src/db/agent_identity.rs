@@ -408,6 +408,24 @@ impl IdentityStore for HistoryDb {
         self.revoke_launch_pid(session_id, pid)
     }
 
+    fn reinstate_launch(&self, session_id: &str, pid: u32, provider: &str) -> anyhow::Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE agent_identities SET revoked_at = NULL
+             WHERE rowid = (SELECT rowid FROM agent_identities WHERE session_id = ?1
+                            ORDER BY created_at DESC, rowid DESC LIMIT 1)
+               AND launch_pid = ?2 AND provider_id = ?3 AND revoked_at IS NOT NULL",
+            params![session_id, pid, provider],
+        )?;
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_identities
+                           WHERE session_id = ?1 AND launch_pid = ?2 AND provider_id = ?3
+                             AND revoked_at IS NULL)",
+            params![session_id, pid, provider],
+            |row| row.get(0),
+        )?)
+    }
+
     fn revoke_session(&self, key: &AgentKey) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = now_millis();
@@ -632,5 +650,37 @@ mod tests {
         db.delete_session("a").unwrap();
         assert_eq!(db.authenticate_agent(&issued.token).unwrap(), None);
         assert!(db.agent_report(&issued.incarnation).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_the_newest_incarnation_of_the_process_can_be_reinstated() {
+        let db = db();
+        let (_, launcher) = shell(&db, "tab");
+        let first = db
+            .issue_for_launch(&launcher, "claude", 100)
+            .unwrap()
+            .unwrap();
+        let second = db.issue_for_launch(&launcher, "pi", 200).unwrap().unwrap();
+        db.revoke_launch_pid("tab", 200).unwrap();
+        assert_eq!(db.authenticate_agent(&second.token).unwrap(), None);
+        // Another process, another provider, an older incarnation or another session: refused.
+        assert!(!db.reinstate_launch("tab", 300, "pi").unwrap());
+        assert!(!db.reinstate_launch("tab", 200, "claude").unwrap());
+        assert!(!db.reinstate_launch("tab", 100, "claude").unwrap());
+        assert!(!db.reinstate_launch("elsewhere", 200, "pi").unwrap());
+        assert_eq!(db.authenticate_agent(&first.token).unwrap(), None);
+        assert_eq!(db.authenticate_agent(&second.token).unwrap(), None);
+        // The newest one of that very process lives again; asking twice changes nothing.
+        assert!(db.reinstate_launch("tab", 200, "pi").unwrap());
+        assert!(db.reinstate_launch("tab", 200, "pi").unwrap());
+        assert!(db.authenticate_agent(&second.token).unwrap().is_some());
+        // A newer launch ends it for good: the older one cannot be brought back over it.
+        let third = db
+            .issue_for_launch(&launcher, "codex", 300)
+            .unwrap()
+            .unwrap();
+        assert!(!db.reinstate_launch("tab", 200, "pi").unwrap());
+        assert_eq!(db.authenticate_agent(&second.token).unwrap(), None);
+        assert!(db.authenticate_agent(&third.token).unwrap().is_some());
     }
 }

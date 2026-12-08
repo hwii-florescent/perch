@@ -206,38 +206,93 @@ pub fn remove_notes_dir(run_id: &str) {
 /// Delete every private file of these keys: each one's bridge file, socket, hook events,
 /// instructions and shell wrapper is named `<key name>.*`. Only for runtimes confirmed gone.
 pub fn remove_files(keys: &[AgentKey]) {
+    for path in private_files(keys) {
+        // A symlink is removed, never followed.
+        let _ = if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+    }
+}
+
+/// Mark every private file of these keys, and the run's notes folders named by `runs`, as just
+/// used. The OS deletes temp files nobody touched for days (macOS `tmp_cleaner`), but a runtime
+/// that is still alive relies on them for as long as it lives: its Claude `--settings` file, its
+/// bridge socket and hook events, its Instructions, its shell wrapper and launch marker. Only for
+/// runtimes confirmed alive; contents are never changed.
+pub fn keep_files(keys: &[AgentKey], runs: &[String]) {
+    let notes = private_root().map(|root| root.join("notes"));
+    let notes = notes.iter().flat_map(|notes| {
+        runs.iter()
+            .filter(|run| {
+                !run.is_empty()
+                    && run
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            })
+            .map(|run| notes.join(run))
+    });
+    for path in private_files(keys).into_iter().chain(notes) {
+        touch_tree(&path, 3);
+    }
+}
+
+/// Set the times of `path` (a link itself, never what it points to) to now, and of what is in it.
+fn touch_tree(path: &std::path::Path, depth: u8) {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+        // A null time array means now, for both access and modification.
+        unsafe {
+            libc::utimensat(
+                libc::AT_FDCWD,
+                name.as_ptr(),
+                std::ptr::null(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+    }
+    if depth > 0 && meta.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                touch_tree(&entry.path(), depth - 1);
+            }
+        }
+    }
+}
+
+/// What the private directory holds for these keys: every entry named `<key name>.*`.
+fn private_files(keys: &[AgentKey]) -> Vec<PathBuf> {
     let Ok(prefixes) = keys
         .iter()
         .map(|key| paths(key).map(|paths| paths.socket.with_extension("")))
         .collect::<anyhow::Result<Vec<_>>>()
     else {
-        return;
+        return Vec::new();
     };
     let Some(root) = prefixes.first().and_then(|path| path.parent()) else {
-        return;
+        return Vec::new();
     };
     let prefixes: Vec<String> = prefixes
         .iter()
         .filter_map(|path| Some(format!("{}.", path.file_name()?.to_str()?)))
         .collect();
     let Ok(entries) = std::fs::read_dir(root) else {
-        return;
+        return Vec::new();
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !prefixes
-            .iter()
-            .any(|prefix| name.to_string_lossy().starts_with(prefix))
-        {
-            continue;
-        }
-        // A symlink is removed, never followed.
-        let _ = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            std::fs::remove_dir_all(entry.path())
-        } else {
-            std::fs::remove_file(entry.path())
-        };
-    }
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            prefixes
+                .iter()
+                .any(|prefix| name.to_string_lossy().starts_with(prefix))
+        })
+        .map(|entry| entry.path())
+        .collect()
 }
 
 pub fn paths(key: &AgentKey) -> anyhow::Result<NativePaths> {
@@ -835,6 +890,65 @@ mod tests {
         assert!(sibling.exists(), "another run's folder is untouched");
         remove_notes_dir(&format!("{run}-other"));
         assert!(!sibling.exists());
+    }
+
+    /// The OS deletes temp files nobody touched for days, and a live runtime relies on its files for as
+    /// long as it lives: marking them used (never changing them) keeps them out of that cleaning.
+    #[test]
+    fn keeping_files_refreshes_their_times_and_leaves_other_runtimes_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let session = format!("keep-{}", uuid::Uuid::new_v4());
+        let key = AgentKey::new("w", &session, "terminal").unwrap();
+        let other = AgentKey::new("w", format!("{session}-other"), "terminal").unwrap();
+        let (mine, theirs) = (paths(&key).unwrap(), paths(&other).unwrap());
+        let shell = mine.socket.with_extension("shell");
+        let (settings, wrapper) = (
+            mine.socket.with_extension("json"),
+            shell.join("bin").join("claude"),
+        );
+        let run = format!("keep-run-{}", uuid::Uuid::new_v4());
+        let note = notes_dir(&run).unwrap().join("plan.md");
+        let stranger = theirs.socket.with_extension("json");
+        std::fs::create_dir_all(shell.join("bin")).unwrap();
+        for file in [&settings, &wrapper, &note, &stranger] {
+            std::fs::write(file, "keep").unwrap();
+        }
+        let ten_days_ago = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            - 10 * 86_400;
+        let age = |path: &std::path::Path| {
+            use std::os::unix::ffi::OsStrExt;
+            let times = [libc::timespec {
+                tv_sec: ten_days_ago,
+                tv_nsec: 0,
+            }; 2];
+            let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            assert_eq!(
+                unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), times.as_ptr(), 0) },
+                0
+            );
+        };
+        let mtime = |path: &std::path::Path| std::fs::metadata(path).unwrap().mtime();
+        let all = [&settings, &wrapper, &note, &stranger, &shell];
+        all.iter().for_each(|path| age(path));
+        keep_files(std::slice::from_ref(&key), &[run.clone(), "../..".into()]);
+        for path in [&settings, &wrapper, &note, &shell] {
+            assert!(
+                mtime(path) > ten_days_ago + 86_400,
+                "{path:?} was not refreshed"
+            );
+        }
+        assert_eq!(
+            mtime(&stranger),
+            ten_days_ago,
+            "another runtime's file was touched"
+        );
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "keep");
+        remove_files(&[key, other]);
+        remove_notes_dir(&run);
+        assert!(!settings.exists() && !stranger.exists());
     }
 
     fn shown(
