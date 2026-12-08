@@ -598,11 +598,16 @@ with the shell runtime. A reattach never mints, and shells started before this k
 token they hold. A shell agent ends only when its process is seen gone or replaced, never because its launch
 marker is missing or unreadable: macOS deletes temp files idle for days, and a long-lived agent's marker
 goes with them. The core then keeps the agent it knows, writes the marker back (the shim reads it
-to refuse a second foreground agent) and, for a runtime it just adopted with no marker, takes the tab's
-newest identity issued to that very live foreground pid (reinstating it if an earlier build ended it).
+to refuse a second foreground agent) and, for an agent that is adopted (a core restart, or `fg` after Ctrl-Z, which ends the
+invocation), reinstates the tab's newest identity when it was issued to that very live foreground pid
+and the process started before the identity did (a reused pid started later; an unknown start refuses).
 `/tmp/perch-native-<uid>` files of a live runtime (settings, sockets, hook events, Instructions, the shell
 wrapper and its marker, the run's notes) are touched at start and hourly (`keep_private_files`) so that
-cleaning leaves them, and a reattach rewrites the shell wrappers. The token opens `/agent/*`
+cleaning leaves them (hook events get their access time only: the bridge orders them by modification
+time), and a reattach rewrites the shell wrappers. Limits: with the core down, `perchd` keeps agents
+alive but nothing keeps their files; a nested shim launched in the moment between the cleaning and the
+next tick still takes the marker (and, by a newer launch, the identity); a typed Codex, whose issued pid
+is its shim, is not reinstated. The token opens `/agent/*`
 (`server/agent.rs`) for its own session and nothing else: `authorize_request` refuses it on every other route, loopback included. A launch is a new run.
 
 A **run** (`db/agent_runs.rs`) is the family of children, mail, suggestions and notes a conversation

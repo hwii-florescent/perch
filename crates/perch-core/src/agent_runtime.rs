@@ -118,6 +118,37 @@ pub fn terminal_key(key: &AgentKey) -> String {
     format!("agent-{:x}", hash.finalize())
 }
 
+/// Seconds in `ps`'s elapsed time, `[[dd-]hh:]mm:ss`.
+fn parse_elapsed(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, text),
+    };
+    let parts = clock
+        .split(':')
+        .map(|part| part.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let clock = match parts[..] {
+        [minutes, seconds] => minutes * 60 + seconds,
+        [hours, minutes, seconds] => (hours * 60 + minutes) * 60 + seconds,
+        _ => return None,
+    };
+    Some(days * 86_400 + clock)
+}
+
+/// When process `pid` started (epoch ms), from `ps`'s elapsed time; None when it is not running or
+/// the output is not understood.
+fn process_started_ms(pid: u32) -> Option<u64> {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "etime=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let elapsed = parse_elapsed(&String::from_utf8_lossy(&output.stdout))?;
+    now_millis().checked_sub(elapsed * 1000)
+}
+
 /// A live provider runtime owned by one logical agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRuntimeHandle {
@@ -506,11 +537,16 @@ impl AgentRuntimeAdapter {
         } else {
             self.process_table(&roots, fresh, foreground_ps).await?
         };
-        self.observe_processes(&text)
+        self.observe_processes(&text, &process_started_ms)
     }
 
     /// Apply one successful process snapshot (`ps` text) to every active runtime.
-    fn observe_processes(&self, text: &str) -> anyhow::Result<Vec<String>> {
+    /// `started` tells when a process started (epoch ms), if it can.
+    fn observe_processes(
+        &self,
+        text: &str,
+        started: &dyn Fn(u32) -> Option<u64>,
+    ) -> anyhow::Result<Vec<String>> {
         let processes = process_snapshot(text);
         let mut names = HashMap::new();
         for manifest in self.providers.list() {
@@ -599,6 +635,20 @@ impl AgentRuntimeAdapter {
             // identity table still names the process Perch issued; if it is the newest of this
             // tab and is the live foreground agent, it is that agent (once per process).
             let markerless = matches!(marker, Ok(None));
+            // Only the very process the identity was issued to is revived: unknown is refused.
+            let reinstate = |pid: u32, provider: &str| -> bool {
+                let (Some(identities), Some(started_ms)) = (self.identities.get(), started(pid))
+                else {
+                    return false;
+                };
+                identities
+                    .reinstate_launch(&key.session_id, pid, provider, started_ms)
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "could not look up the agent's identity");
+                        false
+                    })
+            };
+            let mut reinstated = false;
             match foreground.as_ref() {
                 Some((pid, provider))
                     if launched.is_none()
@@ -607,37 +657,27 @@ impl AgentRuntimeAdapter {
                         && runtime.adoption_tried != Some(*pid) =>
                 {
                     runtime.adoption_tried = Some(*pid);
-                    if let (Some(identities), Ok(bridge)) = (
-                        self.identities.get(),
-                        crate::shell_integration::bridge_key(key, provider),
-                    ) {
-                        match identities.reinstate_launch(&key.session_id, *pid, provider) {
-                            Ok(true) => {
-                                launched = Some(crate::shell_integration::ShellAgent {
-                                    key: bridge,
-                                    pid: *pid,
-                                })
-                            }
-                            Ok(false) => {}
-                            Err(error) => {
-                                tracing::warn!(%error, "could not look up the agent's identity")
-                            }
+                    if let Ok(bridge) = crate::shell_integration::bridge_key(key, provider) {
+                        if reinstate(*pid, provider) {
+                            reinstated = true;
+                            launched = Some(crate::shell_integration::ShellAgent {
+                                key: bridge,
+                                pid: *pid,
+                            });
                         }
                     }
                 }
                 Some(_) => {}
                 None => runtime.adoption_tried = None,
             }
-            if launched != runtime.shell_agent {
-                // Newly adopted at a core restart: its identity may have been ended by an
-                // earlier build that read a cleaned marker as an exit.
-                if let (Some(agent), Some(identities)) = (&launched, self.identities.get()) {
-                    if let Err(error) =
-                        identities.reinstate_launch(&key.session_id, agent.pid, &agent.key.agent_id)
-                    {
-                        tracing::warn!(%error, "could not look up the agent's identity");
-                    }
-                }
+            if let Some(agent) = launched
+                .as_ref()
+                .filter(|agent| !reinstated && runtime.shell_agent.as_ref() != Some(agent))
+            {
+                // Newly adopted (a core restart, or an agent back in the foreground after being
+                // suspended): an earlier end of its identity was a mistake, not an exit, when
+                // the process is the one it was issued to.
+                reinstate(agent.pid, &agent.key.agent_id);
             }
             if let Some(agent) = launched.as_ref().filter(|_| markerless) {
                 // The shim reads the marker to refuse a second foreground agent: put it back.
@@ -3723,16 +3763,19 @@ mod tests {
             .with_extension("shell");
         let marker = dir.join("active");
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
         std::fs::write(&marker, "claude 11\n").unwrap();
 
-        adapter.observe_processes(WITH_AGENT).unwrap();
+        let long_ago = |_: u32| Some(0);
+        adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
         assert_eq!(adapter.shell_agents().len(), 1);
         assert!(alive());
 
         // The OS removes the marker. The agent runs on: nothing ends, and the core puts the marker back.
         std::fs::remove_file(&marker).unwrap();
         for _ in 0..2 {
-            adapter.observe_processes(WITH_AGENT).unwrap();
+            adapter.observe_processes(WITH_AGENT, &long_ago).unwrap();
             assert!(alive(), "a missing marker revoked the agent's token");
         }
         assert_eq!(adapter.shell_agents().len(), 1);
@@ -3745,17 +3788,65 @@ mod tests {
         assert!(!alive());
         let restarted = adapter_like(&adapter);
         let tab = shell_tab(&restarted, &session);
-        restarted.observe_processes(WITH_AGENT).unwrap();
+        // A process that started after the token was issued is another one with a reused pid.
+        let reused = |_: u32| Some(now_millis() + 60_000);
+        restarted.observe_processes(WITH_AGENT, &reused).unwrap();
+        assert!(!alive(), "a reused pid revived someone else's token");
+        assert!(restarted.shell_agents().is_empty());
+        restarted
+            .active
+            .lock()
+            .unwrap()
+            .get_mut(&tab)
+            .unwrap()
+            .adoption_tried = None;
+        // The start time of the process is unknown: nothing is revived.
+        restarted.observe_processes(WITH_AGENT, &|_| None).unwrap();
+        assert!(!alive());
+        restarted
+            .active
+            .lock()
+            .unwrap()
+            .get_mut(&tab)
+            .unwrap()
+            .adoption_tried = None;
+        restarted.observe_processes(WITH_AGENT, &long_ago).unwrap();
         assert!(alive(), "a live agent's token was not reinstated");
         assert_eq!(restarted.shell_agents().len(), 1);
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "claude 11\n");
 
+        // Suspended with Ctrl-Z it leaves the foreground, which ends the invocation; `fg` brings the
+        // very same process, and its token, back.
+        restarted
+            .observe_processes("10 1 S zsh zsh\n11 10 T claude claude", &long_ago)
+            .unwrap();
+        assert!(!alive());
+        restarted.observe_processes(WITH_AGENT, &long_ago).unwrap();
+        assert!(
+            alive(),
+            "an agent brought back with fg stayed without its token"
+        );
+
         // A confirmed exit still ends the run, with or without a marker.
         std::fs::remove_file(&marker).unwrap();
-        restarted.observe_processes(AT_PROMPT).unwrap();
+        restarted.observe_processes(AT_PROMPT, &long_ago).unwrap();
         assert!(!alive());
         assert!(restarted.shell_agents().is_empty());
         let _ = (tab, std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn elapsed_time_of_ps_is_read_in_all_its_shapes() {
+        assert_eq!(parse_elapsed(" 05:07\n"), Some(307));
+        assert_eq!(parse_elapsed("01:02:03"), Some(3723));
+        assert_eq!(parse_elapsed("4-11:15:09"), Some(4 * 86_400 + 40_509));
+        for bad in ["", "7", "a:b", "1-2", "1:2:3:4", "-5:00"] {
+            assert_eq!(parse_elapsed(bad), None, "{bad:?}");
+        }
+        // This test's own process: running for a moment, not in the future.
+        let started = process_started_ms(std::process::id()).unwrap();
+        assert!(started <= now_millis() && started + 3_600_000 > now_millis());
+        assert_eq!(process_started_ms(u32::MAX - 1), None);
     }
 
     /// A second adapter over the same providers and identity store: the core after a restart.

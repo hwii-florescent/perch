@@ -159,12 +159,21 @@ pub(crate) fn restore_marker(key: &AgentKey, agent: &ShellAgent) -> anyhow::Resu
     {
         use std::io::Write;
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let dir = directory(key)?;
         if let Err(error) = fs::DirBuilder::new().mode(0o700).create(&dir) {
             if error.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(error.into());
             }
         }
+        // The same check `prepare_with` makes: never write through a link or into another user's folder.
+        let metadata = fs::symlink_metadata(&dir)?;
+        anyhow::ensure!(
+            metadata.is_dir()
+                && metadata.uid() == unsafe { libc::geteuid() }
+                && metadata.permissions().mode() & 0o077 == 0,
+            "unsafe shell integration directory"
+        );
         let active = dir.join("active");
         let temporary = dir.join(format!("active.restore.{}", std::process::id()));
         let _ = fs::remove_file(&temporary);
@@ -1408,6 +1417,9 @@ mod tests {
         // The core puts a deleted marker back, exactly as the shim writes it, and only once.
         let dir = directory(&key).unwrap();
         fs::create_dir_all(&dir).unwrap();
+        // Perch's own wrapper directory is private; one that is not is never written into.
+        assert!(restore_marker(&key, &agent).is_err());
+        fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         assert_eq!(launched(&key).unwrap(), None);
         restore_marker(&key, &agent).unwrap();
         assert_eq!(

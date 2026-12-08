@@ -222,7 +222,11 @@ pub fn remove_files(keys: &[AgentKey]) {
 /// bridge socket and hook events, its Instructions, its shell wrapper and launch marker. Only for
 /// runtimes confirmed alive; contents are never changed.
 pub fn keep_files(keys: &[AgentKey], runs: &[String]) {
-    let notes = private_root().map(|root| root.join("notes"));
+    // The notes root is ours; one that is not a plain folder (a link) is left alone.
+    let notes = private_root()
+        .map(|root| root.join("notes"))
+        .ok()
+        .filter(|notes| std::fs::symlink_metadata(notes).is_ok_and(|meta| meta.is_dir()));
     let notes = notes.iter().flat_map(|notes| {
         runs.iter()
             .filter(|run| {
@@ -238,19 +242,37 @@ pub fn keep_files(keys: &[AgentKey], runs: &[String]) {
     }
 }
 
-/// Set the times of `path` (a link itself, never what it points to) to now, and of what is in it.
+/// Mark `path` (a link itself, never what it points to) and what is in it as just used. Hook event
+/// files get their access time only: Claude's bridge orders them by modification time, so that must
+/// stay the time the hook wrote them.
 fn touch_tree(path: &std::path::Path, depth: u8) {
     use std::os::unix::ffi::OsStrExt;
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return;
     };
     if let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
-        // A null time array means now, for both access and modification.
+        let event = path
+            .extension()
+            .is_some_and(|extension| extension == "event");
+        let times = [
+            libc::timespec {
+                tv_sec: 0,
+                tv_nsec: libc::UTIME_NOW,
+            },
+            libc::timespec {
+                tv_sec: 0,
+                tv_nsec: if event {
+                    libc::UTIME_OMIT
+                } else {
+                    libc::UTIME_NOW
+                },
+            },
+        ];
         unsafe {
             libc::utimensat(
                 libc::AT_FDCWD,
                 name.as_ptr(),
-                std::ptr::null(),
+                times.as_ptr(),
                 libc::AT_SYMLINK_NOFOLLOW,
             )
         };
@@ -928,8 +950,9 @@ mod tests {
         let run = format!("keep-run-{}", uuid::Uuid::new_v4());
         let note = notes_dir(&run).unwrap().join("plan.md");
         let stranger = theirs.socket.with_extension("json");
+        let event = mine.socket.with_extension("Stop.event");
         std::fs::create_dir_all(shell.join("bin")).unwrap();
-        for file in [&settings, &wrapper, &note, &stranger] {
+        for file in [&settings, &wrapper, &note, &stranger, &event] {
             std::fs::write(file, "keep").unwrap();
         }
         let ten_days_ago = std::time::SystemTime::now()
@@ -950,7 +973,7 @@ mod tests {
             );
         };
         let mtime = |path: &std::path::Path| std::fs::metadata(path).unwrap().mtime();
-        let all = [&settings, &wrapper, &note, &stranger, &shell];
+        let all = [&settings, &wrapper, &note, &stranger, &shell, &event];
         all.iter().for_each(|path| age(path));
         keep_files(std::slice::from_ref(&key), &[run.clone(), "../..".into()]);
         for path in [&settings, &wrapper, &note, &shell] {
@@ -964,10 +987,14 @@ mod tests {
             ten_days_ago,
             "another runtime's file was touched"
         );
+        // A hook event keeps the time it was written (the bridge orders events by it), and is
+        // still marked as read.
+        assert_eq!(mtime(&event), ten_days_ago);
+        assert!(std::fs::metadata(&event).unwrap().atime() > ten_days_ago + 86_400);
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), "keep");
         remove_files(&[key, other]);
         remove_notes_dir(&run);
-        assert!(!settings.exists() && !stranger.exists());
+        assert!(!settings.exists() && !stranger.exists() && !event.exists());
     }
 
     fn shown(
