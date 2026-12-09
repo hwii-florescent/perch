@@ -210,7 +210,7 @@ impl Workspace {
                             cx.background_executor().timer(wait).await;
                             let _ = this.update(cx, |ws, cx| {
                                 if ws.sidebar.read(cx).model().connected
-                                    && ws.tabs.shown().iter().any(|shown| *shown == id)
+                                    && ws.tabs.shown().contains(&id)
                                 {
                                     ws.ask_attempt(id, attempt + 1, cx);
                                 }
