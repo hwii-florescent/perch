@@ -190,6 +190,24 @@ it("the desktop app, with no saved bots, draws the Bots heading and + above Proj
   }
 });
 
+it("the desktop app draws the Bots heading before its list of saved bots arrives, so Projects does not move; the web client never does", () => {
+  const order = (t: ReturnType<typeof mount>) => [...t.q("project-list")!.children].map((el) => el.getAttribute("data-testid"));
+  given.nav = { savedBotsPending: true };
+  const pending = mount();
+  expect(pending.q("workspace-bots")!.textContent).toBe("Bots");
+  expect(pending.q("workspace-bots-new")).not.toBeNull();
+  const first = order(pending);
+  pending.done();
+  given.nav = { savedBots: [] };
+  const listed = mount();
+  expect(order(listed)).toEqual(first);
+  listed.done();
+  given.nav = {};
+  const web = mount();
+  expect(web.q("workspace-bots")).toBeNull();
+  web.done();
+});
+
 it("a ⇧-click chooses the rows between the two on screen, and folding their section lets them go", () => {
   usePerchStore.setState((s) => ({
     workspaceProjects: [...s.workspaceProjects, project("play")],

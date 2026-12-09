@@ -288,6 +288,11 @@ pub struct Navigation {
     /// Every saved bot, on this computer only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_bots: Option<Vec<SavedBot>>,
+    /// This computer's core lists saved bots (`bots.v1`) or has not yet said what it keeps, and has not listed them: the
+    /// desktop window's Bots heading is drawn from the first frame, so the Projects header below it does not move when
+    /// the list arrives.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saved_bots_pending: bool,
     pub sessions: Vec<SessionInfo>,
     pub status: Vec<StatusGroup>,
     pub needs_you: usize,
@@ -1366,6 +1371,9 @@ impl<'a> Builder<'a> {
             quickchat,
             bots,
             saved_bots: store.saved_bots.clone().filter(|_| host_id == LOCAL),
+            saved_bots_pending: host_id == LOCAL
+                && store.saved_bots.is_none()
+                && capabilities(store, LOCAL).is_none_or(|list| has(Some(list), "bots.v1")),
             sessions: host_sessions.iter().map(|s| self.info(s)).collect(),
             needs_you: if self.reachable {
                 group(Attention::NeedsYou).len()

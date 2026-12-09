@@ -1708,17 +1708,28 @@ onStopNotConfirmed((sessionId, title, detail) => usePerchStore.setState((state) 
 /** Sessions whose deletion is being applied right now (see `deleteSession`). */
 export const deletingSessionIds = new Set<string>();
 
+/** Whether a workspace has a file open; `fileTabs.ts`, which imports this module, provides it. */
+export const filesOpen = { in: (_workspaceId: string | undefined): boolean => false };
+
 /** Leaving the active session lands on a neighbouring session of the same
  * workspace, like a browser; leaving its last session keeps the workspace
  * (its open files and reviews stay tabs, `fileTabs.ts` selects one) and
  * shows its home screen, never another workspace's session. A bot's home is no
  * place to start a session (the core lists its Project to no one): leaving it
- * shows the app's home screen, unless `hasFiles` is open there. */
-export function leaveSession(state: PerchState, sessionId: string, hasFiles = false): void {
+ * shows the app's home screen, unless a file is open there (`hasFiles`, by default what `filesOpen` says).
+ * That holds for a bot's lead and for the former session of a deleted bot, which stays in the home. */
+export function leaveSession(state: PerchState, sessionId: string, hasFiles?: boolean): void {
   if (state.sessionId !== sessionId) return;
   const siblings = activeWorkspaceSessions(state).filter((s) => s.id !== sessionId);
   const workspace = effectiveWorkspace(state);
-  const botHome = !hasFiles && isBotLead(state.sessions.find((s) => s.id === sessionId)) && !state.workspaceProjects.some((project) => project.id === workspace?.projectId);
+  const leaving = state.sessions.find((s) => s.id === sessionId);
+  const unlisted = !state.workspaceProjects.some((project) => project.id === workspace?.projectId);
+  // A session that is no bot's lead is taken for one in a bot's home only once the projects are known (a snapshot that was ready,
+  // even an empty one and one being refreshed, or any listed), and on this computer.
+  const snapshot = state.workspaceSnapshotByHost[leaving?.hostId ?? "local"];
+  const known = state.workspaceProjects.length > 0 || snapshot?.state === "ready" || snapshot?.revision !== undefined;
+  const botHome = !(hasFiles ?? filesOpen.in(workspace?.id)) && unlisted
+    && (isBotLead(leaving) || (known && !!leaving && (leaving.hostId ?? "local") === "local"));
   switchAwayFromActiveSession(siblings, state.activeHostId, botHome ? undefined : workspace?.id);
 }
 

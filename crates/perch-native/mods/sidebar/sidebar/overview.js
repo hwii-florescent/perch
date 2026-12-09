@@ -86,7 +86,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     const nav = useNavigation({ showTerminals, sortByAttention: attentionSort });
     const hosts = useHosts();
     const adding = useAddProject();
-    const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, bots = [], savedBots, activeWorkspaceId, activeSessionId: sessionId } = nav;
+    const { hostId: activeHostId, reachable, reorderable, projects: shownProjects, quickchat, bots = [], savedBots, savedBotsPending, activeWorkspaceId, activeSessionId: sessionId } = nav;
     // Its row is in the Bots group, so its Project's row does not stand in for it.
     const botShown = bots.some((session) => session.id === sessionId);
     const showNestHints = nav.shortcuts;
@@ -646,7 +646,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
     // draws the group in the tree, as its heading and + while there are none, so the first bot can be made here; the web
     // client has no list and draws it only for bots' sessions.
     const botsKey = `bots:${activeHostId}`;
-    const botsShown = botRows.length > 0 || (savedBots !== undefined && organize === "project");
+    const botsShown = botRows.length > 0 || ((savedBots !== undefined || savedBotsPending) && organize === "project");
     const botsSection = () => botsShown && (_jsxs("div", {
         className: "flex flex-col gap-[2px]",
         "data-testid": "workspace-bots",
@@ -676,7 +676,7 @@ export function WorkspaceOverview({ compact = false, onNavigate }) {
                         reachable: reachable,
                         testId: "workspace-bots-rollup"
                     }),
-                    savedBots && (_jsx("button", {
+                    (savedBots || savedBotsPending) && (_jsx("button", {
                         type: "button",
                         className: botRows.length > 0 ? PROJECT_ICON : ALWAYS_ICON,
                         "data-testid": "workspace-bots-new",

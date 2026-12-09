@@ -142,8 +142,9 @@ Tab, Shift-Tab, Return, Space, F6 and Escape work in the stock screens that take
   `perch://` link from here comes back to this window.
 - The chat cannot attach images yet (it says so and points to the CLI view).
 - No closed-tab history or Reopen.
-- The chat says "Connecting to CLI…" when its terminal could not attach (a stopped bot's, or an agent that did not
-  start). The reason and Retry CLI are in the Terminal view.
+- The chat says "Connecting to CLI…" when its terminal could not attach (an agent that did not start). A bot's lead
+  says nothing until the core answers whether the bot is stopped, then that it is stopped and how to start it
+  (`data-state` `checking`, then `stopped`). The reason and Retry CLI are in the Terminal view.
 - `perch://open?place=<files|changes|browser|chat|settings>[&session=<id>]` is handled here: `Info.plist` declares the
   scheme, the app queues links from the system, and `Workspace::open_link` (`workspace/links.rs`) shows the place
   (session tab; files = the drawer's Files; changes = the review tab; browser = a blank browser tab; settings). The

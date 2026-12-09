@@ -576,6 +576,9 @@ declare module "@perch/sdk" {
     /** Every saved bot on this computer by name, with a session or without. Absent on a remote host, from a core without
      * `bots.v1`, until listed, and in the web client. */
     savedBots?: SavedBotInfo[];
+    /** True in the desktop window while its core lists saved bots and `savedBots` has not arrived yet; the sidebar draws
+     * its Bots heading from the first frame so nothing below it moves. Never set in the web client. */
+    savedBotsPending?: boolean;
     /** Every listed session of the host, newest first. */
     sessions: SessionInfo[];
     /** The listed sessions by status, newest first in each, empty sections left out. */
@@ -1794,7 +1797,9 @@ declare module "@perch/sdk" {
     menu: { open: boolean; items: ComposerMenuItem[]; active: number; label: string; setActive(index: number): void; dismiss(): void; move(step: 1 | -1): void; pick(index: number): { text: string; caret: number } | null; slashCommands: boolean };
     family: { rows: CrewRow[]; refresh(): void; act?: (childSessionId: string, action: "message" | "steer" | "interrupt" | "stop", text: string | undefined, onProgress: (result: ActOutcome) => void) => Promise<ActOutcome> };
     suggestions: { cards: SuggestionCard[]; act(cardId: string, click: Omit<SuggestionAction, "sessionId" | "generation" | "cardId">): Promise<SuggestionOutcome>; sendHere(task: string): Promise<{ ok: boolean; reason?: string }> };
-    inbound: { state: InboundState; act(click: InboundClick): Promise<InboundOutcome> };
+    /** `checking`: this session leads a bot and the core has not yet said whether the bot is stopped, so the chat
+     * says neither that it is stopped nor that it is connecting. Absent from an older host: nothing to wait for. */
+    inbound: { state: InboundState; checking?: boolean; act(click: InboundClick): Promise<InboundOutcome> };
     /** The files the last settled turn changed (Git), and one file's diff of that turn. */
     lastTurn: AgentTurnSummary | null;
     loadTurnDiff(path: string): Promise<GitDiffFile[]>;
