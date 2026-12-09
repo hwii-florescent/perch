@@ -193,6 +193,17 @@ mod probe {
                         ("404 Not Found", "<title>Missing</title>missing".to_string())
                     } else if path.starts_with("/flood") {
                         ("200 OK", FLOOD.to_string())
+                    } else if path.starts_with("/requests") {
+                        (
+                            "200 OK",
+                            REQUESTS.replace(
+                                "HOOK_SOURCE",
+                                &serde_json::to_string(
+                                    perch_core::browser_agent::capture::CONSOLE_HOOK,
+                                )
+                                .unwrap(),
+                            ),
+                        )
                     } else if path.starts_with("/opener-file") {
                         ("200 OK", OPENER_FILE.to_string())
                     } else if path.starts_with("/opener") {
@@ -276,6 +287,54 @@ mod probe {
     const POPUP: &str =
         "<title>Popup</title><script>if (window.opener) window.opener.postMessage('popup', '*');\
         setTimeout(() => window.close(), 300)</script>";
+
+    /// A page that makes the same requests twice, once with its own `fetch` and `XMLHttpRequest` (which the hook wraps)
+    /// and once with a frame's (which it does not: the hook runs in the main frame only), and says whether the page saw
+    /// the same: results, errors, an abort, a stream, a request of each kind of input, how many unhandled rejections.
+    /// It also runs the hook's own source with a non-local address: nothing is wrapped. The request carries a header and
+    /// a body that must never reach `network`.
+    const REQUESTS: &str = r##"<!doctype html><title>Requests</title><body><iframe id=ref src="about:blank"></iframe><script>
+        const abs = (path) => location.origin + path;
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const request = (X, method, path, sync, body) => new Promise((resolve) => {
+          const x = new X(); const seen = [];
+          for (const type of ['readystatechange', 'load', 'loadend', 'error', 'abort']) {
+            x.addEventListener(type, () => { seen.push(type + x.readyState); if (type === 'loadend') resolve([x.status, seen.join(',')]); });
+          }
+          x.open(method, abs(path), !sync); x.send(body);
+          if (sync) resolve([x.status, seen.join(',')]);
+        });
+        async function scenario(w, f, X, Req) {
+          const seen = []; let unhandled = 0;
+          w.addEventListener('unhandledrejection', (e) => { unhandled += 1; e.preventDefault(); });
+          const post = await f(abs('/api/ok?token=abc'), { method: 'post', headers: { 'X-Secret': 'hunter2', Authorization: 'Bearer s3cret' }, body: 'password=hunter2' });
+          seen.push(['post', post.status, post.ok, (await post.text()).length > 0]);
+          seen.push(['missing', (await f(abs('/missing?x=1'))).status]);
+          try { await f('http://127.0.0.1:1/gone'); } catch (e) { seen.push(['net', e.name, e.message]); }
+          const stop = new w.AbortController(); const slow = f(abs('/slow'), { signal: stop.signal }); stop.abort();
+          try { await slow; } catch (e) { seen.push(['abort', e.name]); }
+          const stream = await f(abs('/stream')); const chunk = await stream.body.getReader().read();
+          seen.push(['stream', chunk.value.length > 0, chunk.done]);
+          seen.push(['request', (await f(new Req(abs('/api/req'), { method: 'PUT' }))).status]);
+          seen.push(['url', (await f(new w.URL(abs('/api/url')))).status]);
+          f('http://127.0.0.1:1/unhandled'); await sleep(300); seen.push(['unhandled', unhandled]);
+          f('http://127.0.0.1:1/handled').catch(() => {}); await sleep(300); seen.push(['handled', unhandled]);
+          seen.push(['xhr', await request(X, 'PATCH', '/api/x', false, 'b'), await request(X, 'GET', '/missing?y=1', true)]);
+          return JSON.stringify(seen);
+        }
+        const HOOK = HOOK_SOURCE;
+        (async () => {
+          const frame = document.getElementById('ref').contentWindow;
+          const mine = await scenario(window, (...a) => fetch(...a), XMLHttpRequest, Request);
+          const native = await scenario(frame, (...a) => frame.fetch(...a), frame.XMLHttpRequest, frame.Request);
+          // The hook's own source, as a page of another address would load it: it wraps nothing.
+          const before = [window.fetch, XMLHttpRequest.prototype.open, XMLHttpRequest.prototype.send, console.log];
+          new Function('location', HOOK)({ protocol: 'https:', hostname: 'example.test', href: 'https://example.test/' });
+          const left = before[0] === window.fetch && before[1] === XMLHttpRequest.prototype.open && before[2] === XMLHttpRequest.prototype.send && before[3] === console.log;
+          document.body.append(Object.assign(document.createElement('pre'), { id: 'out', textContent: mine + '\n' + native }));
+          document.title = 'Requests ' + (mine === native ? 'same' : 'differ') + ' ' + (left ? 'alone' : 'wrapped');
+        })();
+        </script>"##;
 
     /// A page that floods its console: one message with a Proxy of an Error whose handler counts every trap looked up
     /// (the title says how many were, and whether this WebKit has `Error.isError`), a real Error and a DOMException,
@@ -895,7 +954,7 @@ mod probe {
                             let raw = value.to_string();
                             let (requests, document) =
                                 rules::capture::check_network(&rules::check_answer(&value).unwrap()).unwrap();
-                            let text = reply.network(&requests, &document, false).unwrap()["text"].as_str().unwrap().to_string();
+                            let text = reply.network(&requests, &document, &rules::Request::default()).unwrap()["text"].as_str().unwrap().to_string();
                             println!("browser_webkit: network\n{text}");
                             (raw, text)
                         };
@@ -1725,6 +1784,66 @@ mod probe {
                         check(
                             "a load that never came is listed as failed",
                             text.contains("document failed http://127.0.0.1:1/"),
+                        );
+                        // The page's own requests, by method and status (the hook), as the same page sees them with and without it.
+                        pages.borrow_mut().go(&key, &form.replace("/form", "/requests"));
+                        let deadline = Instant::now() + Duration::from_secs(40);
+                        while !pages.borrow().meta(&key).title.contains(" same ")
+                            && !pages.borrow().meta(&key).title.contains(" differ ")
+                            && Instant::now() < deadline
+                        {
+                            pages.borrow_mut().poll();
+                            while let Ok((k, event)) = rx.try_recv() {
+                                pages.borrow_mut().on_event(&k, event);
+                            }
+                            pause(100).await;
+                        }
+                        let title = pages.borrow().meta(&key).title.clone();
+                        println!("browser_webkit: requests page says {title}");
+                        check(
+                            "a page's fetch and XMLHttpRequest behave as a frame's unwrapped ones (results, errors, an abort, a stream, a Request and a URL as input, unhandled rejections, event order), and the hook's source wraps nothing on a non-local address",
+                            title == "Requests same alone",
+                        );
+                        let value = answer(&mut rx, &pages, &exec, network("n4")).await.expect("requests");
+                        let raw = value.to_string();
+                        let (requests, document) =
+                            rules::capture::check_network(&rules::check_answer(&value).unwrap()).unwrap();
+                        let text = reply.network(&requests, &document, &rules::Request::default()).unwrap()["text"].as_str().unwrap().to_string();
+                        println!("browser_webkit: network\n{text}");
+                        check(
+                            "network gives the method and status of the page's own fetch, its token redacted, each request once",
+                            text.contains("fetch POST 200") && text.contains("/api/ok?token=REDACTED") && text.matches("/api/ok").count() == 1,
+                        );
+                        check(
+                            "a missing page is 404, a refused connection failed and an aborted fetch aborted",
+                            text.contains("fetch GET 404") && text.contains("/missing?x=1")
+                                && text.contains("fetch GET failed") && text.contains("127.0.0.1:1/gone")
+                                && text.contains("fetch GET aborted") && text.contains("/slow"),
+                        );
+                        check(
+                            "a Request and a URL as input give their own method and address",
+                            text.contains("fetch PUT 200") && text.contains("/api/req") && text.contains("fetch GET 200") && text.contains("/api/url"),
+                        );
+                        check(
+                            "an asynchronous and a synchronous XMLHttpRequest are recorded",
+                            text.contains("xmlhttprequest PATCH 200") && text.contains("/api/x")
+                                && text.contains("xmlhttprequest GET 404") && text.contains("/missing?y=1"),
+                        );
+                        let lower = raw.to_ascii_lowercase();
+                        check(
+                            "no header, credential or body of a request appears in an answer",
+                            ["hunter2", "s3cret", "x-secret", "authorization", "password=", "c00kie"].iter().all(|word| !lower.contains(word)),
+                        );
+                        let only = reply
+                            .network(&requests, &document, &rules::parse_request(&json!({ "verb": "network", "failed": true })).unwrap())
+                            .unwrap()["text"]
+                            .as_str()
+                            .unwrap()
+                            .to_string();
+                        check(
+                            "--failed keeps the errors and the 4xx and drops what went well",
+                            only.contains("fetch GET 404") && only.contains("fetch GET failed") && only.contains("fetch GET aborted")
+                                && !only.contains("fetch POST 200") && !only.contains("/api/url"),
                         );
                         // A flood: the hook's rate, the ring's bounds and what is said to be dropped.
                         pages.borrow_mut().go(&key, &form.replace("/form", "/flood"));
