@@ -240,6 +240,8 @@ fn build(
     ));
     let started = Rc::new(std::cell::Cell::new(0u64));
     let counted = started.clone();
+    let download_names: Rc<RefCell<Vec<String>>> = Default::default();
+    let named = download_names.clone();
     // A popup the page may open is a new tab (`everyday.rs`); one deeper than that, one WebKit could not make, or an
     // agent's page's (a tab of the person's would be kept, and restored with their logins), takes this page instead of
     // vanishing.
@@ -263,14 +265,13 @@ fn build(
             if !super::webkit::may_make_popup() {
                 return NewWindowResponse::Deny;
             }
-            let made =
-                (!agent_page && depth < POPUP_DEPTH && (url.is_empty() || popup_opens(&url)))
-                    .then(|| popups.upgrade())
-                    .flatten()
-                    .and_then(|window| {
-                        let opener = opener_name.borrow().clone();
-                        open_popup(&window, &opener, &url, depth + 1, features)
-                    });
+            let made = (depth < POPUP_DEPTH && (url.is_empty() || popup_opens(&url)))
+                .then(|| popups.upgrade())
+                .flatten()
+                .and_then(|window| {
+                    let opener = opener_name.borrow().clone();
+                    open_popup(&window, &opener, &url, depth + 1, features, agent_page)
+                });
             if let Some(made) = made {
                 return made;
             }
@@ -285,6 +286,15 @@ fn build(
             let allowed = downloads().is_some_and(|folder| download_allowed(dest, &folder));
             if allowed {
                 counted.set(counted.get() + 1);
+                // ponytail: the first 50 names of a page's life; a later one is counted, not named.
+                let mut names = named.borrow_mut();
+                if names.len() < 50 {
+                    names.push(
+                        dest.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    );
+                }
             }
             allowed
         });
@@ -350,6 +360,7 @@ fn build(
         // SAFETY: main thread, the live WKWebView with wry's delegates.
         _unasked: unsafe { super::unseen::Unasked::watch(page_web, agent_page) },
         downloads: started,
+        download_names,
         zoom: 1.,
         suppressed_at: None,
         highlight: None,
@@ -368,9 +379,20 @@ fn open_popup(
     url: &str,
     depth: u8,
     features: wry::NewWindowFeatures,
+    agent: bool,
 ) -> Option<NewWindowResponse> {
     window.made.set(window.made.get() + 1);
-    let key = format!("popup\n{}", window.made.get());
+    // An agent's page's popup is built as an agent's page too (no keyboard taken, nothing shown); the window renames it
+    // into the workspace's tabs when it adopts it.
+    let key = if agent {
+        format!(
+            "popup\n\0browser\n{}{}",
+            perch_core::browser_agent::AGENT_TAB,
+            window.made.get()
+        )
+    } else {
+        format!("popup\n{}", window.made.get())
+    };
     let frame = Frame {
         x: 0.,
         y: 0.,
@@ -498,6 +520,8 @@ pub struct WryPage {
     suppressed_at: Option<std::time::Instant>,
     /// Downloads the page started; every agent answer says how many (an action's effects).
     downloads: Rc<std::cell::Cell<u64>>,
+    /// The file names of those downloads, in the order they started (what an action's effects name).
+    download_names: Rc<RefCell<Vec<String>>>,
 }
 
 /// A `CGColorRef`'s target, for its encoding.
@@ -854,10 +878,15 @@ impl WryPage {
     fn answer(&self, request: &str) -> Done {
         let (events, key, request) = (self.events.clone(), self.key.clone(), request.to_string());
         let downloads = self.downloads.clone();
+        let download_names = self.download_names.clone();
         let web = self.web() as usize;
         Box::new(move |mut result| {
             if let Ok(Value::Object(answer)) = &mut result {
                 answer.insert("downloads".into(), json!(downloads.get()));
+                answer.insert(
+                    "downloadNames".into(),
+                    json!(download_names.borrow().clone()),
+                );
                 // Dialogs answered for agents on this page so far (an action's effects are the new ones).
                 let (count, latest) = super::unseen::notes(web as *mut AnyObject);
                 answer.insert("dialogs".into(), json!(count));

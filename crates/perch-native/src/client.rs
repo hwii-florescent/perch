@@ -1081,6 +1081,7 @@ pub fn browser_pages_frame(pages: &[perch_core::protocol::BrowserPageReport]) ->
             perch_core::browser_agent::CHECKS_CAPABILITY,
             perch_core::browser_agent::BACKGROUND_CAPABILITY,
             perch_core::browser_agent::INPUT_CAPABILITY,
+            perch_core::browser_agent::LOCAL_CAPABILITY,
         ],
     })
 }
@@ -2875,6 +2876,7 @@ mod tests {
                 focused_at: Some(1),
                 engine: Some("webkit".into()),
                 live: true,
+                opener: None,
             }]),
             browser_pages_frame(&[]),
             browser_result_frame("r", Ok(json!({"ok": true}))),

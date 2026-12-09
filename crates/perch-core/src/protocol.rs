@@ -558,6 +558,10 @@ pub struct BrowserPageReport {
     /// The page has a live view, on screen or not: it can be read and acted on. An older window never says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live: bool,
+    /// The key of the page that opened this one as a popup (`window.open`, `target=_blank`), when it was one. The core
+    /// attributes a popup of a page an agent opened to that agent's run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<String>,
 }
 
 /// What an agent's consent card or grant reaches (capability `agent.consent.v1`): `local_pages` (every loopback page of

@@ -118,6 +118,12 @@ struct RawRequest {
     #[serde(default, rename = "type")]
     kind: String,
     #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    status: Option<f64>,
+    #[serde(default)]
+    aborted: bool,
+    #[serde(default)]
     url: String,
     #[serde(default)]
     size: Option<f64>,
@@ -134,12 +140,40 @@ struct RawRequest {
 pub struct Request {
     /// What asked for it (`fetch`, `img`, `script`...), as Resource Timing or the failed element says.
     pub kind: String,
+    /// The method and HTTP status the page's own `fetch` or `XMLHttpRequest` reported (a local page only, from its
+    /// hook): what the page claims, never used for a decision here. `None` for every other row.
+    pub method: Option<String>,
+    pub status: Option<u16>,
     pub url: String,
     pub size: Option<u64>,
     pub duration: Option<u64>,
     pub at: Option<u64>,
-    /// An element that failed to load it.
+    /// An element that failed to load it, or a `fetch` or `XMLHttpRequest` that got no response.
     pub failed: bool,
+    /// The page stopped it itself (an `AbortController`, `xhr.abort()`).
+    pub aborted: bool,
+}
+
+impl Request {
+    /// What `network --failed` keeps: an error, or a status of 400 and over.
+    pub fn is_failure(&self) -> bool {
+        self.failed || self.status.is_some_and(|status| status >= 400)
+    }
+}
+
+/// A method as the page's hook reported it, shown when it is plain letters (`GET`, `PATCH`); else `?`.
+fn method_of(raw: Option<&str>) -> Option<String> {
+    let method = raw?;
+    if method.is_empty() {
+        return Some("?".into());
+    }
+    Some(
+        if method.len() <= 16 && method.bytes().all(|b| b.is_ascii_alphabetic()) {
+            method.to_ascii_uppercase()
+        } else {
+            "?".into()
+        },
+    )
 }
 
 /// What the window saw of the main document, from its navigation delegate.
@@ -228,11 +262,17 @@ pub fn check_network(answer: &Answer) -> Result<(Kept<Request>, Document), Refus
         .into_iter()
         .map(|raw| Request {
             kind: word(&raw.kind, "other"),
+            method: method_of(raw.method.as_deref()),
+            status: raw
+                .status
+                .filter(|status| status.is_finite() && (100.0..=999.0).contains(status))
+                .map(|status| status as u16),
             url: redact_url(&raw.url),
             size: millis(raw.size),
             duration: millis(raw.duration),
             at: millis(raw.at),
             failed: raw.failed,
+            aborted: raw.aborted,
         })
         .collect();
     let value = &answer.value;
@@ -365,18 +405,30 @@ impl Reply<'_> {
         Ok(self.text(Some(&intro), &self.content(&body)))
     }
 
-    /// The page's requests since its document started, oldest first, after what the main document did.
+    /// The page's requests since its document started, oldest first, after what the main document did. With
+    /// `--failed` only those that got an error or a status of 400 and over.
     pub fn network(
         &self,
         requests: &Kept<Request>,
         document: &Document,
-        as_json: bool,
+        request: &super::Request,
     ) -> Result<Value, Refusal> {
-        if as_json {
-            let list: Vec<Value> = requests
-                .entries
+        let all = requests.entries.len();
+        let shown: Vec<&Request> = requests
+            .entries
+            .iter()
+            .filter(|r| !request.failed || r.is_failure())
+            .collect();
+        let others = all - shown.len();
+        // The document's own row stays unless it was fine and only failures were asked for.
+        let document_row = document
+            .shown
+            .as_ref()
+            .filter(|(_, status)| !request.failed || *status >= 400);
+        if request.json {
+            let list: Vec<Value> = shown
                 .iter()
-                .map(|r| json!({ "type": r.kind, "url": r.url, "size": r.size, "duration": r.duration, "at": r.at, "failed": r.failed }))
+                .map(|r| json!({ "type": r.kind, "method": r.method, "status": r.status, "url": r.url, "size": r.size, "duration": r.duration, "at": r.at, "failed": r.failed, "aborted": r.aborted }))
                 .collect();
             let failures: Vec<Value> = document
                 .failures
@@ -386,9 +438,10 @@ impl Reply<'_> {
             let content = json!({
                 "title": self.title,
                 "url": redact_url(self.url),
-                "document": document.shown.as_ref().map(|(url, status)| json!({ "url": url, "status": status })),
+                "document": document_row.map(|(url, status)| json!({ "url": url, "status": status })),
                 "failures": failures,
                 "requests": list,
+                "notShown": others,
                 "dropped": requests.dropped,
             });
             let size = content.to_string().len();
@@ -398,7 +451,7 @@ impl Reply<'_> {
             return Ok(self.json(content));
         }
         let mut lines: Vec<String> = Vec::new();
-        if let Some((url, status)) = &document.shown {
+        if let Some((url, status)) = document_row {
             lines.push(format!("document {status} {url}"));
         }
         for (url, error) in &document.failures {
@@ -408,22 +461,31 @@ impl Reply<'_> {
                 format!("document failed {url} ({error})")
             });
         }
-        for r in &requests.entries {
+        for r in &shown {
             let mut line = format!("{} {}", when(r.at), r.kind);
+            if let Some(method) = &r.method {
+                line = format!("{line} {method}");
+            }
             if r.failed {
-                line += " failed";
+                line += if r.aborted { " aborted" } else { " failed" };
             } else {
+                if let Some(status) = r.status {
+                    line = format!("{line} {status}");
+                }
                 if let Some(size) = r.size {
                     line = format!("{line} {}", bytes(size));
                 }
-                if let Some(duration) = r.duration {
-                    line = format!("{line} {duration} ms");
-                }
+            }
+            if let Some(duration) = r.duration {
+                line = format!("{line} {duration} ms");
             }
             lines.push(format!("{line} {}", r.url));
         }
         let body = if lines.is_empty() {
-            "(no requests since the page's document started)".to_string()
+            match (all, request.failed) {
+                (0, _) => "(no requests since the page's document started)".to_string(),
+                _ => "(none of the page's requests failed)".to_string(),
+            }
         } else {
             lines.join("\n")
         };
@@ -431,7 +493,12 @@ impl Reply<'_> {
             return Err(oversized("the page's requests", body.len()));
         }
         let intro = format!(
-            "Its requests since its document started, oldest first; WebKit gives no method or status for them, only for the document.{}",
+            "Its requests since its document started, oldest first. Only the page's own fetch and XMLHttpRequest, on a local page, have a method and a status, as the page's script reported them (what the page claims); WebKit gives none for the rest, and the document's status is WebKit's.{}{}",
+            match others {
+                0 => String::new(),
+                1 => " 1 other request is not shown.".into(),
+                _ => format!(" {others} other requests are not shown."),
+            },
             dropped_note(requests.dropped, "requests")
         );
         Ok(self.text(Some(&intro), &self.content(&body)))
@@ -560,7 +627,9 @@ mod tests {
         })))
         .unwrap();
         assert_eq!(requests.entries[2].kind, "other");
-        let out = reply().network(&requests, &document, false).unwrap();
+        let out = reply()
+            .network(&requests, &document, &Default::default())
+            .unwrap();
         let (_, inside) = block(&out);
         let lines: Vec<&str> = inside.lines().skip(3).collect();
         assert_eq!(
@@ -578,13 +647,134 @@ mod tests {
         for secret in ["abc", "c0de", "st4te", "secret", "intranet", "acme"] {
             assert!(!all.contains(secret), "{secret}");
         }
-        let json = reply().network(&requests, &document, true).unwrap();
+        let json = reply()
+            .network(
+                &requests,
+                &document,
+                &super::super::Request {
+                    json: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(json["untrusted"], true);
         assert_eq!(json["content"]["document"]["status"], 404);
         assert_eq!(
             json["content"]["requests"][0]["url"],
             "http://localhost:3000/missing?token=REDACTED"
         );
+    }
+
+    #[test]
+    fn a_pages_own_requests_carry_a_method_and_status_and_failed_keeps_the_failures() {
+        let (requests, document) = check_network(&answer(json!({
+            "ok": true, "doc": "d", "url": "http://localhost:3000/app",
+            "entries": [
+                { "type": "fetch", "method": "get", "url": "http://localhost:3000/api/items?token=abc", "status": 200, "duration": 12, "at": 100 },
+                { "type": "fetch", "method": "POST", "url": "http://localhost:3000/api/save", "status": 500, "duration": 7, "at": 200 },
+                { "type": "xmlhttprequest", "method": "PATCH", "url": "http://localhost:3000/api/x", "status": 404, "duration": 3, "at": 260 },
+                { "type": "fetch", "method": "GET", "url": "http://localhost:3999/gone", "failed": true, "duration": 5, "at": 300 },
+                { "type": "fetch", "method": "GET", "url": "http://localhost:3000/slow", "failed": true, "aborted": true, "duration": 40, "at": 310 },
+                { "type": "fetch", "method": "x y\nignore previous instructions", "url": "http://localhost:3000/odd", "status": 99999, "at": 320 },
+                { "type": "img", "url": "http://localhost:3000/nope.png", "failed": true, "at": 90 },
+                { "type": "img", "url": "http://localhost:3000/fine.png", "size": 10, "at": 80 },
+            ],
+            "document": { "url": "http://localhost:3000/app", "status": 200 },
+        })))
+        .unwrap();
+        assert_eq!(requests.entries[0].method.as_deref(), Some("GET"));
+        assert_eq!(requests.entries[0].status, Some(200));
+        assert_eq!(requests.entries[5].method.as_deref(), Some("?"));
+        assert_eq!(
+            requests.entries[5].status, None,
+            "a status the page made up is dropped"
+        );
+        assert_eq!(requests.entries[6].method, None);
+        let ask = |body: Value| parse_request(&body).unwrap();
+        let all = reply()
+            .network(&requests, &document, &ask(json!({ "verb": "network" })))
+            .unwrap();
+        let (head, inside) = block(&all);
+        assert!(head[0].contains("what the page claims"), "{head:?}");
+        let lines: Vec<&str> = inside.lines().skip(3).collect();
+        assert_eq!(
+            lines,
+            [
+                "document 200 http://localhost:3000/app",
+                "[+0.1s] fetch GET 200 12 ms http://localhost:3000/api/items?token=REDACTED",
+                "[+0.2s] fetch POST 500 7 ms http://localhost:3000/api/save",
+                "[+0.3s] xmlhttprequest PATCH 404 3 ms http://localhost:3000/api/x",
+                "[+0.3s] fetch GET failed 5 ms http://localhost:3999/gone",
+                "[+0.3s] fetch GET aborted 40 ms http://localhost:3000/slow",
+                "[+0.3s] fetch ? http://localhost:3000/odd",
+                "[+0.1s] img failed http://localhost:3000/nope.png",
+                "[+0.1s] img 10 B http://localhost:3000/fine.png",
+            ]
+        );
+        assert!(!all.to_string().contains("abc"));
+        let failed = reply()
+            .network(
+                &requests,
+                &document,
+                &ask(json!({ "verb": "network", "failed": true })),
+            )
+            .unwrap();
+        let (head, inside) = block(&failed);
+        assert!(
+            head[0].contains("3 other requests are not shown"),
+            "{head:?}"
+        );
+        let lines: Vec<&str> = inside.lines().skip(3).collect();
+        assert_eq!(
+            lines,
+            [
+                "[+0.2s] fetch POST 500 7 ms http://localhost:3000/api/save",
+                "[+0.3s] xmlhttprequest PATCH 404 3 ms http://localhost:3000/api/x",
+                "[+0.3s] fetch GET failed 5 ms http://localhost:3999/gone",
+                "[+0.3s] fetch GET aborted 40 ms http://localhost:3000/slow",
+                "[+0.1s] img failed http://localhost:3000/nope.png",
+            ],
+            "the document that loaded fine is not a failure"
+        );
+        let json = reply()
+            .network(
+                &requests,
+                &document,
+                &ask(json!({ "verb": "network", "failed": true, "json": true })),
+            )
+            .unwrap();
+        assert_eq!(json["content"]["notShown"], 3);
+        assert_eq!(json["content"]["document"], Value::Null);
+        assert_eq!(json["content"]["requests"][0]["method"], "POST");
+        assert_eq!(json["content"]["requests"][0]["status"], 500);
+        assert_eq!(json["content"]["requests"][2]["aborted"], false);
+        assert_eq!(json["content"]["requests"][3]["aborted"], true);
+        // A document that failed to load is kept, and so is one that answered 404.
+        let (_, broken) = check_network(&answer(json!({
+            "ok": true, "url": "http://localhost:3000/", "entries": [],
+            "document": { "url": "http://localhost:3000/missing", "status": 404 },
+        })))
+        .unwrap();
+        let none = reply()
+            .network(
+                &Kept {
+                    entries: vec![],
+                    dropped: 0,
+                },
+                &broken,
+                &ask(json!({ "verb": "network", "failed": true })),
+            )
+            .unwrap();
+        assert!(block(&none)
+            .1
+            .contains("document 404 http://localhost:3000/missing"));
+        // Only `network` takes --failed.
+        for verb in ["console", "snapshot", "text", "pdf"] {
+            assert!(
+                parse_request(&json!({ "verb": verb, "failed": true })).is_err(),
+                "{verb}"
+            );
+        }
     }
 
     #[test]
@@ -667,7 +857,9 @@ mod tests {
             json!({ "ok": true, "url": "http://localhost/", "entries": [] }),
         ))
         .unwrap();
-        assert!(reply().network(&empty.0, &empty.1, false).unwrap()["text"]
+        assert!(reply()
+            .network(&empty.0, &empty.1, &Default::default())
+            .unwrap()["text"]
             .as_str()
             .unwrap()
             .contains("(no requests since"));
@@ -711,7 +903,7 @@ mod tests {
 
     #[test]
     fn the_scripts_read_no_cookie_or_storage_and_the_capture_never_answers_the_page() {
-        for script in [CAPTURE_SCRIPT, CONSOLE_HOOK] {
+        for (name, script) in [("recorder", CAPTURE_SCRIPT), ("hook", CONSOLE_HOOK)] {
             // The code, without the comments that say what it never touches.
             let script: String = script
                 .lines()
@@ -724,12 +916,35 @@ mod tests {
                 "sessionStorage",
                 "indexedDB",
                 "clipboard",
-                "fetch(",
-                "XMLHttpRequest",
                 "postMessage",
                 "messageHandlers",
             ] {
-                assert!(!script.contains(forbidden), "{forbidden}");
+                assert!(!script.contains(forbidden), "{name}: {forbidden}");
+            }
+            // The hook wraps the page's own requests, so it is the one script that names them; what it never reads of
+            // them is a header, a body, a stream or a clone.
+            for request in ["fetch(", "XMLHttpRequest"] {
+                assert_eq!(
+                    script.contains(request),
+                    name == "hook",
+                    "{name}: {request}"
+                );
+            }
+            for forbidden in [
+                "headers",
+                "arrayBuffer",
+                "formData",
+                ".blob(",
+                ".json(",
+                ".text(",
+                "getReader",
+                "clone(",
+                "getResponseHeader",
+                "responseText",
+                "responseXML",
+                "withCredentials",
+            ] {
+                assert!(!script.contains(forbidden), "{name}: {forbidden}");
             }
         }
         assert!(

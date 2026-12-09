@@ -185,7 +185,7 @@ agent, with Stop, which revokes that run's grants at once.
 | 10A | [Waits, small reads and one error shape](phase-10a-waits-small-reads-errors.md) | 5 to 7 days | 2, 3 | none | done (2026-12-02) |
 | 10B | [Pages nobody is watching](phase-10b-background-pages.md) | 6 to 9 days | 10A | none | done (2026-12-02) |
 | 10C | [Real input and dialogs](phase-10c-real-input-and-dialogs.md) | 1 day, then 5 to 7 | 10A | its own spike | pending |
-| 10D | [Local pages: requests, frames and styles](phase-10d-requests-frames-styles.md) | 5 to 7 days | 10A; 10B for tabs | none | pending |
+| 10D | [Local pages: requests, frames and styles](phase-10d-requests-frames-styles.md) | 5 to 7 days | 10A; 10B for tabs | none | done |
 
 `perch browser do` (several steps in one call) is in no phase here: it is built together with `perch computer do`
 (`plans/261130-2136-computer-use/`, phase 4). 10A and computer use answer in one shape,

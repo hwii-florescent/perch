@@ -1151,12 +1151,29 @@ native `browser/capture.rs`, `perch browser console|network|pdf`; capability `br
 in its own world that hands bounded, rate-limited text to the recorder as DOM events; no native handler is
 reachable from the page. The rings (500 entries and 64 KiB each, main frame only) live in the page and go with
 its document. A wrapper around wry's navigation delegate adds the main document's HTTP status and its failed loads;
-WebKit gives no method or status for a page's own requests. Answers are checked, redacted (console text included),
+WebKit gives no method or status for a page's own requests, so on a local page the hook also wraps the page's own `fetch` and
+`XMLHttpRequest` and posts only method, address, status and time (never a header, body or cookie; `fetch` returns the
+page's own promise's outcome and the same errors, which the probe checks against an unwrapped frame's), and the recorder
+lists those rows, which are what the page's script says it did, in place of Resource Timing's for the same calls;
+`network --failed` keeps a request with an error or a status of 400 and over. Answers are checked, redacted (console text included),
 capped at 256 KiB and refused rather than cut, and labelled like reads. The hook reads nothing of a logged object (a
 read may run the page's getters or a Proxy's traps) and counts what its rate drops. A PDF loses its link annotations
 (PDFKit), whose addresses no read may show unredacted; like a picture it is refused when it would show another site's
 frame or a typed secret field (both count them again once WebKit made it, and answer `page_changed` on a change), and is made only of a page on screen or one an agent opened. Safari's Web Inspector attaches
 only when the person turns on Settings > General > Browser (`browserWebInspector`, macOS 13.3 and later).
+
+**Frames, styles, popups and downloads of a local page** (`browser_agent_page.js`, `browser_agent/local.rs`; capability
+`browser.local.v1` for `style`; `perch browser style <ref>`). The page script reads a frame whose document it can
+reach and whose origin is the page's own (`contentDocument`, depth 3): its rows say whose they are (`frame`), `snapshot`
+and `text` list them, boxes are in the page's viewport, and a click, key or drag finds its element through the frames and
+goes to the page as real input at top-level coordinates; the core drops any row said to be from another origin than the
+page's. A frame of another origin (the same site on another port too) is a closed box: a script has no way
+into it. Reaching one is native work not done yet: `evaluateJavaScript:inFrame:inContentWorld:` with the `WKFrameInfo` the
+navigation delegate is given for each frame, the page script in every frame, refs and grants per frame. `style` returns the
+fixed list Design mode keeps, and a secret field's layout only (the core checks it again). A popup of a page an agent opened
+(`window.open`, `target=_blank`) is a tab of the agent's own kind in its opener's store: the window reports it with its
+`opener`, the core adds it to the run's pages (so it counts towards `OPEN_MAX`, `--page` reaches it, and the action's
+effects name its id; the newest beyond the limit are closed again at the run's next action and the effects say so), and a download's file name, as the page's server gave it, goes in the effects inside the envelope.
 
 **Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
 viewers, answers and the sweep, `server/browser_agent.rs` actions; `perch browser open|goto|back|forward|reload|
@@ -1375,8 +1392,8 @@ forward with the keyboard only while its window is the key one and the page that
 goes only where its page may, may open one more and no deeper, and keeps `window.opener`. In the native client it is
 a new tab of its opener's workspace (one opened from elsewhere, an agent's script say, waits there without switching
 workspace); one sent to an address is a tab, and kept, only once it shows a document or fails to load one, so one
-sent to a file never is (until then it closes with its opener). A page an agent opened makes no popup: one would be a
-tab of the person's, kept and restored with their logins, so it goes there itself. The desktop app gets a window, not a webview, from Tauri for it, so there it is a window of
+sent to a file never is (until then it closes with its opener). A page an agent opened makes a popup of the agent's own kind (its key is an agent's, so it
+is in the agents' store and never the person's tab; see the frames paragraph above). The desktop app gets a window, not a webview, from Tauri for it, so there it is a window of
 its own kept on its screen, titled by the document it shows (none before its first), with no IPC, that closes with
 the tab that opened it (`perch-desktop/src/everyday.rs`); it never comes forward on Linux, where the opener's own
 view's focus is not known. A download goes only directly into Downloads under a new name, keeps or gets the

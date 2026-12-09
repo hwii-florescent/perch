@@ -81,6 +81,8 @@ struct Window {
     background: bool,
     /// It does what `rules::INPUT_CAPABILITY` names.
     input: bool,
+    /// It does what `rules::LOCAL_CAPABILITY` names.
+    local: bool,
 }
 
 struct Waiting {
@@ -124,7 +126,8 @@ struct Opened {
     run: String,
     key: String,
     /// What a window that reports later is told of it (`browser.agent.open`).
-    told: ServerMessage,
+    /// None for a popup of such a page: a window that shows one is told of it by WebKit.
+    told: Option<ServerMessage>,
     used_at: u64,
     /// When a window last reported it; never: it still counts (a window may not have made it yet).
     seen_at: Option<u64>,
@@ -161,6 +164,7 @@ struct Target {
     checks: bool,
     background: bool,
     input: bool,
+    local: bool,
     /// The agent's session the command is for: a window that saw it stopped runs nothing of it.
     session: Option<String>,
 }
@@ -180,6 +184,7 @@ impl Target {
             checks: window.checks,
             background: window.background,
             input: window.input,
+            local: window.local,
             session: None,
         }
     }
@@ -262,6 +267,34 @@ impl Registry {
         let has = |capability: &str| capabilities.iter().any(|c| c == capability);
         let acts = has(rules::ACT_CAPABILITY);
         let mut inner = self.0.lock().unwrap();
+        // A popup of a page an agent opened is that run's page too: it counts towards the run's pages (a further `open`
+        // at the limit takes the least recently used) and `--page` reaches it.
+        let now = now_millis();
+        for page in &pages {
+            let report = &page.report;
+            let Some(opener) = report.opener.as_deref() else {
+                continue;
+            };
+            if !rules::is_agent_key(&report.key, &report.workspace_id)
+                || inner.opened.iter().any(|o| o.key == report.key)
+            {
+                continue;
+            }
+            if let Some(run) = inner
+                .opened
+                .iter()
+                .find(|o| o.key == opener)
+                .map(|o| o.run.clone())
+            {
+                inner.opened.push(Opened {
+                    run,
+                    key: report.key.clone(),
+                    told: None,
+                    used_at: now,
+                    seen_at: Some(now),
+                });
+            }
+        }
         let new = inner
             .windows
             .insert(
@@ -276,13 +309,16 @@ impl Registry {
                     checks: has(rules::CHECKS_CAPABILITY) || !has(rules::OWN_SCRIPTS_CAPABILITY),
                     background: has(rules::BACKGROUND_CAPABILITY),
                     input: has(rules::INPUT_CAPABILITY),
+                    local: has(rules::LOCAL_CAPABILITY),
                 },
             )
             .is_none();
         if new && acts {
             let fresh = has(rules::BACKGROUND_CAPABILITY);
             for opened in (inner.opened.iter()).filter(|o| fresh || !rules::is_fresh_key(&o.key)) {
-                let _ = out.send(opened.told.clone());
+                if let Some(told) = &opened.told {
+                    let _ = out.send(told.clone());
+                }
             }
         }
     }
@@ -679,7 +715,7 @@ impl Registry {
         );
         inner.opened.push(Opened {
             run: run.into(),
-            told: told(&key),
+            told: Some(told(&key)),
             key: key.clone(),
             used_at: now,
             seen_at: None,
@@ -697,6 +733,54 @@ impl Registry {
         let mine = inner.opened.iter().filter(|o| o.run == run && has(&o.key));
         mine.max_by_key(|o| o.used_at)
             .map(|o| rules::page_id(&o.key))
+    }
+
+    /// The ids of the pages a window reports as popups of the page with `key` that `run` owns, sorted.
+    fn popups_of(&self, run: &str, key: &str) -> Vec<String> {
+        let inner = self.0.lock().unwrap();
+        let pages = inner.windows.values().flat_map(|w| &w.pages);
+        let mut ids: Vec<String> = pages
+            .filter(|p| p.report.opener.as_deref() == Some(key))
+            .filter(|p| {
+                inner
+                    .opened
+                    .iter()
+                    .any(|o| o.run == run && o.key == p.report.key)
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// The newest popups of `run` beyond `OPEN_MAX` pages in `workspace`: a link's new window may not make more pages than
+    /// `open` may.
+    fn popups_over_cap(&self, run: &str, workspace: &str, keep: &str) -> Vec<String> {
+        let inner = self.0.lock().unwrap();
+        let live: HashSet<&str> = (inner.windows.values())
+            .flat_map(|w| w.pages.iter().map(|p| p.report.key.as_str()))
+            .collect();
+        let prefix = format!("{workspace}\n\0browser\n");
+        // As `open` counts them: a page the person closed no longer does, one no window has reported yet still does.
+        let mine: Vec<&Opened> = inner
+            .opened
+            .iter()
+            .filter(|o| o.run == run && o.key.starts_with(&prefix))
+            .filter(|o| o.seen_at.is_none() || live.contains(o.key.as_str()))
+            .collect();
+        let extra = mine.len().saturating_sub(rules::OPEN_MAX);
+        // Never the page the action was on.
+        let mut popups: Vec<&Opened> = (mine.into_iter())
+            .filter(|o| o.told.is_none() && o.key != keep)
+            .collect();
+        // Adopted later is later in the list.
+        popups.reverse();
+        popups
+            .into_iter()
+            .take(extra)
+            .map(|o| o.key.clone())
+            .collect()
     }
 
     /// The key of page `page` when `run` opened it.
@@ -720,7 +804,7 @@ impl Registry {
     fn retell(&self, key: &str, told: ServerMessage) {
         let mut inner = self.0.lock().unwrap();
         if let Some(opened) = inner.opened.iter_mut().find(|o| o.key == key) {
-            opened.told = told;
+            opened.told = Some(told);
         }
     }
 
@@ -1326,6 +1410,12 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
         )
         .await?;
     }
+    if verb == Verb::Style && !target.local {
+        return Err(Refusal::new(
+            "window_too_old",
+            "the window showing this page is an older Perch that cannot read an element's styles: update Perch",
+        ));
+    }
     let doc = ctx.registry.seen_doc(&identity.incarnation, &target.page);
     let script = rules::script_for(&request, doc.as_deref());
     let args = json!({
@@ -1372,7 +1462,7 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     activity(ctx, identity, &target.page, verb);
     let mut value = value;
     // An older core would leave these out without a word; the CLI tells by this.
-    if request.find.is_some() || request.errors || request.full {
+    if request.find.is_some() || request.errors || request.full || request.failed {
         value["narrowed"] = json!(true);
     }
     Ok(value)
@@ -1485,6 +1575,7 @@ async fn act(
             .await
             .map_err(nothing)?;
     }
+    let popups_before = ctx.registry.popups_of(&identity.incarnation, &target.key);
     let before = place(ctx, target, rules::COMMAND_TIMEOUT)
         .await
         .map_err(nothing)?;
@@ -1704,6 +1795,7 @@ async fn act(
     } else {
         rules::Place {
             downloads: before.downloads,
+            download_names: before.download_names.clone(),
             dialogs: before.dialogs,
             dialog_notes: before.dialog_notes.clone(),
             ..acted.before.clone()
@@ -1730,7 +1822,25 @@ async fn act(
         });
     }
     let waited = matches!(outcome, Some((Expected::Met | Expected::NotMet, _)));
-    let (after, effects) = settle(ctx, identity, target, &before, waited).await;
+    let (after, mut effects) = settle(ctx, identity, target, &before, waited).await;
+    // A popup is adopted by the window a moment after the click and reported with the pages; one later than the settle
+    // is not named here (perch browser tabs lists it). ponytail: no wait for the window's next report.
+    // A link's new window may not make more pages than `open` may: the newest beyond the limit are closed again.
+    // ponytail: counted when the window has reported them, so one that comes later goes at the run's next action.
+    for key in
+        ctx.registry
+            .popups_over_cap(&identity.incarnation, &identity.workspace_id, &target.key)
+    {
+        if close_page(ctx, identity, &key).await.is_ok() {
+            effects.popups_closed += 1;
+        }
+    }
+    effects.popups = ctx
+        .registry
+        .popups_of(&identity.incarnation, &target.key)
+        .into_iter()
+        .filter(|id| !popups_before.contains(id))
+        .collect();
     let after = after.unwrap_or_else(|| before.clone());
     if held && after.doc == before.doc {
         if let Some((outcome @ Expected::Met, _)) = &mut outcome {
@@ -2537,9 +2647,17 @@ fn finish(
             Ok(value)
         }
         Verb::Console => reply.console(rules::capture::check_console(&answer)?, request),
+        Verb::Style => {
+            let style = rules::local::check_style(&answer)?;
+            Ok(reply.style(
+                &style,
+                request.reference.as_deref().unwrap_or_default(),
+                request.json,
+            ))
+        }
         Verb::Network => {
             let (requests, document) = rules::capture::check_network(&answer)?;
-            reply.network(&requests, &document, request.json)
+            reply.network(&requests, &document, request)
         }
         _ => {
             let (text, more) = rules::check_text(&answer);
@@ -2596,6 +2714,7 @@ mod tests {
             focused_at,
             engine: Some("webkit".into()),
             live: false,
+            opener: None,
         }
     }
 
@@ -3465,6 +3584,71 @@ mod tests {
             .filter(|f| f["verb"] == "click")
             .count();
         assert_eq!(clicks, 1, "nothing was sent after Stop");
+    }
+
+    #[test]
+    fn a_popup_of_a_page_an_agent_opened_is_that_runs_page_and_counts() {
+        let registry = Registry::default();
+        let (out, _sent) = crate::ws_outbox::channel();
+        registry.report("A", &out, vec![]);
+        let Slot::New { key: opener, .. } =
+            registry.open_slot(&agent(), "http://localhost:3000/", false, 0)
+        else {
+            panic!("a new page");
+        };
+        let popup = |n: u8| format!("w1\n\0browser\n{}7070707{n}", rules::AGENT_TAB);
+        let person = "w1\n\0browser\nblank:popup-1".to_string();
+        let from_opener = |key: &str| {
+            let mut page = report(key, "w1", "http://localhost:3000/pop", true, None);
+            page.opener = Some(opener.clone());
+            page
+        };
+        let mut pages = vec![report(&opener, "w1", "http://localhost:3000/", true, None)];
+        // Not an agent's kind of key: the person's, whatever it says of its opener.
+        pages.push(from_opener(&person));
+        pages.extend((0..2).map(|n| from_opener(&popup(n))));
+        registry.report("A", &out, pages.clone());
+        let id = |key: &str| rules::page_id(key);
+        assert_eq!(registry.opened_by("run", &id(&popup(0))), Some(popup(0)));
+        assert_eq!(registry.opened_by("run", &id(&person)), None);
+        let mut both = vec![id(&popup(0)), id(&popup(1))];
+        both.sort();
+        assert_eq!(
+            registry.popups_of("run", &opener),
+            both,
+            "the person's popup is not named"
+        );
+        assert_eq!(registry.popups_of("other", &opener), Vec::<String>::new());
+        assert_eq!(registry.opened_by("other", &id(&popup(0))), None);
+        // With the opener the run has 3 pages: under the limit nothing is over it.
+        assert!(registry.popups_over_cap("run", "w1", "").is_empty());
+        // Four more make 7: the newest three are over OPEN_MAX (4), and an `open` then takes the least recently used.
+        pages.extend((2..6).map(|n| from_opener(&popup(n))));
+        registry.report("A", &out, pages);
+        let over = registry.popups_over_cap("run", "w1", "");
+        assert_eq!(over, vec![popup(5), popup(4), popup(3)]);
+        assert!(!over.contains(&opener) && !over.contains(&popup(0)));
+        // The page an action was on stays.
+        assert_eq!(
+            registry.popups_over_cap("run", "w1", &popup(5)),
+            vec![popup(4), popup(3), popup(2)]
+        );
+        assert!(
+            matches!(
+                registry.open_slot(&agent(), "http://localhost:3000/", false, 99),
+                Slot::Reuse(_)
+                    | Slot::New {
+                        instead: Some(_),
+                        ..
+                    }
+            ),
+            "popups count: a further open at the limit takes the least recently used"
+        );
+        // A page the person closed no longer counts: with the others gone nothing is over the limit.
+        let mut some = vec![report(&opener, "w1", "http://localhost:3000/", true, None)];
+        some.extend((0..2).map(|n| from_opener(&popup(n))));
+        registry.report("A", &out, some);
+        assert!(registry.popups_over_cap("run", "w1", "").is_empty());
     }
 
     #[test]

@@ -569,7 +569,9 @@ three failures for the same reason.
   parked page runs at full speed, which needs a window on screen. Measured once, on macOS 27.2 with the display awake
   (2026-12-02), for a page with a 50 ms interval and an animation frame loop over 24 s: hidden, 19 ticks and no frame;
   parked as `Browsers::background` does in a window ordered in and fully covered, 462 ticks and 1,442 frames; parked in a
-  window not shown, about 7 ticks a second and no frame. One simple page cost 45 MB, two 66 MB and four 110 MB over a
+  window not shown, about 7 ticks a second and no frame. It also covers a local page's own `fetch` and
+  `XMLHttpRequest` by method and status against an unwrapped frame's, a frame of the page's own origin read and clicked
+  (and one of another origin left closed), `style` on a secret field, a download's file name and an agent page's popup. One simple page cost 45 MB, two 66 MB and four 110 MB over a
   window without pages, WebKit's helpers included.
 - `cargo test -p perch-native --test browser_consent_window` clicks the consent card's three answers in an offscreen
   window, and opens and closes an agent's page there without drawing it.

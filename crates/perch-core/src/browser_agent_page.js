@@ -8,7 +8,7 @@
 // exists. A new document starts a new world global, so refs start fresh with it; `doc` names the document, and a
 // ref from an earlier one answers `navigated`.
 //
-// The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network", doc?, within?,
+// The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network" | "style", doc?, within?, ref?,
 // depth?, interactive?, element?, whole?, until? } (`until`: one look of a wait, `until_script`), { verb: "where" },
 // { verb: "act", action, ref?, said?, ... } (`action_script`), or
 // for the person's own Design mode picker (`browser_notes::picker_script`, never an agent's verb)
@@ -70,6 +70,52 @@
       if (at.nodeType === 1 && secret(at)) return { error: "secret_field" };
     }
     return found;
+  }
+
+  // Frames (DECISIONS 2026-12-02). A frame whose document this script can read and whose origin is the page's own is part
+  // of the page: its elements are listed, read and acted on like any other, with their boxes in the page's viewport.
+  // One it cannot read (another origin, or none) stays a closed box: a script has no way into a frame of another
+  // origin, the same site on another port included. ponytail: same-origin frames only, at most 3 deep. The upgrade is
+  // native: `evaluateJavaScript:inFrame:inContentWorld:` with the `WKFrameInfo` of each frame (the navigation delegate
+  // is given one for every frame that loads), the page script installed in every frame, refs per frame, a frame's
+  // origin checked against the run's grants, and a click's coordinates added up through the frame elements.
+  const MAX_FRAME_DEPTH = 3;
+  function frameDoc(el) {
+    if (el.localName !== "iframe") return null;
+    try {
+      const inner = el.contentDocument;
+      const view = inner && inner.defaultView;
+      if (!view || view.origin !== window.origin) return null;
+      let depth = 0;
+      for (let w = view; w && w !== window && depth <= MAX_FRAME_DEPTH; w = w.parent) depth++;
+      return depth <= MAX_FRAME_DEPTH ? inner : null;
+    } catch (e) { return null; }
+  }
+  // The window of a node's own document: its events, its styles, its constructors.
+  const viewOf = (node) => ((node.nodeType === 9 ? node : node.ownerDocument) || document).defaultView;
+  const computed = (el) => viewOf(el).getComputedStyle(el);
+  // Where a frame's document starts in the page's viewport: each frame element's content box, up the chain.
+  function offsetOf(doc) {
+    let x = 0, y = 0;
+    for (let view = doc.defaultView; view && view !== window; view = view.parent) {
+      const frame = view.frameElement;
+      if (!frame) break;
+      const r = frame.getBoundingClientRect();
+      const style = viewOf(frame).getComputedStyle(frame);
+      x += r.left + frame.clientLeft + (parseFloat(style.paddingLeft) || 0);
+      y += r.top + frame.clientTop + (parseFloat(style.paddingTop) || 0);
+    }
+    return { x, y };
+  }
+  // The element holding the focus, through the frames it is in.
+  function activeOf(doc) {
+    let at = doc.activeElement;
+    for (let depth = 0; at && at.localName === "iframe" && depth <= MAX_FRAME_DEPTH; depth++) {
+      const inner = frameDoc(at);
+      if (!inner || !inner.activeElement || inner.activeElement === inner.body && !inner.hasFocus()) break;
+      at = inner.activeElement;
+    }
+    return at;
   }
 
   const clip = (text, max = CLIP) => {
@@ -178,12 +224,31 @@
     return el.getClientRects().length && el.innerText !== undefined ? el.innerText : labelText(el);
   }
 
+  // The text of `start` and, after it, that of each frame inside it this script can read, each under a line naming it.
+  function pageText(start) {
+    const parts = [start.nodeType === 1 ? shownText(start) : labelText(start)];
+    if (start.nodeType !== 1) return parts[0];
+    let seen = 0;
+    const visit = (root) => {
+      for (const frame of root.querySelectorAll("iframe")) {
+        if (++seen > 50) return;
+        const inner = frameDoc(frame);
+        const content = inner && (inner.body || inner.documentElement);
+        if (!content || computed(frame).display === "none" || computed(frame).visibility === "hidden" || !frame.getClientRects().length || frame.getBoundingClientRect().width < 1 || frame.getBoundingClientRect().height < 1) continue;
+        parts.push("\n[frame " + refOf(frame) + (frame.title ? ": " + clip(frame.title, 80) : "") + "]\n" + shownText(content));
+        visit(content);
+      }
+    };
+    visit(start);
+    return parts.join("\n");
+  }
+
   function nameOf(el, role) {
     const by = el.getAttribute("aria-labelledby");
     if (by) {
       const text = by
         .split(/\s+/)
-        .map((id) => document.getElementById(id))
+        .map((id) => el.ownerDocument.getElementById(id))
         .filter(Boolean)
         .map(labelText)
         .join(" ");
@@ -244,7 +309,8 @@
     if (el.required || aria("required") === "true") states.push("required");
     if (el.readOnly === true || aria("readonly") === "true") states.push("readonly");
     if (aria("invalid") === "true") states.push("invalid");
-    if (el === document.activeElement) states.push("focused");
+    if (el === el.ownerDocument.activeElement) states.push("focused");
+    if (role === "iframe") states.push(frameDoc(el) ? "open" : "closed");
     if (role === "heading") {
       const level = aria("level") || (/^h[1-6]$/.test(el.localName) ? el.localName.slice(1) : "");
       if (level) states.push("level=" + level);
@@ -263,13 +329,14 @@
   function box(node) {
     let r;
     if (node.nodeType === 3) {
-      const range = document.createRange();
+      const range = node.ownerDocument.createRange();
       range.selectNodeContents(node);
       r = range.getBoundingClientRect();
     } else {
       r = node.getBoundingClientRect();
     }
-    return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+    const at = node.ownerDocument === document ? { x: 0, y: 0 } : offsetOf(node.ownerDocument);
+    return [Math.round(r.x + at.x), Math.round(r.y + at.y), Math.round(r.width), Math.round(r.height)];
   }
 
   function snapshot(start) {
@@ -281,6 +348,8 @@
     const most = flat ? 2 * MAX_NODES : MAX_NODES;
     const room = (role) => nodes.length < MAX_NODES || (flat && INTERACTIVE.has(role));
     let skipped = false;
+    // The origin of the frame being read, for the rows inside it (the core checks it against the page's).
+    let inFrame = null;
     const fits = (role) => room(role) || !(skipped = true);
     // `level`: what `depth` is counted in, for `--interactive` the controls around a node alone. `visible`: the parent's
     // computed visibility, which a text node shows by.
@@ -289,7 +358,7 @@
       if (node.nodeType === 3) {
         if (quiet || level >= limit || !visible || !fits("text")) return true;
         const text = clip(node.data);
-        if (text) nodes.push({ ref: refOf(node), role: "text", name: text, depth });
+        if (text) nodes.push(Object.assign({ ref: refOf(node), role: "text", name: text, depth }, inFrame ? { frame: inFrame } : {}));
         return true;
       }
       if (node.nodeType !== 1 && node.nodeType !== 11) return true;
@@ -299,7 +368,7 @@
       let inside = visible;
       if (node.nodeType === 1) {
         if (SKIP.has(node.localName) || gone(node)) return true;
-        const style = getComputedStyle(node);
+        const style = computed(node);
         if (style.display === "none") return true;
         const role = roleOf(node);
         const shown = style.visibility === "visible";
@@ -310,6 +379,7 @@
               box: box(node), depth };
             const value = valueOf(node, role);
             if (value !== undefined && value !== "") entry.value = value;
+            if (inFrame) entry.frame = inFrame;
             if (role === "link" && node.href) entry.url = String(node.href);
             const tag = node.localName;
             if (tag === "input" || tag === "textarea" || tag === "select") {
@@ -322,9 +392,17 @@
           if (!flat || INTERACTIVE.has(role)) deeper = level + 1;
           hush = quiet || FROM_CONTENT.has(role);
         }
-        // A frame is another document; a textarea's text is its value, read above (or not, for a secret one).
-        // nor is anything inside a secret field (a card select's chosen option).
-        if (node.localName === "iframe" || node.localName === "textarea" || secret(node)) return true;
+        // A frame the script can read is read in turn (its rows say whose they are); a textarea's text is its value, read
+        // above (or not, for a secret one), nor is anything inside a secret field (a card select's chosen option).
+        if (node.localName === "iframe") {
+          const inner = shown && frameDoc(node);
+          const content = inner && (inner.body || inner.documentElement);
+          if (!content) return true;
+          const saved = inFrame;
+          inFrame = inner.defaultView.origin;
+          try { return visit(content, next, deeper, hush, inside); } finally { inFrame = saved; }
+        }
+        if (node.localName === "textarea" || secret(node)) return true;
       }
       if (deeper > limit) return true;
       for (const child of node.childNodes) if (!visit(child, next, deeper, hush, inside)) return false;
@@ -335,6 +413,8 @@
     }
     // Past the bounds above, what was read so far, marked: the core says there is more. `skipped`: controls alone were
     // read from some point on.
+    // Rows inside a frame say whose they are, whether the walk began in one (`--within`) or came to it.
+    if (start.ownerDocument && start.ownerDocument !== document) inFrame = start.ownerDocument.defaultView.origin;
     const cut = !visit(start, 0, 0, false, true);
     return reply({ ok: true, nodes, cut, skipped });
   }
@@ -350,15 +430,16 @@
     const [role, name] = callOf(node);
     return role === said.role && whole("", name) === said.name;
   };
-  const parentOf = (node) => node.parentElement || (node.parentNode && node.parentNode.host) || null;
+  const parentOf = (node) => node.parentElement || (node.parentNode && node.parentNode.host) ||
+    (node.parentNode && node.parentNode.nodeType === 9 && node.ownerDocument.defaultView.frameElement) || null;
   // A node's own element: a text's is the one it is in (through a shadow root, its host).
   const elementOf = (node) => (node.nodeType === 1 ? node : parentOf(node));
   // Whether a snapshot of the page would list the node: visible, and nothing it is in hidden. Not whether it has a box:
   // the options of a closed select have none.
   function shows(node) {
     const el = elementOf(node);
-    if (!el || getComputedStyle(el).visibility !== "visible") return false;
-    for (let at = el; at; at = parentOf(at)) if (gone(at) || getComputedStyle(at).display === "none") return false;
+    if (!el || computed(el).visibility !== "visible") return false;
+    for (let at = el; at; at = parentOf(at)) if (gone(at) || computed(at).display === "none") return false;
     return true;
   }
   // The one shown element that reads as `said`, or null when there is none or more than one.
@@ -369,6 +450,10 @@
       for (const el of root.querySelectorAll("*")) {
         if (++seen > MAX_NODES) return false;
         if (el.shadowRoot && !visit(el.shadowRoot)) return false;
+        if (el.localName === "iframe") {
+          const inner = frameDoc(el);
+          if (inner && !visit(inner)) return false;
+        }
         if (roleOf(el) !== said.role || !reads(el, said) || !shows(el)) continue;
         if (only) return false;
         only = el;
@@ -384,7 +469,7 @@
   // nothing that a read would not.
   function until(want) {
     if (typeof want.text === "string") {
-      const text = shownText(document.body || document.documentElement).replace(/\s+/g, " ");
+      const text = pageText(document.body || document.documentElement).replace(/\s+/g, " ");
       const wanted = new RegExp(want.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
       const found = [];
       for (const match of text.matchAll(wanted)) {
@@ -427,7 +512,7 @@
         if (el.shadowRoot) visit(el.shadowRoot);
         if (!["iframe", "frame", "object", "embed"].includes(el.localName)) continue;
         const b = el.getBoundingClientRect();
-        if (b.width < 1 || b.height < 1 || getComputedStyle(el).visibility !== "visible") continue;
+        if (b.width < 1 || b.height < 1 || computed(el).visibility !== "visible") continue;
         let inner = null;
         try { inner = el.contentDocument; } catch (e) { inner = null; }
         if (inner) { count += foreignFrames(inner, null); continue; }
@@ -529,7 +614,7 @@
       if (request.saidTo && !reads(found.node, request.saidTo)) return refuse("stale_ref");
     }
     const done = (emulated) => reply({ ok: true, synthetic: true, before, emulated });
-    const view = document.defaultView;
+    let view = document.defaultView;
     const center = (node) => {
       const b = node.getBoundingClientRect();
       return { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 };
@@ -545,14 +630,25 @@
         extra)));
     };
     // What is on top at a point, through open shadow roots.
+    // `x`, `y`: in the page's viewport; what is there, through open shadow roots and the frames this script reads.
     const topAt = (x, y) => {
-      let hit = document.elementFromPoint(x, y);
-      for (let inner = hit && hit.shadowRoot && hit.shadowRoot.elementFromPoint(x, y); inner && inner !== hit;
-        inner = hit.shadowRoot && hit.shadowRoot.elementFromPoint(x, y)) hit = inner;
+      let doc = document, ox = 0, oy = 0, hit = null;
+      for (let depth = 0; depth <= MAX_FRAME_DEPTH + 1; depth++) {
+        const px = x - ox, py = y - oy;
+        hit = doc.elementFromPoint(px, py);
+        for (let inner = hit && hit.shadowRoot && hit.shadowRoot.elementFromPoint(px, py); inner && inner !== hit;
+          inner = hit.shadowRoot && hit.shadowRoot.elementFromPoint(px, py)) hit = inner;
+        const next = hit && frameDoc(hit);
+        if (!next) break;
+        const at = offsetOf(next);
+        ox = at.x; oy = at.y; doc = next;
+      }
       return hit;
     };
     const inside = (node, outer) => {
-      for (let n = node; n; n = n.parentNode || n.host) if (n === outer) return true;
+      for (let n = node; n; n = n.parentNode || n.host || (n.nodeType === 9 && n.defaultView && n.defaultView.frameElement)) {
+        if (n === outer) return true;
+      }
       return false;
     };
     // Where a click on `node` lands: its middle, scrolled into view, with what covers it named when it is not the
@@ -560,7 +656,7 @@
     const aim = (node) => {
       const hidden = node.localName === "input" && ["checkbox", "radio"].includes((node.type || "").toLowerCase());
       const label = hidden && node.labels && node.labels[0];
-      const target = label && (node.offsetWidth < 4 || node.offsetHeight < 4 || getComputedStyle(node).opacity === "0")
+      const target = label && (node.offsetWidth < 4 || node.offsetHeight < 4 || computed(node).opacity === "0")
         ? label : node;
       target.scrollIntoView({ block: "nearest", inline: "nearest" });
       const box = Array.from(target.getClientRects()).find((r) => r.width > 0 && r.height > 0);
@@ -569,19 +665,25 @@
       const top = Math.max(box.top, 0), bottom = Math.min(box.bottom, view.innerHeight);
       if (right <= left || bottom <= top) return { error: "not_in_view" };
       const x = (left + right) / 2, y = (top + bottom) / 2;
-      const hit = topAt(x, y);
+      // In the page's viewport, which a frame's is inside of: the frame itself may show only part of it.
+      const at = target.ownerDocument === document ? { x: 0, y: 0 } : offsetOf(target.ownerDocument);
+      const tx = x + at.x, ty = y + at.y;
+      if (tx < 0 || ty < 0 || tx > innerWidth || ty > innerHeight) return { error: "not_in_view" };
+      const hit = topAt(tx, ty);
       const owner = hit && hit.closest && hit.closest("label");
       if (hit && !inside(hit, target) && !(owner && owner.control === node)) {
         const [role, name] = callOf(hit);
         return { error: "covered", covering: { role, name } };
       }
-      return { x, y, hit, target };
+      return { x, y, tx, ty, hit, target };
     };
     // Whether real input would do what a person's would and nothing more: no menu, picker or drag session opens.
     const plainHit = (node, hit) => {
       for (let n = hit || node; n && n.nodeType === 1; n = n.parentNode || n.host) {
         const tag = n.localName, type = (n.type || "").toLowerCase();
         if (["select", "option", "audio", "video", "object", "embed"].includes(tag)) return false;
+        // A frame this script cannot read is a closed box: real input is not aimed into it.
+        if ((tag === "iframe" || tag === "frame") && !frameDoc(n)) return false;
         if (tag === "input" && ["file", "color", "date", "time", "datetime-local", "month", "week"].includes(type)) return false;
         if (tag === "a" && n.hasAttribute("href") && n.target && n.target !== "_self") return false;
         if (tag === "input" && n.hasAttribute("list")) return false;
@@ -639,14 +741,16 @@
     const key = (node, type, name, mods) => node.dispatchEvent(new view.KeyboardEvent(type, Object.assign({ key: name,
       code: codeOf(name), keyCode: keyCodeOf(name), which: keyCodeOf(name), bubbles: true, cancelable: true,
       composed: true }, mods)));
-    const focusable = () => Array.from(document.querySelectorAll(
+    const focusable = (doc) => Array.from(doc.querySelectorAll(
       "a[href],button,input,select,textarea,[tabindex],[contenteditable='true']"))
       .filter((n) => !disabled(n) && n.tabIndex >= 0 && n.getClientRects().length);
     const kept = state.agentFocus && state.agentFocus.deref();
-    const focused = kept && kept.isConnected ? kept : document.activeElement;
+    const focused = kept && kept.isConnected ? kept : activeOf(document);
     const target = el || focused;
+    // What events and constructors are the element's own window's: a frame's.
+    view = viewOf(target || document);
     const moveFocus = (next) => {
-      if (focused && focused !== next && focused !== document.body) {
+      if (focused && focused !== next && focused !== focused.ownerDocument.body) {
         focused.dispatchEvent(new view.FocusEvent("blur", { relatedTarget: next }));
         focused.dispatchEvent(new view.FocusEvent("focusout", { bubbles: true, relatedTarget: next }));
       }
@@ -656,7 +760,7 @@
     };
     const went = () => reply({ ok: true, synthetic: false, before });
     const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const shownNode = (n) => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== "hidden";
+    const shownNode = (n) => n.getClientRects().length > 0 && computed(n).visibility !== "hidden";
     // A list that is not a <select>: opened with the page's own click, the option found by its text and chosen, or
     // nothing chosen and the list closed again. Async: the page draws its list when it likes.
     async function chooseCustom() {
@@ -671,10 +775,10 @@
       const baseline = new Set();
       const lists = () => {
         const ids = (el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "").split(/\s+/)
-          .map((id) => id && document.getElementById(id)).filter(Boolean);
+          .map((id) => id && el.ownerDocument.getElementById(id)).filter(Boolean);
         if (ids.length) return ids;
         const own = (el.getAttribute("role") || "") === "listbox" ? [el] : [];
-        return own.concat(Array.from(document.querySelectorAll("[role=listbox],[role=menu]")))
+        return own.concat(Array.from(el.ownerDocument.querySelectorAll("[role=listbox],[role=menu]")))
           .filter((list) => !baseline.has(list));
       };
       const optionsNow = () => {
@@ -696,7 +800,7 @@
       // A combobox that does not say it is open is opened by clicking it, whatever else is on the page.
       const opened = el.getAttribute("aria-expanded") !== "true";
       if (opened) {
-        for (const list of document.querySelectorAll("[role=listbox],[role=menu]")) if (shownNode(list)) baseline.add(list);
+        for (const list of el.ownerDocument.querySelectorAll("[role=listbox],[role=menu]")) if (shownNode(list)) baseline.add(list);
         press(el);
         for (let tries = 0; tries < 20 && !optionsNow().length; tries++) await pause(50);
       }
@@ -713,7 +817,7 @@
           await pause(100);
           if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) { press(el); await pause(100); }
           // A list that closes only on a click elsewhere: that too.
-          if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) { press(document.body); await pause(100); }
+          if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) { press(el.ownerDocument.body); await pause(100); }
           // A list that stays open is said so: the page was changed and the agent must look.
           if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) {
             return reply({ ok: false, error: choice ? "disabled" : "no_option", mayHaveStarted: true, options: names, open: true });
@@ -744,11 +848,11 @@
             const there = request.recheck;
             const again = state.first ? aim(el) : { error: "moved" };
             if (!request.native || again.error || !plainHit(el, again.hit) ||
-                Math.abs(again.x - there.x) > 1 || Math.abs(again.y - there.y) > 1) {
+                Math.abs(again.tx - there.x) > 1 || Math.abs(again.ty - there.y) > 1) {
               return reply({ ok: false, error: "moved", mayHaveStarted: true });
             }
             guardPickers();
-            return reply({ ok: true, plan: { kind: "click", x: again.x, y: again.y, clicks: 2, from: 2, modifiers: mods }, before });
+            return reply({ ok: true, plan: { kind: "click", x: again.tx, y: again.ty, clicks: 2, from: 2, modifiers: mods }, before });
           })();
         }
         const aimed = aim(el);
@@ -768,7 +872,7 @@
             view.addEventListener("click", mark, true);
             setTimeout(() => view.removeEventListener("click", mark, true), 3000);
           }
-          return reply({ ok: true, plan: { kind: "click", x: aimed.x, y: aimed.y, clicks, modifiers: mods }, before });
+          return reply({ ok: true, plan: { kind: "click", x: aimed.tx, y: aimed.ty, clicks, modifiers: mods }, before });
         }
         const flags = modifiers(mods), at = { clientX: aimed.x, clientY: aimed.y };
         const pressed = (n) => {
@@ -798,13 +902,16 @@
         // Scrolling to the destination can move the source: it must still be under the point it was measured at.
         const target = aim(to);
         if (target.error) return refuse(target.error, target);
-        const still = topAt(from.x, from.y);
+        const still = topAt(from.tx, from.ty);
         if (!still || !inside(still, from.target)) return refuse("not_in_view");
         // Real input drags what a page follows with mouse moves; a link, an image or a draggable element would start
         // WebKit's own drag session, which has no place to be shown here, so those get the DOM's drag events.
         if (request.native && !dragsNatively(el) && plainHit(el, from.hit)) {
-          return reply({ ok: true, plan: { kind: "drag", from: { x: from.x, y: from.y }, to: { x: target.x, y: target.y } }, before });
+          return reply({ ok: true, plan: { kind: "drag", from: { x: from.tx, y: from.ty }, to: { x: target.tx, y: target.ty } }, before });
         }
+        // The page's own events need both ends in one document.
+        if (el.ownerDocument !== to.ownerDocument) return refuse("not_in_view");
+        const offx = from.tx - from.x, offy = from.ty - from.y;
         const a = { clientX: from.x, clientY: from.y }, b = { clientX: target.x, clientY: target.y };
         if (el.closest("[draggable='true']")) {
           const data = new view.DataTransfer();
@@ -822,7 +929,7 @@
         mouse(from.target, "pointerdown", {}, a); mouse(from.target, "mousedown", {}, a);
         for (let step = 1; step <= 8; step++) {
           const along = { clientX: a.clientX + (b.clientX - a.clientX) * step / 8, clientY: a.clientY + (b.clientY - a.clientY) * step / 8 };
-          const over = topAt(along.clientX, along.clientY) || target.target;
+          const over = topAt(along.clientX + offx, along.clientY + offy) || target.target;
           mouse(over, "pointermove", { buttons: 1 }, along); mouse(over, "mousemove", { buttons: 1 }, along);
         }
         mouse(target.target, "pointerup", {}, b); mouse(target.target, "mouseup", {}, b);
@@ -850,7 +957,7 @@
         return done();
       }
       case "type": {
-        if (!target || target === document.body || target === document.documentElement) return refuse("nothing_focused");
+        if (!target || target === target.ownerDocument.body || target === target.ownerDocument.documentElement) return refuse("nothing_focused");
         if (!editable(target)) return refuse("not_editable");
         if (secret(target) && !request.secretOk) return refuse("secret_field");
         let emulated;
@@ -893,11 +1000,11 @@
         // Real keys (the window's, when it has them) move carets and sliders as a person's do. Tab moves the page's own
         // focus here and stays the DOM's: the window's key view loop must not leave the page.
         // Never with Control or Meta (the pasteboard and the browser's own shortcuts), nor at what opens a menu or picker.
-        if (request.native && name !== "Tab" && !mods.ctrlKey && !mods.metaKey && node !== document.body &&
-            node !== document.documentElement && plainHit(node, null)) {
-          if (node !== document.activeElement) node.focus({ preventScroll: true });
+        if (request.native && name !== "Tab" && !mods.ctrlKey && !mods.metaKey && node !== node.ownerDocument.body &&
+            node !== node.ownerDocument.documentElement && plainHit(node, null)) {
+          if (node !== node.ownerDocument.activeElement) node.focus({ preventScroll: true });
           // The key goes to whatever holds the focus: only when that is the element checked, and as plain.
-          if (document.activeElement === node) {
+          if (node.ownerDocument.activeElement === node) {
             guardPickers();
           return reply({ ok: true, plan: { kind: "press", key: name, modifiers: parts }, before });
           }
@@ -909,7 +1016,7 @@
           } else if (plain && (name === "Enter" || name === " ") && ["button", "a", "summary"].includes(node.localName)) {
             node.click(); emulated = "click";
           } else if (plain && name === "Tab") {
-            const all = focusable();
+            const all = focusable(node.ownerDocument);
             const at = all.indexOf(node);
             const next = at < 0 ? all[mods.shiftKey ? all.length - 1 : 0]
               : all[(at + (mods.shiftKey ? all.length - 1 : 1)) % all.length];
@@ -1143,6 +1250,26 @@
     const next = at < 0 ? (request.back ? all.length - 1 : 0) : (at + step + all.length) % all.length;
     return reply({ ok: true, element: picked(all[next]) });
   }
+  // An element's computed styles, for an agent's `style` (the fixed list the picker keeps). A secret field gives its
+  // layout only: no colour, font, border or shadow of a field that holds a password, and never a custom property.
+  const LAYOUT_STYLES = ["display", "position", "width", "height", "margin", "padding", "z-index", "gap",
+    "flex-direction", "justify-content", "align-items"];
+  if (request.verb === "style") {
+    const found = lookup(String(request.ref || ""));
+    if (found.error) return fail(found.error);
+    const el = elementOf(found.node);
+    if (!el) return fail("stale_ref");
+    const hidden = secret(el);
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    const styles = {};
+    for (const name of hidden ? LAYOUT_STYLES : NOTE_STYLES) styles[name] = style.getPropertyValue(name).slice(0, 200);
+    const out = { ok: true, tag: el.localName, role: roleOf(el) || "", secret: hidden, styles };
+    if (["input", "textarea", "select"].includes(el.localName)) {
+      out.input = { type: (el.getAttribute("type") || "").toLowerCase(),
+        autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase() };
+    }
+    return reply(out);
+  }
   if (request.verb === "details") {
     const found = lookup(String(request.element || ""));
     if (found.error) return fail(found.error);
@@ -1169,7 +1296,7 @@
       const look = until(request.until);
       return look.error ? fail(look.error) : reply({ ok: true, ready: document.readyState, until: look });
     }
-    const raw = start.node.nodeType === 1 ? shownText(start.node) : labelText(start.node);
+    const raw = pageText(start.node);
     const text = raw.replace(/\n{3,}/g, "\n\n").trim();
     return reply({ ok: true, text: text.slice(0, MAX_TEXT), size: text.length });
   }

@@ -205,7 +205,7 @@ fn own_script(verb: &str, call: &Value, url: &str, native: bool) -> Result<Strin
         .to_string();
     let said = said.as_str();
     let fits = match verb {
-        "where" | "snapshot" | "text" | "console" | "network" => said == verb,
+        "where" | "snapshot" | "text" | "console" | "network" | "style" => said == verb,
         "shot" | "pdf" => said == "box",
         _ => {
             Verb::parse(verb).is_some_and(|v| v.acts() && v != Verb::Open)
@@ -912,6 +912,7 @@ impl Browsers {
                 address::web_url(&meta.url)?;
                 let on_screen = page.is_some_and(|page| page.visible);
                 let shown = page.and_then(|page| page.shown_at);
+                let opener = self.popup_opener(&key);
                 Some(BrowserPageReport {
                     workspace_id: self.workspace_of(&key)?,
                     key,
@@ -921,6 +922,7 @@ impl Browsers {
                     focused_at: shown,
                     engine: Some("webkit".into()),
                     live: page.is_some_and(Page::live),
+                    opener,
                 })
             })
             .collect();
@@ -980,7 +982,7 @@ impl Browsers {
     ) -> Result<(), &'static str> {
         let reads = matches!(
             verb,
-            "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where"
+            "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where" | "style"
         );
         let url = self.url(key);
         if !reads {
