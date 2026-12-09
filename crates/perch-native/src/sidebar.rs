@@ -1668,16 +1668,6 @@ mod tests {
                 "isSsh": false, "version": "1",
             }))
         };
-        assert!(
-            !state.apply(&info(json!([]))).contains(&Request::Bots),
-            "an older core"
-        );
-        assert_eq!(state.store().saved_bots, None);
-        assert!(state
-            .apply(&info(json!(["bots.v1"])))
-            .contains(&Request::Bots));
-        state.asked(&Request::Bots, "b1");
-        assert_eq!(state.store().saved_bots, None, "until listed");
         let pending = |state: &State, host: &str| {
             let view = navigation::View {
                 host_id: host.into(),
@@ -1685,6 +1675,24 @@ mod tests {
             };
             navigation::navigation(&state.store(), &view).saved_bots_pending
         };
+        assert!(
+            pending(&state, LOCAL),
+            "drawn before the core has said what it keeps"
+        );
+        assert!(
+            !state.apply(&info(json!([]))).contains(&Request::Bots),
+            "an older core"
+        );
+        assert!(
+            !pending(&state, LOCAL),
+            "and not for a core that keeps none"
+        );
+        assert_eq!(state.store().saved_bots, None);
+        assert!(state
+            .apply(&info(json!(["bots.v1"])))
+            .contains(&Request::Bots));
+        state.asked(&Request::Bots, "b1");
+        assert_eq!(state.store().saved_bots, None, "until listed");
         assert!(
             pending(&state, LOCAL),
             "the heading is drawn before the list"
