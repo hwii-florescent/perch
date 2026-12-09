@@ -8,9 +8,11 @@ import { expect, it, vi } from "vitest";
 const stops = vi.hoisted(() => [] as unknown[][]);
 vi.mock("./agentTerminals", () => ({ onStopNotConfirmed: () => {}, isWatchingAgent: () => false, stopAgent: (...args: unknown[]) => { stops.push(args); return true; } }));
 const { usePerchStore } = await import("./store");
+const { socket } = await import("./ws");
+const realDeleteSession = usePerchStore.getState().deleteSession;
 const { useSplitSets } = await import("./splitSets");
 const { useFileTabs } = await import("./fileTabs");
-const { activeWorkspaceSessions, deletingSessionIds, leaveSession } = await import("./store");
+const { activeWorkspaceSessions } = await import("./store");
 const { requestCloseSession, requestStopAgent, useCloseGuard } = await import("./closeGuard");
 const { default: CloseGuard } = await import("./stock-ui/close-guard/main");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -87,16 +89,13 @@ it("a bot's closed tab leaves the strip and the files stay on screen, until its 
 it("closing the former session of a deleted bot leaves its home for the app's home, as closing a live bot's tab does, and keeps a file open there", () => {
   // The bot is gone: the session has no botName, and its Project is still listed to no one.
   const former = { ...(session("former") as object), cliProviderId: "claude", workspaceId: "w" };
-  const deleted: unknown[][] = [];
+  // The store's own deletion: the core is told, and the move away from the session is applied while it is still listed.
+  const sent = vi.spyOn(socket, "send").mockImplementation(() => {});
+  const deleted = () => sent.mock.calls.filter(([message]) => message.type === "session.delete");
   const state = (workspaceProjects: unknown[], hostId = "local") => usePerchStore.setState({
     sessions: [{ ...former, hostId }], sessionId: "former", activeWorkspaceId: "w", settings: { warnCloseAgent: false } as never,
     workspaces: [{ id: "w", projectId: "bots", hostId, path: "/home/.perch/bots/night" }] as never, workspaceProjects: workspaceProjects as never,
-    // As the store's own: the session is still listed while the move away from it is applied.
-    deleteSession: (...args: unknown[]) => {
-      deleted.push(args);
-      deletingSessionIds.add("former");
-      try { leaveSession(usePerchStore.getState(), "former"); } finally { deletingSessionIds.delete("former"); }
-    },
+    deleteSession: realDeleteSession,
   } as never);
   state([{ id: "p" }]);
   requestCloseSession("former");
@@ -125,7 +124,8 @@ it("closing the former session of a deleted bot leaves its home for the app's ho
     requestCloseSession("former");
     expect(usePerchStore.getState().activeWorkspaceId).toBe("w");
   }
-  expect(deleted).toHaveLength(7);
+  expect(deleted()).toHaveLength(7);
+  sent.mockRestore();
 });
 
 it("the guard keeps the sub-sessions by default and closes them on its own button", () => {
