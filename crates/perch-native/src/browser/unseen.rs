@@ -134,16 +134,40 @@ fn agents_answer(web: &AnyObject) -> Option<String> {
         .then_some(answer)
 }
 
-fn note(web: &AnyObject, kind: &str, message: *mut AnyObject, answer: &str) {
+/// The origin of the frame that raised a dialog, as `scheme://host[:port]` (no port when it is the default one).
+fn origin_of(frame: &AnyObject) -> String {
+    // SAFETY: WebKit's frame info is live for the call; its origin's strings are nil or live NSStrings, main thread.
+    unsafe {
+        let origin: *mut AnyObject = msg_send![frame, securityOrigin];
+        if origin.is_null() {
+            return String::new();
+        }
+        let (scheme, host): (*mut AnyObject, *mut AnyObject) =
+            (msg_send![origin, protocol], msg_send![origin, host]);
+        let port: isize = msg_send![origin, port];
+        let (scheme, host) = (
+            super::view::nsstring(scheme).unwrap_or_default(),
+            super::view::nsstring(host).unwrap_or_default(),
+        );
+        if port > 0 {
+            format!("{scheme}://{host}:{port}")
+        } else {
+            format!("{scheme}://{host}")
+        }
+    }
+}
+
+fn note(web: &AnyObject, frame: &AnyObject, kind: &str, message: *mut AnyObject, answer: &str) {
     // SAFETY: WebKit's message is nil or a live NSString, main thread.
     let message = unsafe { super::view::nsstring(message) }.unwrap_or_default();
+    let origin = origin_of(frame);
     NOTES.with(|notes| {
         let mut notes = notes.borrow_mut();
         let entry = notes.entry(web as *const AnyObject as usize).or_default();
         entry.0 += 1;
         entry
             .1
-            .push_back(serde_json::json!({ "kind": kind, "message": message, "answer": answer }));
+            .push_back(serde_json::json!({ "kind": kind, "message": message, "answer": answer, "origin": origin }));
         while entry.1.len() > 20 {
             entry.1.pop_front();
         }
@@ -201,7 +225,7 @@ define_class!(
             done: &block2::DynBlock<dyn Fn()>,
         ) {
             if let Some(answer) = agents_answer(web) {
-                note(web, "alert", message, if answer == "dismiss" { "dismissed" } else { "accepted" });
+                note(web, frame, "alert", message, if answer == "dismiss" { "dismissed" } else { "accepted" });
                 return done.call(());
             }
             let inner = &*self.ivars().0;
@@ -226,7 +250,7 @@ define_class!(
         ) {
             if let Some(answer) = agents_answer(web) {
                 let accept = answer != "dismiss";
-                note(web, "confirm", message, if accept { "accepted" } else { "dismissed" });
+                note(web, frame, "confirm", message, if accept { "accepted" } else { "dismissed" });
                 return done.call((Bool::new(accept),));
             }
             let inner = &*self.ivars().0;
@@ -252,7 +276,7 @@ define_class!(
         ) {
             if let Some(answer) = agents_answer(web) {
                 if answer == "dismiss" {
-                    note(web, "prompt", message, "dismissed");
+                    note(web, frame, "prompt", message, "dismissed");
                     return done.call((std::ptr::null_mut(),));
                 }
                 // SAFETY: WebKit's default text is nil or a live NSString, main thread.
@@ -261,7 +285,7 @@ define_class!(
                 } else {
                     answer
                 };
-                note(web, "prompt", message, if given.is_empty() { "accepted" } else { &given });
+                note(web, frame, "prompt", message, if given.is_empty() { "accepted" } else { &given });
                 let text = objc2_foundation::NSString::from_str(&given);
                 return done.call((Retained::as_ptr(&text) as *mut AnyObject,));
             }

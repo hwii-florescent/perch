@@ -238,10 +238,12 @@ mod probe {
         const said = (list, key, row) => { list.push(row); document.body.dataset[key] = JSON.stringify(list); };
         for (const t of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown'])
           addEventListener(t, e => said(L, 'l', [t, e.isTrusted ? 'trusted' : 'SYNTH', e.target.id || e.target.tagName, e.detail, e.key || '', e.code || '', e.keyCode || 0, e.shiftKey ? 1 : 0]), true);
+        // A safety net for the probe only: a regression that sends real input to the select opens no pop-up on the screen.
+        for (const t of ['mousedown', 'keydown']) addEventListener(t, e => { if (e.target.id === 'sel') e.preventDefault(); }, true);
         const list = document.getElementById('list'), combo = document.getElementById('combo');
         combo.addEventListener('click', () => { list.hidden = !list.hidden; combo.setAttribute('aria-expanded', String(!list.hidden)); });
         for (const li of list.children) li.addEventListener('click', () => { combo.textContent = li.textContent; list.hidden = true; combo.setAttribute('aria-expanded', 'false'); });
-        document.getElementById('slot').addEventListener('mouseup', e => said(D, 'd', 'dropped:' + e.isTrusted));
+        document.getElementById('slot').addEventListener('mouseup', e => { said(D, 'd', 'dropped:' + e.isTrusted); document.getElementById('slot').after(document.getElementById('card')); });
         document.getElementById('alert').addEventListener('click', () => { alert('Hi'); said(D, 'd', 'alert'); });
         document.getElementById('confirm').addEventListener('click', () => said(D, 'd', 'confirm:' + confirm('Sure?')));
         document.getElementById('prompt').addEventListener('click', () => said(D, 'd', 'prompt:' + prompt('Name?', 'def')));
@@ -1563,7 +1565,8 @@ mod probe {
                                     dragged["ok"] == json!(true) && dragged["synthetic"] == json!(false)
                                         && !logged(&log, "mousedown", "card").is_empty()
                                         && !logged(&log, "mousemove", "slot").is_empty() && logged(&log, "mousemove", "slot").iter().all(|e| e[1] == "trusted")
-                                        && dropped["got"] == json!(["dropped:true"]),
+                                        && dropped["got"] == json!(["dropped:true"])
+                                        && page_says!("document.getElementById('card').previousElementSibling.id")["got"] == json!("slot"),
                                 );
                                 // Keys move a slider and a caret as they would for a person.
                                 let (level, words) = (node("Level"), node("Words"));

@@ -590,6 +590,19 @@
       }
       return true;
     };
+    // A page that swaps what is under a checked point for a picker before the window's real click lands gets no
+    // pop-up: its default action is stopped for a moment, in the capture phase, for what opens one.
+    // ponytail: best effort (a page's own earlier capture listener can stop ours); the file chooser is denied in the window.
+    const guardPickers = () => {
+      const stop = (event) => {
+        const node = event.target;
+        // Only the real input's own events: a page's script that clicks its own file field goes on to the window's denial.
+        if (event.isTrusted && node && node.nodeType === 1 && !plainHit(node, null)) event.preventDefault();
+      };
+      const types = ["mousedown", "click", "keydown"];
+      for (const type of types) view.addEventListener(type, stop, true);
+      setTimeout(() => { for (const type of types) view.removeEventListener(type, stop, true); }, 2000);
+    };
     const dragsNatively = (node) => !!node.closest("[draggable='true'],a[href],img,svg image");
     const mouseKinds = ["pointerover", "pointerenter", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup"];
     const fire = (node, type, init) => node.dispatchEvent(type === "input" || type === "beforeinput"
@@ -680,7 +693,8 @@
         for (const type of mouseKinds.slice(3)) mouse(node, type, flags, at);
         mouse(node, "click", flags, at);
       };
-      const opened = el.getAttribute("aria-expanded") !== "true" && !optionsNow().length;
+      // A combobox that does not say it is open is opened by clicking it, whatever else is on the page.
+      const opened = el.getAttribute("aria-expanded") !== "true";
       if (opened) {
         for (const list of document.querySelectorAll("[role=listbox],[role=menu]")) if (shownNode(list)) baseline.add(list);
         press(el);
@@ -696,6 +710,8 @@
           key(el, "keydown", "Escape", {}); key(el, "keyup", "Escape", {});
           await pause(100);
           if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) { press(el); await pause(100); }
+          // A list that closes only on a click elsewhere: that too.
+          if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) { press(document.body); await pause(100); }
           // A list that stays open is said so: the page was changed and the agent must look.
           if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) {
             return reply({ ok: false, error: choice ? "disabled" : "no_option", mayHaveStarted: true, options: names, open: true });
@@ -724,7 +740,7 @@
         // new window (Meta) would open over the person's screen, so those stay the page's own events.
         const real = request.native && !right && !mods.includes("Control") && !mods.includes("Meta") &&
           plainHit(el, aimed.hit);
-        if (real) return reply({ ok: true, plan: { kind: "click", x: aimed.x, y: aimed.y, clicks, modifiers: mods }, before });
+        if (real) { guardPickers(); return reply({ ok: true, plan: { kind: "click", x: aimed.x, y: aimed.y, clicks, modifiers: mods }, before }); }
         const flags = modifiers(mods), at = { clientX: aimed.x, clientY: aimed.y };
         const pressed = (n) => {
           for (const type of n === 1 ? mouseKinds : mouseKinds.slice(3)) {
@@ -750,8 +766,11 @@
         if (disabled(el)) return refuse("disabled");
         const from = aim(el);
         if (from.error) return refuse(from.error, from);
+        // Scrolling to the destination can move the source: it must still be under the point it was measured at.
         const target = aim(to);
         if (target.error) return refuse(target.error, target);
+        const still = topAt(from.x, from.y);
+        if (!still || !inside(still, from.target)) return refuse("not_in_view");
         // Real input drags what a page follows with mouse moves; a link, an image or a draggable element would start
         // WebKit's own drag session, which has no place to be shown here, so those get the DOM's drag events.
         if (request.native && !dragsNatively(el) && plainHit(el, from.hit)) {
@@ -850,7 +869,8 @@
           if (node !== document.activeElement) node.focus({ preventScroll: true });
           // The key goes to whatever holds the focus: only when that is the element checked, and as plain.
           if (document.activeElement === node) {
-            return reply({ ok: true, plan: { kind: "press", key: name, modifiers: parts }, before });
+            guardPickers();
+          return reply({ ok: true, plan: { kind: "press", key: name, modifiers: parts }, before });
           }
         }
         let emulated;
