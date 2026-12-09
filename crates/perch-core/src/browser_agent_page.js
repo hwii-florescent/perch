@@ -8,7 +8,7 @@
 // exists. A new document starts a new world global, so refs start fresh with it; `doc` names the document, and a
 // ref from an earlier one answers `navigated`.
 //
-// The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network", doc?, within?,
+// The core appends `(<request JSON>)`: { verb: "snapshot" | "text" | "box" | "console" | "network" | "style", doc?, within?, ref?,
 // depth?, interactive?, element?, whole?, until? } (`until`: one look of a wait, `until_script`), { verb: "where" },
 // { verb: "act", action, ref?, said?, ... } (`action_script`), or
 // for the person's own Design mode picker (`browser_notes::picker_script`, never an agent's verb)
@@ -1142,6 +1142,26 @@
     const step = request.back ? -1 : 1;
     const next = at < 0 ? (request.back ? all.length - 1 : 0) : (at + step + all.length) % all.length;
     return reply({ ok: true, element: picked(all[next]) });
+  }
+  // An element's computed styles, for an agent's `style` (the fixed list the picker keeps). A secret field gives its
+  // layout only: no colour, font, border or shadow of a field that holds a password, and never a custom property.
+  const LAYOUT_STYLES = ["display", "position", "width", "height", "margin", "padding", "z-index", "gap",
+    "flex-direction", "justify-content", "align-items"];
+  if (request.verb === "style") {
+    const found = lookup(String(request.ref || ""));
+    if (found.error) return fail(found.error);
+    const el = elementOf(found.node);
+    if (!el) return fail("stale_ref");
+    const hidden = secret(el);
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    const styles = {};
+    for (const name of hidden ? LAYOUT_STYLES : NOTE_STYLES) styles[name] = style.getPropertyValue(name).slice(0, 200);
+    const out = { ok: true, tag: el.localName, role: roleOf(el) || "", secret: hidden, styles };
+    if (["input", "textarea", "select"].includes(el.localName)) {
+      out.input = { type: (el.getAttribute("type") || "").toLowerCase(),
+        autocomplete: (el.getAttribute("autocomplete") || "").toLowerCase() };
+    }
+    return reply(out);
   }
   if (request.verb === "details") {
     const found = lookup(String(request.element || ""));

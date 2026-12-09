@@ -81,6 +81,8 @@ struct Window {
     background: bool,
     /// It does what `rules::INPUT_CAPABILITY` names.
     input: bool,
+    /// It does what `rules::LOCAL_CAPABILITY` names.
+    local: bool,
 }
 
 struct Waiting {
@@ -161,6 +163,7 @@ struct Target {
     checks: bool,
     background: bool,
     input: bool,
+    local: bool,
     /// The agent's session the command is for: a window that saw it stopped runs nothing of it.
     session: Option<String>,
 }
@@ -180,6 +183,7 @@ impl Target {
             checks: window.checks,
             background: window.background,
             input: window.input,
+            local: window.local,
             session: None,
         }
     }
@@ -276,6 +280,7 @@ impl Registry {
                     checks: has(rules::CHECKS_CAPABILITY) || !has(rules::OWN_SCRIPTS_CAPABILITY),
                     background: has(rules::BACKGROUND_CAPABILITY),
                     input: has(rules::INPUT_CAPABILITY),
+                    local: has(rules::LOCAL_CAPABILITY),
                 },
             )
             .is_none();
@@ -1325,6 +1330,12 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
             asks_in(&target),
         )
         .await?;
+    }
+    if verb == Verb::Style && !target.local {
+        return Err(Refusal::new(
+            "window_too_old",
+            "the window showing this page is an older Perch that cannot read an element's styles: update Perch",
+        ));
     }
     let doc = ctx.registry.seen_doc(&identity.incarnation, &target.page);
     let script = rules::script_for(&request, doc.as_deref());
@@ -2537,6 +2548,14 @@ fn finish(
             Ok(value)
         }
         Verb::Console => reply.console(rules::capture::check_console(&answer)?, request),
+        Verb::Style => {
+            let style = rules::local::check_style(&answer)?;
+            Ok(reply.style(
+                &style,
+                request.reference.as_deref().unwrap_or_default(),
+                request.json,
+            ))
+        }
         Verb::Network => {
             let (requests, document) = rules::capture::check_network(&answer)?;
             reply.network(&requests, &document, request)

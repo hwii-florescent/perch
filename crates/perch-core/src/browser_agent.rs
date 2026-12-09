@@ -20,6 +20,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 pub mod capture;
+pub mod local;
 
 /// The capability of a core that answers `perch browser` and takes `browser.pages` and `browser.result`.
 pub const CAPABILITY: &str = "browser.agent.v1";
@@ -39,6 +40,10 @@ pub const BACKGROUND_CAPABILITY: &str = "browser.background.v1";
 /// The window runs what 10C added: a double or right click, modifiers, `drag`, several files in one upload, and
 /// `--dialog`. A window without it is never sent one (it would do something else: a single click, one file).
 pub const INPUT_CAPABILITY: &str = "browser.input.v1";
+/// The window runs what 10D added: `style`. A window without it is never sent one (its page script would answer
+/// `bad_request`). Frames, a popup of an agent's page as its own tab and a download's file name need no capability:
+/// an older window shows its frames as closed boxes and its popups as the person's, and gives only the count of downloads.
+pub const LOCAL_CAPABILITY: &str = "browser.local.v1";
 /// The isolated content world the page script runs in.
 pub const WORLD: &str = "perch-agent";
 /// The page script, called with one request object.
@@ -226,6 +231,8 @@ pub enum Verb {
     /// [`capture`], capability [`capture::CAPABILITY`].
     Console,
     Network,
+    /// An element's computed styles, from a fixed list ([`local`], capability [`LOCAL_CAPABILITY`]).
+    Style,
     Pdf,
     /// `wait --shown`: until the person shows the page. Any other wait reads the page ([`Condition`]) and asks as a
     /// read does.
@@ -256,13 +263,14 @@ pub enum Verb {
 }
 
 impl Verb {
-    pub const ALL: [Verb; 27] = [
+    pub const ALL: [Verb; 28] = [
         Verb::Tabs,
         Verb::Snapshot,
         Verb::Text,
         Verb::Shot,
         Verb::Console,
         Verb::Network,
+        Verb::Style,
         Verb::Pdf,
         Verb::Wait,
         Verb::Open,
@@ -294,6 +302,7 @@ impl Verb {
             Verb::Shot => "shot",
             Verb::Console => "console",
             Verb::Network => "network",
+            Verb::Style => "style",
             Verb::Pdf => "pdf",
             Verb::Wait => "wait",
             Verb::Open => "open",
@@ -331,6 +340,7 @@ impl Verb {
             Verb::Shot => "took a picture of the page",
             Verb::Console => "read the page's console",
             Verb::Network => "read the page's requests",
+            Verb::Style => "read an element's styles",
             Verb::Pdf => "saved the page as a PDF",
             Verb::Wait => "waited for the page",
             Verb::Open => "opened a page",
@@ -365,6 +375,7 @@ impl Verb {
             | Verb::Shot
             | Verb::Console
             | Verb::Network
+            | Verb::Style
             | Verb::Pdf => Some(Class::Observe),
             Verb::Upload => Some(Class::Upload),
             _ => Some(Class::Act),
@@ -784,6 +795,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         _ if verb.acts() && matches!(name, "expect" | "timeout") => true,
         Verb::Tabs | Verb::Pdf | Verb::Close => false,
         Verb::Network => name == "failed",
+        Verb::Style => name == "ref",
         Verb::Console => matches!(name, "errors" | "find"),
         Verb::Snapshot => matches!(
             name,
@@ -927,7 +939,8 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     }
     let needs_ref = matches!(
         verb,
-        Verb::Click
+        Verb::Style
+            | Verb::Click
             | Verb::Drag
             | Verb::Hover
             | Verb::Focus
@@ -1494,6 +1507,7 @@ pub fn script_for(request: &Request, doc: Option<&str>) -> Option<String> {
         Verb::Shot => json!({ "verb": "box", "element": request.element }),
         Verb::Console => json!({ "verb": "console" }),
         Verb::Network => json!({ "verb": "network" }),
+        Verb::Style => json!({ "verb": "style", "ref": request.reference }),
         // What a PDF of the whole page would show of other sites' frames and typed secret fields.
         Verb::Pdf => json!({ "verb": "box", "whole": true }),
         // Actions run [`action_script`]; navigation runs the window's own calls.

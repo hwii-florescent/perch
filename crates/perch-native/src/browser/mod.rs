@@ -205,7 +205,7 @@ fn own_script(verb: &str, call: &Value, url: &str, native: bool) -> Result<Strin
         .to_string();
     let said = said.as_str();
     let fits = match verb {
-        "where" | "snapshot" | "text" | "console" | "network" => said == verb,
+        "where" | "snapshot" | "text" | "console" | "network" | "style" => said == verb,
         "shot" | "pdf" => said == "box",
         _ => {
             Verb::parse(verb).is_some_and(|v| v.acts() && v != Verb::Open)
@@ -980,7 +980,7 @@ impl Browsers {
     ) -> Result<(), &'static str> {
         let reads = matches!(
             verb,
-            "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where"
+            "snapshot" | "text" | "shot" | "console" | "network" | "pdf" | "where" | "style"
         );
         let url = self.url(key);
         if !reads {

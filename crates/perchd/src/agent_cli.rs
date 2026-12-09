@@ -2086,16 +2086,16 @@ fn memory(args: &[String]) -> Result<(), String> {
 
 /// A `perch browser` command line as the core's request body, and the file a picture should be copied to.
 fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
-    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes|wait|open|close|goto|back|forward|reload|click|drag|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport [--page <id>] [--json] (perch guide browser)";
+    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|style|pdf|notes|wait|open|close|goto|back|forward|reload|click|drag|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport [--page <id>] [--json] (perch guide browser)";
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words.is_empty() {
         return Err(USAGE.into());
     }
     let verb = words.remove(0);
-    const VERBS: [&str; 28] = [
-        "tabs", "snapshot", "text", "shot", "console", "network", "pdf", "notes", "wait", "open",
-        "close", "goto", "back", "forward", "reload", "click", "drag", "fill", "type", "press",
-        "select", "check", "uncheck", "hover", "scroll", "focus", "upload", "viewport",
+    const VERBS: [&str; 29] = [
+        "tabs", "snapshot", "text", "shot", "console", "network", "style", "pdf", "notes", "wait",
+        "open", "close", "goto", "back", "forward", "reload", "click", "drag", "fill", "type",
+        "press", "select", "check", "uncheck", "hover", "scroll", "focus", "upload", "viewport",
     ];
     if !VERBS.contains(&verb) {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
@@ -2198,6 +2198,7 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                 verb,
                 "open"
                     | "goto"
+                    | "style"
                     | "click"
                     | "drag"
                     | "hover"
@@ -2217,7 +2218,7 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
         ("open" | "goto", [url]) => body["url"] = json!(url),
         ("close", [page]) if body["page"].is_null() => body["page"] = json!(page),
         ("viewport", [size]) => body["size"] = json!(size),
-        ("click" | "hover" | "focus" | "check" | "uncheck" | "scroll", [element]) => {
+        ("click" | "hover" | "focus" | "check" | "uncheck" | "scroll" | "style", [element]) => {
             body["ref"] = json!(element)
         }
         ("drag", [from, to]) => {
