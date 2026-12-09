@@ -183,18 +183,31 @@ pub fn decide(question: Question, grants: &BTreeSet<Grant>, who: Who) -> Decisio
         ));
     }
     if question.class == Class::Upload {
-        let file = question.file.unwrap_or("a file");
+        // Several files come as one name a line; each is named on the card, and the one answer covers the upload.
+        let names: Vec<&str> = question.file.unwrap_or("a file").lines().collect();
+        let quoted = names
+            .iter()
+            .map(|n| format!("\"{n}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let many = names.len() > 1;
         return Decision::Ask(Card {
             target: ConsentTarget {
                 kind: "upload".into(),
                 origin: Some(origin.clone()),
-                file: Some(file.to_string()),
+                file: Some(names.join(", ")),
             },
-            title: format!("Let {agent} upload \"{file}\" to {origin}?"),
+            title: if many {
+                format!("Let {agent} upload {} files to {origin}?", names.len())
+            } else {
+                format!("Let {agent} upload {quoted} to {origin}?")
+            },
             detail: format!(
-                "{agent} in {workspace} wants to put this file from the workspace into a page of {origin}. Perch asks for every upload."
+                "{agent} in {workspace} wants to put {} from the workspace into a page of {origin}{}. Perch asks for every upload.",
+                if many { "these files" } else { "this file" },
+                if many { format!(": {quoted}") } else { String::new() }
             ),
-            allow: "Upload this file".into(),
+            allow: if many { "Upload these files" } else { "Upload this file" }.into(),
             grant: None,
         });
     }
@@ -1502,6 +1515,35 @@ mod tests {
         assert!(table.enter(&identity("s5", "i5"), demo("p2"), 3).is_empty());
         assert!(table.enter(&identity("s6", "i6"), None, 3).is_empty());
         assert!(table.grants("i5").is_empty() && table.grants("i6").is_empty());
+    }
+
+    #[test]
+    fn an_upload_of_several_files_names_each_on_its_one_card() {
+        let target = Target::page("http://localhost:3000/").unwrap();
+        let ask = |file: &str| {
+            let question = Question {
+                class: Class::Upload,
+                target: &target,
+                field: Field::Plain,
+                file: Some(file),
+            };
+            let Decision::Ask(card) = decide(question, &BTreeSet::new(), WHO) else {
+                panic!("an upload asks");
+            };
+            card
+        };
+        let one = ask("a.txt");
+        assert!(one.title.contains("\"a.txt\"") && one.grant.is_none());
+        let many = ask("a.txt\nb.txt\nc.txt");
+        assert!(many.title.contains("3 files"), "{}", many.title);
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            assert!(
+                many.detail.contains(&format!("\"{name}\"")),
+                "{}",
+                many.detail
+            );
+        }
+        assert!(many.grant.is_none(), "an upload grants nothing");
     }
 
     #[test]

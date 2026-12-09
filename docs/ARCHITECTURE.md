@@ -1160,7 +1160,7 @@ only when the person turns on Settings > General > Browser (`browserWebInspector
 
 **Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
 viewers, answers and the sweep, `server/browser_agent.rs` actions; `perch browser open|goto|back|forward|reload|
-click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport|wait`; capability `agent.consent.v1`, shared
+click|drag|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport|wait`; capability `agent.consent.v1`, shared
 with computer use; [DECISIONS](DECISIONS.md) 2026-11-30). Every verb but `tabs` and `wait --shown` needs a grant held by the
 agent's run (one incarnation): every loopback page of the Workspace, or one origin; `upload` needs that grant and asks
 every time too, naming the file and the origin, and the file goes only to that origin. Without a grant the core holds
@@ -1199,8 +1199,25 @@ does nothing and answers `stale_ref` with what it reads now and the one element 
 says `browser.checks.v1` is sent an action on a ref or a wait that reads the page (`window_too_old`). A failure the window reports
 after it was handed the script says `sent: unknown`. The window refuses an action within 2 s of the person's own input to that page
 (`person_is_using_page`) and the core retries for up to 5 s. Actions, navigations included, run in `perch-agent`, which
-checks the address and origin in the same step; actions use the DOM's own events and say `synthetic: true` (a page that
-checks `isTrusted` may ignore them). Nothing calls `focus()`, since WebKit then hands the page the window's keyboard
+checks the address and origin in the same step. A window that says `browser.input.v1` (`browser/input.rs`) sends a plain click, a
+double or modifier (Shift, Alt) click, a drag between two refs and a key as the `NSEvent`s of a person's hand to the page's
+own `WKWebView` (never to the window or the app): the page script plans them in the page's CSS pixels (`plan`), the
+window checks and sends them, and the answer says `synthetic: false`. That works in a window never shown, and the pointer
+and the person's keyboard never move (`tests/browser_webkit.rs`); a page view parked outside the window needs WebKit's
+first-responder switch on, which it has, and a shown page has it on after an action until the person's own mouse or key input goes to that page (a field the page focuses later never takes the keyboard). A double click sends its second click only after the page was asked again, once it had handled the first, whether the same plain element is still under the point; else `moved` and nothing more is sent.
+A file chooser or a camera/microphone prompt that an agent's click raises is denied on every page, unless the person used the page just before. Everything that would open native UI over the person's screen is never sent that
+way but as the DOM's own events with `synthetic: true` (a page that checks `isTrusted` may ignore them): a right click or
+Control- or Meta-click (a context menu or new window), hover, an HTML5 drag-and-drop (it starts WebKit's drag session), a
+click or key at a `select`, a colour/date/time field, a field with a `datalist`, a file field or a link that opens elsewhere,
+and keys with Control or Meta (the pasteboard and shortcuts). The page script refuses a click on an element another one
+covers (`covered`, naming what covers it, in the envelope; nothing is sent). `select` on a custom list opens it, finds the option
+by its text and chooses it, or answers `no_option` with the options and the list closed again, or says it is still open (the window awaits the script's promise
+with `callAsyncJavaScript`). `upload` takes up to 10 files (10 MiB together): the card names every file, one answer covers that
+upload, and the page gets them as one `FileList`. A dialog (`alert`, `confirm`, `prompt`) is answered by the window's UI delegate
+(`unseen.rs`) as the action's `--dialog` says (dismissed by default) only while that action settles (its settle window, 1.5 s) and while the
+person has not used the page since; a later dialog is dismissed, never another action's answer, and is listed in the effects of the next action ("after an earlier action had settled"); the window counts them and the core reports the new ones in the effects, the page's text clipped and
+redacted inside the envelope. A dialog the person's own input raises goes where it went before. Only a window with
+`browser.input.v1` is sent what needs it (`window_too_old`), and the CLI asks the core (`tabs --json` says `input`) before sending a click flag, drag, dialog answer or several files, so an older core is refused, never turned into a plain click; a plain click, a key and one file need nothing new. Nothing calls `focus()`, since WebKit then hands the page the window's keyboard
 (measured): `focus` and Tab move an agent focus kept in `perch-agent` with the events a real move fires, and `type` and
 `press` without a ref go to it; on a page that is not local, a secret field the agent's focus is on hears no key but
 Tab (`secret_field`). If a page's own script focuses something, at once or later, WebKit gives it the keyboard;

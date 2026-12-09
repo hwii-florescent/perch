@@ -179,6 +179,8 @@ mod probe {
                     }
                     let (status, body) = if path.starts_with("/form") {
                         ("200 OK", FORM.replace("PORT", &port.to_string()))
+                    } else if path.starts_with("/input") {
+                        ("200 OK", INPUT.to_string())
                     } else if path.starts_with("/act") {
                         ("200 OK", ACT.to_string())
                     } else if path.starts_with("/unseen") {
@@ -210,6 +212,45 @@ mod probe {
         });
         port
     }
+
+    /// Phase 10C's page: what an agent's action does with real input, and every event it heard (isTrusted among them).
+    const INPUT: &str = r#"<title>Input</title><body style='margin:0;font:14px sans-serif'>
+        <button id=plain style='position:absolute;left:20px;top:10px;width:100px;height:30px'>Plain</button>
+        <button id=blocked style='position:absolute;left:20px;top:50px;width:100px;height:30px'>Blocked</button>
+        <div id=veil style='position:absolute;left:0;top:40px;width:160px;height:50px;z-index:5;background:#ccc'>Cookie banner</div>
+        <button id=dbl style='position:absolute;left:20px;top:100px;width:100px;height:30px'>Twice</button>
+        <button id=swap style='position:absolute;left:140px;top:100px;width:100px;height:30px' onclick="this.replaceWith(Object.assign(document.createElement('select'), { id: 'swapsel', innerHTML: '<option>A</option>', style: 'position:absolute;left:140px;top:100px;width:100px;height:30px' }))">Swap</button>
+        <div id=card role=button tabindex=0 style='position:absolute;left:20px;top:150px;width:100px;height:30px;background:#9cf'>Card</div>
+        <div id=slot role=button tabindex=0 style='position:absolute;left:200px;top:150px;width:100px;height:30px;background:#9fc'>Slot</div>
+        <input id=range type=range min=0 max=10 value=5 aria-label=Level style='position:absolute;left:20px;top:200px;width:200px'>
+        <input id=txt value=hello aria-label=Words style='position:absolute;left:20px;top:230px;width:200px'>
+        <div id=combo role=combobox aria-label=Colour aria-expanded=false tabindex=0 style='position:absolute;left:20px;top:270px;width:120px;height:30px;background:#eee'>Pick</div>
+        <ul id=list role=listbox hidden style='position:absolute;left:20px;top:300px;margin:0;padding:0;list-style:none;width:120px;background:#fff'>
+          <li role=option style='height:24px'>Red</li><li role=option style='height:24px'>Blue</li><li role=option style='height:24px'>Green</li></ul>
+        <input id=f type=file multiple aria-label=Files style='position:absolute;left:300px;top:10px;width:200px'>
+        <select id=sel aria-label=Size style='position:absolute;left:300px;top:170px'><option>S</option><option>M</option></select>
+        <button id=attach style='position:absolute;left:420px;top:50px' onclick="document.getElementById('hidden').click()">Attach</button><input id=hidden type=file hidden onclick="event.preventDefault(); document.body.dataset.attempt = '1'">
+        <button id=alert style='position:absolute;left:300px;top:50px'>Alert</button>
+        <button id=confirm style='position:absolute;left:300px;top:90px'>Confirm</button>
+        <button id=prompt style='position:absolute;left:300px;top:130px'>Prompt</button>
+        <button id=tardy style='position:absolute;left:420px;top:90px'>Tardy</button>
+        <script>
+        // The agent's script lives in its own world and sees the page's DOM, not its variables: the log is in the DOM.
+        const L = [], D = [];
+        const said = (list, key, row) => { list.push(row); document.body.dataset[key] = JSON.stringify(list); };
+        for (const t of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown'])
+          addEventListener(t, e => said(L, 'l', [t, e.isTrusted ? 'trusted' : 'SYNTH', e.target.id || e.target.tagName, e.detail, e.key || '', e.code || '', e.keyCode || 0, e.shiftKey ? 1 : 0]), true);
+        // A safety net for the probe only: a regression that sends real input to the select opens no pop-up on the screen.
+        for (const t of ['mousedown', 'keydown']) addEventListener(t, e => { if (e.target.id === 'sel' || e.target.id === 'swapsel') e.preventDefault(); }, true);
+        const list = document.getElementById('list'), combo = document.getElementById('combo');
+        combo.addEventListener('click', () => { list.hidden = !list.hidden; combo.setAttribute('aria-expanded', String(!list.hidden)); });
+        for (const li of list.children) li.addEventListener('click', () => { combo.textContent = li.textContent; list.hidden = true; combo.setAttribute('aria-expanded', 'false'); });
+        document.getElementById('slot').addEventListener('mouseup', e => { said(D, 'd', 'dropped:' + e.isTrusted); document.getElementById('slot').after(document.getElementById('card')); });
+        document.getElementById('alert').addEventListener('click', () => { alert('Hi'); said(D, 'd', 'alert'); });
+        document.getElementById('confirm').addEventListener('click', () => said(D, 'd', 'confirm:' + confirm('Sure?')));
+        document.getElementById('tardy').addEventListener('click', () => setTimeout(() => said(D, 'd', 'tardy:' + confirm('Too late?')), 2500));
+        document.getElementById('prompt').addEventListener('click', () => said(D, 'd', 'prompt:' + prompt('Name?', 'def')));
+        </script>"#;
 
     /// A form an agent fills in and sends.
     const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>\
@@ -293,6 +334,26 @@ mod probe {
         Err("no answer".into())
     }
 
+    /// The script for an agent's action, as the core builds it (`native`: as the window adds when its view sends real input).
+    fn act_script(
+        request: &perch_core::browser_agent::Request,
+        seen: Option<(&str, &perch_core::browser_agent::Said)>,
+        origin: &str,
+        expect_href: Option<&str>,
+        secret_ok: bool,
+        files: Option<serde_json::Value>,
+    ) -> Option<String> {
+        perch_core::browser_agent::action_script(
+            request,
+            seen,
+            None,
+            origin,
+            expect_href,
+            secret_ok,
+            files,
+        )
+    }
+
     fn check(what: &str, ok: bool) {
         if !ok {
             eprintln!("browser_webkit: FAILED: {what}");
@@ -351,6 +412,23 @@ mod probe {
                     method.set_implementation(imp);
                 }
             }
+        }
+    }
+
+    /// The classes of every window the application has: a menu, popover or panel an action opened is one more.
+    fn app_windows() -> Vec<String> {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let windows: *mut AnyObject = msg_send![app, windows];
+            let count: usize = msg_send![windows, count];
+            let mut classes: Vec<String> = (0..count)
+                .map(|at| {
+                    let window: *mut AnyObject = msg_send![windows, objectAtIndex: at];
+                    (*window).class().name().to_string_lossy().into_owned()
+                })
+                .collect();
+            classes.sort();
+            classes
         }
     }
 
@@ -939,7 +1017,7 @@ mod probe {
                         let acting = |body: serde_json::Value| {
                             let said = said(&body["ref"]);
                             let seen = said.as_ref().map(|said| (doc.as_str(), said));
-                            rules::action_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, true, None)
+                            act_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, true, None)
                         };
                         // What the core sends a window that runs only the script it ships: the call, never code.
                         let none = |script: Option<String>| json!({ "call": rules::call_of(&script.unwrap()).unwrap() });
@@ -1026,7 +1104,7 @@ mod probe {
                         let (remove, said_remove) = named("Remove");
                         let click = |reference: &str, said: &rules::Said| {
                             let request = rules::parse_request(&json!({ "verb": "click", "ref": reference })).unwrap();
-                            rules::action_script(&request, Some((doc.as_str(), said)), &origin, None, true, None).unwrap()
+                            act_script(&request, Some((doc.as_str(), said)), &origin, None, true, None).unwrap()
                         };
                         let (words, said_words) = named("Show more");
                         run!("document.getElementById('words').addEventListener('click', () => window.__clicks.push('words'), { once: true })");
@@ -1140,7 +1218,7 @@ mod probe {
                         let remote = |body: serde_json::Value| {
                             let said = said(&body["ref"]);
                             let seen = said.as_ref().map(|said| (doc.as_str(), said));
-                            rules::action_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, false, None)
+                            act_script(&rules::parse_request(&body).unwrap(), seen, &origin, None, false, None)
                         };
                         pages
                             .borrow_mut()
@@ -1199,7 +1277,7 @@ mod probe {
                         // A navigation runs in the page, checking where it is in the same step.
                         let now = pages.borrow().meta(&key).url;
                         let nav = |verb: &str, expect: &str| {
-                            rules::action_script(&rules::parse_request(&json!({ "verb": verb })).unwrap(), None, &origin, Some(expect), true, None)
+                            act_script(&rules::parse_request(&json!({ "verb": verb })).unwrap(), None, &origin, Some(expect), true, None)
                         };
                         pages
                             .borrow_mut()
@@ -1340,7 +1418,7 @@ mod probe {
                                 let node = seen["nodes"].as_array().into_iter().flatten().find(|n| n["name"] == name).expect("a button");
                                 let said = rules::Said { role: node["role"].as_str().unwrap().into(), name: name.into() };
                                 let body = json!({ "verb": "click", "ref": node["ref"] });
-                                let click = rules::action_script(&rules::parse_request(&body).unwrap(), Some((&doc, &said)), &origin, None, true, None);
+                                let click = act_script(&rules::parse_request(&body).unwrap(), Some((&doc, &said)), &origin, None, true, None);
                                 let call = json!({ "call": rules::call_of(&click.unwrap()).unwrap() });
                                 pages.borrow_mut().agent_command(&unseen, name, "click", &call).unwrap();
                                 let clicked = answer(&mut rx, &pages, &exec, name).await;
@@ -1379,6 +1457,247 @@ mod probe {
                             );
                             check("unseen pages never move the window's first responder", RESPONDERS.load(Ordering::Relaxed) == 0 && responder(cx) == before);
                             check("nor bring Perch forward", ACTIVATIONS.load(Ordering::Relaxed) == 0);
+                            let windows_before = app_windows();
+                            // Phase 10C: an agent's actions go in as real input (trusted events), as the window runs them.
+                            {
+                                let page = form.replace("/form", "/input");
+                                let inp = of("0a1e");
+                                pages.borrow_mut().ensure(&inp, &page);
+                                check("an agent's input page is live", pages.borrow_mut().background(&inp));
+                                let loaded = titled!(&inp, "Input");
+                                check("the input page loads", loaded);
+                                let origin = rules::origin(&page).unwrap();
+                                let mut asked = 0;
+                                macro_rules! inp_ask {
+                                    ($verb:expr, $script:expr) => {{
+                                        asked += 1;
+                                        let id = format!("i{asked}");
+                                        pages.borrow_mut().command(&inp, &id, $verb, Some(AsRef::<str>::as_ref(&$script))).unwrap();
+                                        answer(&mut rx, &pages, &exec, &id).await.expect("answered")
+                                    }};
+                                }
+                                let seen = inp_ask!("snapshot", script(json!({ "verb": "snapshot", "interactive": true }), None).unwrap());
+                                let doc = seen["doc"].as_str().unwrap_or_default().to_string();
+                                let node = |name: &str| {
+                                    seen["nodes"].as_array().into_iter().flatten()
+                                        .find(|n| n["name"].as_str().is_some_and(|n| n.contains(name)))
+                                        .cloned()
+                                        .unwrap_or_else(|| panic!("{name} in the snapshot"))
+                                };
+                                let said = |n: &serde_json::Value| rules::Said {
+                                    role: n["role"].as_str().unwrap_or_default().into(),
+                                    name: n["name"].as_str().unwrap_or_default().into(),
+                                };
+                                // The call the core sends for a request: refs with the document and reading the snapshot showed.
+                                let call_for = |body: serde_json::Value, from: Option<&serde_json::Value>, to: Option<&serde_json::Value>, files: Option<serde_json::Value>| {
+                                    let request = rules::parse_request(&body).unwrap();
+                                    let (from, to) = (from.map(said), to.map(said));
+                                    let seen = from.as_ref().map(|said| (doc.as_str(), said));
+                                    let script = rules::action_script(&request, seen, to.as_ref(), &origin, None, true, files).unwrap();
+                                    rules::call_of(&script).unwrap()
+                                };
+                                let mut acted = 0;
+                                macro_rules! act {
+                                    ($verb:expr, $call:expr) => {{
+                                        acted += 1;
+                                        let id = format!("n{acted}");
+                                        pages.borrow_mut().agent_command(&inp, &id, $verb, &json!({ "call": $call })).unwrap();
+                                        let said = answer(&mut rx, &pages, &exec, &id).await.expect("the action is answered");
+                                        // The page's own handlers run a moment after the window sent its events.
+                                        pause(300).await;
+                                        said
+                                    }};
+                                }
+                                macro_rules! page_says {
+                                    ($js:expr) => {
+                                        inp_ask!("text", format!("(() => {{ return JSON.stringify({{ ok: true, got: ({}) }}); }})()", $js))
+                                    };
+                                }
+                                let logged = |log: &serde_json::Value, kind: &str, id: &str| {
+                                    log["got"].as_array().into_iter().flatten()
+                                        .filter(|e| e[0] == kind && e[2] == id)
+                                        .cloned()
+                                        .collect::<Vec<_>>()
+                                };
+
+                                // A plain click arrives as the page's own: trusted, and the answer says it is not synthetic.
+                                let plain = node("Plain");
+                                let clicked = act!("click", call_for(json!({ "verb": "click", "ref": plain["ref"] }), Some(&plain), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a click is trusted input, and the answer says it is not synthetic",
+                                    clicked["ok"] == json!(true) && clicked["synthetic"] == json!(false)
+                                        && logged(&log, "click", "plain").iter().all(|e| e[1] == "trusted")
+                                        && !logged(&log, "click", "plain").is_empty(),
+                                );
+                                // A double click: two clicks and a dblclick.
+                                let twice = node("Twice");
+                                act!("click", call_for(json!({ "verb": "click", "ref": twice["ref"], "clicks": 2 }), Some(&twice), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a double click is a dblclick of trusted input with a click count of 2",
+                                    logged(&log, "dblclick", "dbl").len() == 1
+                                        && logged(&log, "click", "dbl").iter().any(|e| e[3] == json!(2))
+                                        && logged(&log, "dblclick", "dbl").iter().all(|e| e[1] == "trusted"),
+                                );
+                                // A button that turns into a pick list under the pointer after the first click: no second click.
+                                let swap = node("Swap");
+                                let swapped = act!("click", call_for(json!({ "verb": "click", "ref": swap["ref"], "clicks": 2 }), Some(&swap), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                println!("browser_webkit: swapped {swapped} log {:?}", log["got"]);
+                                check(
+                                    "a double click whose element was swapped after the first click sends no second one",
+                                    swapped["ok"] == json!(false)
+                                        && !logged(&log, "click", "swap").is_empty()
+                                        && logged(&log, "mousedown", "swapsel").is_empty()
+                                        && logged(&log, "click", "swapsel").is_empty(),
+                                );
+                                // A button under a banner is not clicked: the answer is refused as covered.
+                                let blocked = node("Blocked");
+                                let refused = act!("click", call_for(json!({ "verb": "click", "ref": blocked["ref"] }), Some(&blocked), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a covered button is refused as covered and not clicked",
+                                    refused["ok"] == json!(false) && refused["error"] == json!("covered")
+                                        && logged(&log, "click", "blocked").is_empty() && logged(&log, "mousedown", "blocked").is_empty(),
+                                );
+                                // A right click is the DOM's own (a contextmenu event), never a native one: no menu opens.
+                                let right = act!("click", call_for(json!({ "verb": "click", "ref": plain["ref"], "button": "right" }), Some(&plain), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a right click is the page's own event, said so, and opens no menu",
+                                    right["ok"] == json!(true) && right["synthetic"] == json!(true)
+                                        && logged(&log, "contextmenu", "plain").len() == 1
+                                        && logged(&log, "contextmenu", "plain").iter().all(|e| e[1] == "SYNTH"),
+                                );
+                                // Drag: from one ref to another, with pressed and moving trusted mouse events.
+                                let (card, slot) = (node("Card"), node("Slot"));
+                                let dragged = act!("drag", call_for(json!({ "verb": "drag", "ref": card["ref"], "to": slot["ref"] }), Some(&card), Some(&slot), None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                let dropped = page_says!("JSON.parse(document.body.dataset.d || '[]')");
+                                check(
+                                    "a drag presses on one element and releases on the other as trusted input",
+                                    dragged["ok"] == json!(true) && dragged["synthetic"] == json!(false)
+                                        && !logged(&log, "mousedown", "card").is_empty()
+                                        && !logged(&log, "mousemove", "slot").is_empty() && logged(&log, "mousemove", "slot").iter().all(|e| e[1] == "trusted")
+                                        && dropped["got"] == json!(["dropped:true"])
+                                        && page_says!("document.getElementById('card').previousElementSibling.id")["got"] == json!("slot"),
+                                );
+                                // Keys move a slider and a caret as they would for a person.
+                                let (level, words) = (node("Level"), node("Words"));
+                                act!("press", call_for(json!({ "verb": "press", "key": "ArrowRight", "ref": level["ref"] }), Some(&level), None, None));
+                                let moved = page_says!("document.getElementById('range').value");
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                // On a Mac Home and End scroll a text field's page, but they set a slider's ends; arrows move a caret.
+                                act!("press", call_for(json!({ "verb": "press", "key": "End", "ref": level["ref"] }), Some(&level), None, None));
+                                let top = page_says!("document.getElementById('range').value");
+                                act!("press", call_for(json!({ "verb": "press", "key": "Home", "ref": level["ref"] }), Some(&level), None, None));
+                                let bottom = page_says!("document.getElementById('range').value");
+                                act!("press", call_for(json!({ "verb": "press", "key": "ArrowRight", "ref": words["ref"] }), Some(&words), None, None));
+                                act!("press", call_for(json!({ "verb": "press", "key": "ArrowRight", "ref": words["ref"] }), Some(&words), None, None));
+                                let right = page_says!("document.getElementById('txt').selectionStart");
+                                act!("press", call_for(json!({ "verb": "press", "key": "ArrowLeft", "ref": words["ref"] }), Some(&words), None, None));
+                                let left = page_says!("document.getElementById('txt').selectionStart");
+                                let log2 = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "an arrow key moves a slider and a caret, Home and End a slider's ends",
+                                    moved["got"] == json!("6") && top["got"] == json!("10") && bottom["got"] == json!("0")
+                                        && right["got"].as_i64().is_some_and(|at| at > 0) && left["got"].as_i64() == right["got"].as_i64().map(|at| at - 1),
+                                );
+                                check(
+                                    "a key carries its key, code and keyCode, trusted",
+                                    logged(&log, "keydown", "range").iter().any(|e| e[1] == "trusted" && e[4] == "ArrowRight" && e[5] == "ArrowRight" && e[6] == json!(39))
+                                        && logged(&log2, "keydown", "range").iter().any(|e| e[4] == "Home" && e[5] == "Home" && e[6] == json!(36)),
+                                );
+                                // What would open a menu or a picker over the screen stays the DOM's own, and says so.
+                                let size = node("Size");
+                                let on_select = act!("click", call_for(json!({ "verb": "click", "ref": size["ref"] }), Some(&size), None, None));
+                                let key_on_select = act!("press", call_for(json!({ "verb": "press", "key": "ArrowDown", "ref": size["ref"] }), Some(&size), None, None));
+                                let with_control = act!("press", call_for(json!({ "verb": "press", "key": "Control+a", "ref": words["ref"] }), Some(&words), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                check(
+                                    "a click or key at a select, or a key with Control, is the page's own event: no pop-up, no shortcut",
+                                    [&on_select, &key_on_select, &with_control].iter().all(|said| said["ok"] == json!(true) && said["synthetic"] == json!(true))
+                                        && logged(&log, "mousedown", "sel").iter().all(|e| e[1] == "SYNTH")
+                                        && logged(&log, "keydown", "sel").iter().all(|e| e[1] == "SYNTH"),
+                                );
+                                // A list the page draws: its option is found by its text and chosen; one that is not there leaves nothing open.
+                                let combo = node("Colour");
+                                let chose = act!("select", call_for(json!({ "verb": "select", "ref": combo["ref"], "values": ["Blue"] }), Some(&combo), None, None));
+                                let shown = page_says!("document.getElementById('combo').textContent + '/' + document.getElementById('list').hidden");
+                                check(
+                                    "a custom list is opened, the option chosen by its text, and the list closed",
+                                    chose["ok"] == json!(true) && shown["got"] == json!("Blue/true"),
+                                );
+                                let none = act!("select", call_for(json!({ "verb": "select", "ref": combo["ref"], "values": ["Mauve"] }), Some(&combo), None, None));
+                                let shown = page_says!("document.getElementById('list').hidden");
+                                check(
+                                    "an option that is not there is refused and leaves the list closed",
+                                    none["ok"] == json!(false) && none["error"] == json!("no_option") && shown["got"] == json!(true),
+                                );
+                                // Two files at once.
+                                let choose = node("Files");
+                                let files = json!([
+                                    { "name": "a.txt", "type": "text/plain", "data": "QQ==" },
+                                    { "name": "b.txt", "type": "text/plain", "data": "Qg==" },
+                                ]);
+                                let sent = act!("upload", call_for(json!({ "verb": "upload", "element": choose["ref"], "files": ["a.txt", "b.txt"] }), Some(&choose), None, Some(files)));
+                                let named = page_says!("[...document.getElementById('f').files].map(f => f.name).join(',')");
+                                check(
+                                    "two files are given to one upload",
+                                    sent["ok"] == json!(true) && named["got"] == json!("a.txt,b.txt"),
+                                );
+                                // A button that opens a file chooser from its click gets none: nothing opens, the page hears nothing.
+                                let attach = node("Attach");
+                                let attached = act!("click", call_for(json!({ "verb": "click", "ref": attach["ref"] }), Some(&attach), None, None));
+                                let chosen = page_says!("document.getElementById('hidden').files.length");
+                                let attempt = page_says!("document.body.dataset.attempt || ''");
+                                check(
+                                    "a click that asks the page for a file chooser opens none",
+                                    attached["ok"] == json!(true) && chosen["got"] == json!(0) && attempt["got"] == json!("1"),
+                                );
+                                // A dialog an agent's action raises is answered as chosen (dismissed by default) and counted.
+                                let (alert, confirm, prompt) = (node("Alert"), node("Confirm"), node("Prompt"));
+                                act!("click", call_for(json!({ "verb": "click", "ref": alert["ref"] }), Some(&alert), None, None));
+                                act!("click", call_for(json!({ "verb": "click", "ref": confirm["ref"] }), Some(&confirm), None, None));
+                                act!("click", call_for(json!({ "verb": "click", "ref": confirm["ref"], "dialog": "accept" }), Some(&confirm), None, None));
+                                act!("click", call_for(json!({ "verb": "click", "ref": prompt["ref"], "dialog": "Bo" }), Some(&prompt), None, None));
+                                act!("click", call_for(json!({ "verb": "click", "ref": prompt["ref"] }), Some(&prompt), None, None));
+                                let said = page_says!("JSON.parse(document.body.dataset.d || '[]')");
+                                let counted = inp_ask!("text", "JSON.stringify({ ok: true })");
+                                let notes: Vec<String> = counted["dialogNotes"].as_array().into_iter().flatten()
+                                    .map(|n| format!("{}:{}", n["kind"].as_str().unwrap_or_default(), n["answer"].as_str().unwrap_or_default()))
+                                    .collect();
+                                println!("browser_webkit: dialogs {:?} notes {notes:?}", said["got"]);
+                                check(
+                                    "alert, confirm and prompt are answered as the agent chose, dismissed by default",
+                                    said["got"] == json!(["dropped:true", "alert", "confirm:false", "confirm:true", "prompt:Bo", "prompt:null"])
+                                        && notes == ["alert:dismissed", "confirm:dismissed", "confirm:accepted", "prompt:Bo", "prompt:dismissed"]
+                                        && counted["dialogs"] == json!(5),
+                                );
+                                // A dialog that comes after its action settled is dismissed, never answered as that action chose, and
+                                // the agent is told with the next read of where the page is.
+                                let tardy = node("Tardy");
+                                act!("click", call_for(json!({ "verb": "click", "ref": tardy["ref"], "dialog": "accept" }), Some(&tardy), None, None));
+                                pause(3500).await;
+                                let said = page_says!("JSON.parse(document.body.dataset.d || '[]').filter(x => x.startsWith('tardy'))");
+                                let place = inp_ask!("where", perch_core::browser_agent::where_script());
+                                let again = inp_ask!("where", perch_core::browser_agent::where_script());
+                                println!("browser_webkit: tardy {:?} late {:?}", said["got"], place["lateDialogs"]);
+                                check(
+                                    "a dialog after its action settled is dismissed, and told once with the next read",
+                                    said["got"] == json!(["tardy:false"])
+                                        && place["lateDialogs"][0]["kind"] == json!("confirm")
+                                        && place["lateDialogs"][0]["answer"] == json!("dismissed")
+                                        && again["lateDialogs"] == json!([]),
+                                );
+                            }
+                            check("no window, menu, popover or panel was opened by any of it", app_windows() == windows_before);
+                            check(
+                                "none of it moved the window's first responder or brought Perch forward",
+                                RESPONDERS.load(Ordering::Relaxed) == 0 && responder(cx) == before && ACTIVATIONS.load(Ordering::Relaxed) == 0,
+                            );
+                            pages.borrow_mut().close(&of("0a1e"));
                             for key in [&unseen, &fresh, &other] {
                                 pages.borrow_mut().close(key);
                             }
@@ -2039,11 +2358,26 @@ mod probe {
                     let _ = answer(&mut rx, &pages, &exec, "g1a").await;
                     pages.borrow_mut().command("page", "g1", "click", Some(grab)).unwrap();
                     answer(&mut rx, &pages, &exec, "g1").await.expect("the page focused its field");
+                    // WebKit is told not to give the window's keyboard to the page after an agent's action, until the person's
+                    // own input goes to the page.
+                    pause(700).await;
+                    check(
+                        "a page that focuses itself while an agent's action settles does not get the keyboard",
+                        !pages.borrow().page_has_keyboard(),
+                    );
+                    for _ in 0..34 {
+                        pages.borrow_mut().poll();
+                        pages.borrow_mut().keep_keyboard_out();
+                        pause(100).await;
+                    }
+                    pages.borrow_mut().command("page", "g1c", "click", Some(grab)).unwrap();
+                    answer(&mut rx, &pages, &exec, "g1c").await.expect("the page focused its field again");
                     let deadline = Instant::now() + Duration::from_secs(2);
                     while !pages.borrow().page_has_keyboard() && Instant::now() < deadline {
                         pause(50).await;
                     }
                     let took = pages.borrow().page_has_keyboard();
+                    check("a page that focuses itself long after an agent's action still gets no keyboard", !took);
                     unsafe { send(key(number, "y", 16, false)) };
                     unsafe {
                         let w: *mut AnyObject = msg_send![parent, window];
@@ -2056,8 +2390,8 @@ mod probe {
                         pages.borrow_mut().on_event(&key, event);
                     }
                     check(
-                        "a page that took the keyboard itself after an agent's action gets no key: the window does",
-                        took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
+                        "a page that focused itself after an agent's action gets no key: the window does",
+                        pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
                     );
 
                     // A page that has the keyboard when an agent acts, which the person then leaves for the window,
@@ -2072,6 +2406,12 @@ mod probe {
                         .agent_command("page", "g2a", "focus", &serde_json::json!({ "call": { "verb": "act", "action": "focus", "ref": "e9999" } }))
                         .unwrap();
                     let _ = answer(&mut rx, &pages, &exec, "g2a").await;
+                    // The person has not used the page since: WebKit still keeps the window's keyboard from it.
+                    for _ in 0..34 {
+                        pages.borrow_mut().poll();
+                        pages.borrow_mut().keep_keyboard_out();
+                        pause(100).await;
+                    }
                     pages.borrow_mut().command("page", "g2", "click", Some(later)).unwrap();
                     answer(&mut rx, &pages, &exec, "g2").await.expect("the page set its focus for later");
                     unsafe { send(press(number, 1, 100., 300.)) };
@@ -2096,7 +2436,7 @@ mod probe {
                     }
                     check(
                         "a page that focuses later, after the person went back to the window, gets no key",
-                        took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
+                        !took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
                     );
                     drop(monitor);
 

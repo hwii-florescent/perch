@@ -2086,16 +2086,16 @@ fn memory(args: &[String]) -> Result<(), String> {
 
 /// A `perch browser` command line as the core's request body, and the file a picture should be copied to.
 fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
-    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes|wait|open|close|goto|back|forward|reload|click|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport [--page <id>] [--json] (perch guide browser)";
+    const USAGE: &str = "usage: perch browser tabs|snapshot|text|shot|console|network|pdf|notes|wait|open|close|goto|back|forward|reload|click|drag|fill|type|press|select|check|uncheck|hover|scroll|focus|upload|viewport [--page <id>] [--json] (perch guide browser)";
     let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words.is_empty() {
         return Err(USAGE.into());
     }
     let verb = words.remove(0);
-    const VERBS: [&str; 27] = [
+    const VERBS: [&str; 28] = [
         "tabs", "snapshot", "text", "shot", "console", "network", "pdf", "notes", "wait", "open",
-        "close", "goto", "back", "forward", "reload", "click", "fill", "type", "press", "select",
-        "check", "uncheck", "hover", "scroll", "focus", "upload", "viewport",
+        "close", "goto", "back", "forward", "reload", "click", "drag", "fill", "type", "press",
+        "select", "check", "uncheck", "hover", "scroll", "focus", "upload", "viewport",
     ];
     if !VERBS.contains(&verb) {
         return Err(format!("unknown browser verb {verb}: {USAGE}"));
@@ -2119,6 +2119,28 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                 body[&word[2..]] = json!(true)
             }
             "--fresh" if verb == "open" => fresh = true,
+            // What a click is, and how a dialog the action raises is answered (dismissed unless told).
+            "--double" if verb == "click" => body["clicks"] = json!(2),
+            "--right" if verb == "click" => body["button"] = json!("right"),
+            "--mod" if verb == "click" => body["modifiers"] = json!(value_of(word, &mut rest)?),
+            "--dialog"
+                if matches!(
+                    verb,
+                    "click"
+                        | "drag"
+                        | "hover"
+                        | "focus"
+                        | "check"
+                        | "uncheck"
+                        | "fill"
+                        | "type"
+                        | "press"
+                        | "select"
+                        | "upload"
+                ) =>
+            {
+                body["dialog"] = json!(value_of(word, &mut rest)?)
+            }
             "--full" | "--errors" if verb != "notes" => body[&word[2..]] = json!(true),
             // One look the core repeats: what `wait` waits for, and what an action is to bring about.
             "--load" if verb == "wait" => body["until"]["load"] = json!(true),
@@ -2176,6 +2198,7 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                 "open"
                     | "goto"
                     | "click"
+                    | "drag"
                     | "hover"
                     | "focus"
                     | "check"
@@ -2196,6 +2219,10 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
         ("click" | "hover" | "focus" | "check" | "uncheck" | "scroll", [element]) => {
             body["ref"] = json!(element)
         }
+        ("drag", [from, to]) => {
+            body["ref"] = json!(from);
+            body["to"] = json!(to);
+        }
         ("fill", [element, text]) => {
             body["ref"] = json!(element);
             body["text"] = json!(text);
@@ -2211,11 +2238,18 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
             body["values"] = json!(values);
         }
         // The core reads files inside the workspace only; it is told where this one is.
-        ("upload", [path]) => {
-            let path = std::env::current_dir()
-                .map_err(|e| format!("could not tell where {path} is: {e}"))?
-                .join(path);
-            body["file"] = json!(path.display().to_string());
+        ("upload", paths) if !paths.is_empty() => {
+            let here = std::env::current_dir()
+                .map_err(|e| format!("could not tell where {} is: {e}", paths[0]))?;
+            let paths: Vec<String> = paths
+                .iter()
+                .map(|path| here.join(path).display().to_string())
+                .collect();
+            // One file as before, which an older core takes; several only to a core that knows them.
+            match paths.as_slice() {
+                [one] => body["file"] = json!(one),
+                _ => body["files"] = json!(paths),
+            }
         }
         (_, []) => {
             return Err(format!(
@@ -2235,10 +2269,33 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
     Ok((body, file))
 }
 
+/// Whether a request uses what only a core with real input takes (a double, right or modifier click, drag, a dialog's
+/// answer, several upload files): a core without it ignores the flags and would click plainly instead.
+fn needs_real_input(body: &Value) -> bool {
+    body["verb"] == "drag"
+        || body["clicks"].as_u64().is_some_and(|clicks| clicks > 1)
+        || body["button"] == "right"
+        || body["modifiers"].is_string()
+        || body["dialog"].is_string()
+        || body["files"].is_array()
+}
+
+/// A core says in its list of pages that it takes real input; one that does not is refused here, with nothing sent.
+fn input_known(status: u16, tabs: &Value) -> Result<(), String> {
+    if status == 200 && tabs["input"] == json!(true) {
+        return Ok(());
+    }
+    Err("this Perch is older than --double, --right, --mod, --dialog, drag and several upload files, so nothing was done: update Perch".into())
+}
+
 /// `perch browser`: the browser pages of the caller's Workspace (`perch guide browser`). The core quotes
 /// everything a page said in its untrusted envelope; this prints it as it came.
 fn browser(args: &[String]) -> Result<(), String> {
     let (body, file) = parse_browser(args)?;
+    if needs_real_input(&body) {
+        let (status, tabs) = ask_status("browser", json!({ "verb": "tabs", "json": true }))?;
+        input_known(status, &tabs)?;
+    }
     let as_json = body["json"] == json!(true);
     let verb = body["verb"].as_str().unwrap_or_default().to_string();
     // The person's notes from Design mode (`/agent/browser/notes`): only the ones they shared or sent.
@@ -3699,6 +3756,50 @@ mod tests {
             ]),
             json!({ "verb": "wait", "shown": true, "timeout": 5000, "page": "p0a1b2c3d" })
         );
+        assert_eq!(
+            ok(&[
+                "click",
+                "e1",
+                "--double",
+                "--mod",
+                "Shift+Alt",
+                "--dialog",
+                "accept"
+            ]),
+            json!({ "verb": "click", "ref": "e1", "clicks": 2, "modifiers": "Shift+Alt", "dialog": "accept" })
+        );
+        assert_eq!(
+            ok(&["click", "e1", "--right"]),
+            json!({ "verb": "click", "ref": "e1", "button": "right" })
+        );
+        assert_eq!(
+            ok(&["drag", "e1", "e2", "--dialog", "dismiss"]),
+            json!({ "verb": "drag", "ref": "e1", "to": "e2", "dialog": "dismiss" })
+        );
+        let two = ok(&["upload", "--element", "e5", "a.txt", "b.txt"]);
+        assert!(two["file"].is_null());
+        assert_eq!(two["files"].as_array().map(|files| files.len()), Some(2));
+        // What a core without real input would turn into a plain click is refused before anything is sent.
+        let uses = |args: &[&str]| needs_real_input(&ok(args));
+        assert!(uses(&["click", "e1", "--right"]) && uses(&["click", "e1", "--double"]));
+        assert!(uses(&["click", "e1", "--mod", "Shift"]) && uses(&["drag", "e1", "e2"]));
+        assert!(
+            uses(&["click", "e1", "--dialog", "accept"])
+                && uses(&["upload", "--element", "e1", "a", "b"])
+        );
+        assert!(
+            !uses(&["click", "e1"])
+                && !uses(&["upload", "--element", "e1", "a"])
+                && !uses(&["press", "Enter"])
+        );
+        assert!(input_known(200, &json!({ "pages": [], "input": true })).is_ok());
+        for older in [
+            json!({ "pages": [] }),
+            json!({ "pages": [], "input": false }),
+        ] {
+            assert!(input_known(200, &older).unwrap_err().contains("older"));
+        }
+        assert!(input_known(500, &json!({ "input": true })).is_err());
         let upload = ok(&["upload", "--element", "e5", "fixtures/a.txt"]);
         assert_eq!(upload["element"], "e5");
         let file = upload["file"].as_str().unwrap();
@@ -3715,6 +3816,9 @@ mod tests {
             &["select", "e1"],
             &["upload", "--element", "e1"],
             &["click", "e1", "--force"],
+            &["drag", "e1"],
+            &["hover", "e1", "--double"],
+            &["click", "e1", "--mod"],
             &["eval", "1"],
             &["viewport"],
             &["viewport", "phone", "dark"],

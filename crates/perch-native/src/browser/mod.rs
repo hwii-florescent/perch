@@ -25,6 +25,8 @@ mod capture;
 pub mod design;
 pub mod everyday;
 #[cfg(target_os = "macos")]
+mod input;
+#[cfg(target_os = "macos")]
 pub mod keys;
 pub mod shelf;
 pub mod slot;
@@ -162,6 +164,16 @@ pub trait PageView {
     }
     /// The page is seen without the keyboard.
     fn lost_keyboard(&mut self) {}
+    /// Whether the view sends an agent's click, drag and keys as real input (`perch_core::browser_agent::INPUT_CAPABILITY`):
+    /// the page script then plans them instead of dispatching its own events.
+    fn native_input(&self) -> bool {
+        false
+    }
+    /// Time passes: a shown page's keyboard switch (`agent_acted`) goes off once the action has settled.
+    fn relax_keyboard(&mut self, _parked: bool) {}
+    /// An agent's action may raise a dialog: it is answered `accept`, `dismiss`, or with that text (a prompt).
+    /// `origin` is the page's: a dialog of another site's frame is dismissed.
+    fn agent_dialogs(&mut self, _answer: &str, _origin: &str) {}
     /// `where`: the page script's answer, with where Back and Forward would go (`back`, `forward`).
     fn locate(&mut self, request: &str, script: &str) {
         self.evaluate(request, script);
@@ -183,7 +195,7 @@ pub trait PageView {
 /// that does not fit `verb` (`bad_request`). What an action may do is the window's to say from the page `url` it
 /// shows: the site it acts on (a page elsewhere does nothing), typing into a secret field only on a local page, and the
 /// site its address goes to.
-fn own_script(verb: &str, call: &Value, url: &str) -> Result<String, &'static str> {
+fn own_script(verb: &str, call: &Value, url: &str, native: bool) -> Result<String, &'static str> {
     use perch_core::browser_agent::{self as rules, Verb};
     let mut call = call.as_object().cloned().ok_or("bad_request")?;
     let said = call
@@ -224,6 +236,8 @@ fn own_script(verb: &str, call: &Value, url: &str) -> Result<String, &'static st
             serde_json::json!(rules::is_loopback(url)),
         );
         call.insert("destination".into(), serde_json::json!(destination));
+        // Real input where the view has it (a plan for the window to send); the core never says so.
+        call.insert("native".into(), serde_json::json!(native));
     }
     Ok(rules::page_script(&Value::Object(call)))
 }
@@ -977,7 +991,12 @@ impl Browsers {
             }
         }
         let call = &args["call"];
-        let script = own_script(verb, call, &url)?;
+        let native = self
+            .pages
+            .get(key)
+            .and_then(|page| page.view.as_ref())
+            .is_some_and(|view| view.native_input());
+        let script = own_script(verb, call, &url, native)?;
         if verb == "goto"
             && !call["url"]
                 .as_str()
@@ -994,6 +1013,13 @@ impl Browsers {
         if !reads {
             if let Some(view) = self.pages.get_mut(key).and_then(|page| page.view.as_mut()) {
                 view.agent_acted();
+                // A dialog this action raises gets the agent's answer, or is dismissed.
+                if call["action"].is_string() {
+                    view.agent_dialogs(
+                        call["dialog"].as_str().unwrap_or("dismiss"),
+                        &perch_core::browser_agent::origin(&url).unwrap_or_default(),
+                    );
+                }
             }
         }
         self.command(key, request, verb, Some(&script))
@@ -1029,6 +1055,7 @@ impl Browsers {
             } else if parked || !view.may_hold_keyboard() {
                 view.release_focus();
             }
+            view.relax_keyboard(parked);
         }
     }
 
@@ -1712,7 +1739,7 @@ mod tests {
             "verb": "act", "action": "type", "text": "x", "url": "https://elsewhere.test/a",
             "origin": "http://localhost:3000", "secretOk": true, "destination": "http://localhost:3000",
         });
-        let script = own_script("type", &call, "https://shop.test/cart").unwrap();
+        let script = own_script("type", &call, "https://shop.test/cart", false).unwrap();
         let built = perch_core::browser_agent::call_of(&script).unwrap();
         assert_eq!(
             built["origin"], "https://shop.test",
@@ -1724,12 +1751,13 @@ mod tests {
         );
         assert_eq!(built["destination"], "https://elsewhere.test");
         assert_eq!(built["text"], "x");
-        let local = own_script("type", &call, "http://localhost:3000/login").unwrap();
+        let local = own_script("type", &call, "http://localhost:3000/login", false).unwrap();
         let built = perch_core::browser_agent::call_of(&local).unwrap();
         assert_eq!(built["secretOk"], true);
         // A read is pinned to the site the window shows: a page that moved on before the window saw it is not read.
         let read = |url| {
-            let script = own_script("text", &serde_json::json!({ "verb": "text" }), url).unwrap();
+            let script =
+                own_script("text", &serde_json::json!({ "verb": "text" }), url, true).unwrap();
             perch_core::browser_agent::call_of(&script).unwrap()["at"].clone()
         };
         assert_eq!(read("http://localhost:3000/"), "http://localhost:3000");

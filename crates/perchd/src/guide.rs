@@ -206,7 +206,12 @@ pub const BROWSER_COMMANDS: &str = "
   perch browser goto <url> | back | forward | reload [--page <id>] [--expect-url <url>]
                           Navigates the page.
   perch browser click|hover|focus|check|uncheck <ref> [--page <id>] [--expect-url <url>]
-                          Acts on one element you were shown.
+                          Acts on one element you were shown. click takes --double, --right and
+                          --mod Shift+Alt (any of Shift, Control, Alt, Meta).
+  perch browser drag <ref> <ref> [--page <id>] [--expect-url <url>]
+                          Presses on the first element, moves to the second and lets go there.
+                          Any action takes --dialog accept|dismiss|<text> for an alert, confirm or
+                          prompt it raises (dismiss unless told; <text> answers a prompt).
   perch browser fill <ref> <text> [--page <id>] [--expect-url <url>]
                           Replaces a field's text (\"\" empties it).
   perch browser type [<ref>] <text> [--page <id>] [--expect-url <url>]
@@ -218,8 +223,9 @@ pub const BROWSER_COMMANDS: &str = "
                           Chooses options of a select.
   perch browser scroll [<ref>] [--direction up|down|left|right] [--pixels <n>] [--page <id>]
                           Scrolls an element into view, or the page (or the element) a way.
-  perch browser upload --element <ref> <file> [--page <id>] [--expect-url <url>]
-                          Puts a file of your workspace into a file field. Asks the person every time.
+  perch browser upload --element <ref> <file>... [--page <id>] [--expect-url <url>]
+                          Puts files of your workspace (up to 10, 10 MiB together) into a file field.
+                          Asks the person every time, naming each file; one answer covers that upload.
   perch browser viewport <width>x<height>|phone|tablet|laptop|fit [--appearance light|dark|system] [--page <id>]
                           Draws the page at that size (innerWidth is the width; scaled down to fit
                           its pane) or filling its pane, and light or dark. Not kept between launches.
@@ -512,8 +518,20 @@ Browser pages
     page shows; Not now answers not_allowed.
     You may type or press a key
     (but Tab) in a password or one-time-code field only on a local page.
-  - Actions use the page's own DOM events (synthetic: a page that checks isTrusted may ignore
-    them) and never take the person's keyboard. Within 2 seconds of the person's own input to the
+  - Real input: where the window can, a click, a drag and a key reach the page as the events of a
+    person's hand (isTrusted), and the answer says synthetic: false; arrow keys and Home or End move
+    a caret or a slider (on a Mac Home and End scroll a text field's page). What would open a menu,
+    picker or pop-up over the person's screen is never sent that way but as the page's own DOM
+    events, and the answer says synthetic: true: right click, Control- and Meta-clicks, hover, an
+    HTML5 drag-and-drop, a click on a select, a colour or date field, or a file field, and keys with
+    Control or Meta. A page that checks isTrusted may ignore those; a menu that CSS :hover opens,
+    a canvas, and a drag the page draws itself are not something you can test this way.
+    A click on an element a banner or dialog covers is refused (covered) and names what covers it.
+    A dialog (alert, confirm, prompt) an action of yours raises is answered by --dialog and listed
+    in the action's effects; one that comes after the action settled is dismissed, whatever you chose, and
+    listed with the effects of your next action; one the person's own input raises is theirs.
+    A click that makes the page ask for a file chooser opens none: use upload.
+    Actions never take the person's keyboard. Within 2 seconds of the person's own input to the
     page an action waits, then answers person_is_using_page. Pass --expect-url with the address you
     saw: a page elsewhere answers expected_url_mismatch and nothing is done. After an action
     Perch waits up to a second and says what changed: address, title, a new document, downloads,

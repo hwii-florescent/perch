@@ -1,0 +1,26 @@
+# Phase 10C report: real input and dialogs
+
+Phase 10C is built and committed on browser-10c-real-input-and-dialogs (main merged in, nothing pushed). The pi reviewer still said REQUEST_CHANGES at round 3 (the limit), so this is DONE_WITH_CONCERNS.
+
+Spike: native NSEvents sent to the page's own WKWebView are trusted (isTrusted) in a window never shown, with no window activation, no pointer move and no focus change. WebKit takes the window's keyboard for a focused field unless its first-responder switch is on (parked pages already have it). Events sent to the window or app, mouseMoved, HTML5 drag and right click do not work natively. My right-click trial opened a visible NSPopupMenuWindow; it is removed, and the spike code is deleted from the probe.
+
+What each step does:
+- Covered: a click on an element another one covers answers covered, names what covers it (inside the untrusted envelope) and sends nothing.
+- Clicks and drag: plain, --double and Shift/Alt clicks and drag <ref> <ref> are sent as real events (answer synthetic: false). Right click, Control/Meta clicks, hover, HTML5 drag and anything at a select, colour/date field, datalist or file field stay the page's own DOM events (synthetic: true), so a menu or picker never opens.
+- Keys: carry key, code and keyCode. Real key events move sliders (arrows, Home, End) and carets (arrows); on a Mac Home/End scroll a text field, so the guide says so. Keys with Control/Meta stay DOM.
+- select: a custom list is opened, the option found by its text and chosen (callAsyncJavaScript); a miss closes it again, or says it is still open.
+- Upload: up to 10 files (10 MiB together); the card names every file, one answer covers that upload; file names with line breaks are refused.
+- Dialogs: alert/confirm/prompt raised by an agent's action are answered by --dialog accept|dismiss|<text> (dismiss by default), only for the origin acted on, within 10 s and until the person uses the page, and listed in the action's effects (another site's text is not shown). The person's own dialogs go where they went.
+- perchd: click --double/--right/--mod Shift+Alt, drag, --dialog, several upload files, guide and ARCHITECTURE updated. New capability browser.input.v1 (a plain click, a key and one file need nothing new). protocol.rs/protocol.ts unchanged.
+- File choosers and camera/microphone prompts an agent's click raises are denied on every page unless the person just used it.
+
+Checks: cargo test -p perch-core browser_agent 102 passed, agent_consent 19 passed; cargo test -p perchd all passed; perch-native lib browser:: 63 passed; PERCH_WEBKIT_PROBE=1 browser_webkit passes (new per-step checks in an agent-opened parked page: trusted click, double click, covered refused, right click DOM-only, drag with a reorder, keys, custom list, no_option, two files, select/Control stay DOM, an Attach button gets no chooser, three dialogs, no new app window, first responder unchanged); cargo fmt --check clean; clippy on perch-core, perchd and perch-native shows no new warnings (cargo clippy --workspace fails in the perch-desktop build script, unrelated to this branch). npm test not run: no web code touched.
+
+Lead's request, checked: right click is never native in the product or tests (plan_of and the page script refuse it; input.rs has no right-mouse call). The probe stays behind PERCH_WEBKIT_PROBE=1, drops the spike, and has a safety net so a regression cannot open a select pop-up or file chooser from the new fixture (page-level preventDefault), plus an app-window comparison. Product paths with native UI: the select/picker/file/label/datalist targets are never sent as real input, a guard cancels the default of a real event that lands on one anyway, and the window denies file choosers. One older probe check (Pick button on /unseen, written before this phase) still relies on the delegate denying a chooser; I left it.
+
+Review: pi openai-codex/gpt-6.2-sol, 3 rounds (reports plans/reports/review-261130-browser-10c-real-input-round-{1,2,3}.md). Fixed after verifying: shown-page keyboard switch, typed native calls, upload payload doubling, file chooser on any page after an agent click, focus check before a key, custom list baseline/closure, drag source recheck, dialog origin and binding, upload names, probe strength.
+Open after round 3: (1) a page can swap the element under a checked point in the few ms before the real click; mitigated by a best-effort guard and the denials, not closed. (2) A delayed focus more than 3 s after an action can still take the window's keyboard for a moment before the key monitor restores it (the plan's second line). (3) A dialog raised after the effects were read is answered but not listed; one answer is kept per page. (4) An older core ignores the new click flags (--right would be a left click); CLI and core ship together. (5) The pre-existing Pick probe check.
+
+Status: DONE_WITH_CONCERNS
+Summary: All seven steps are built and checked, with the probe, core and perchd tests green; the reviewer's round 3 still asks for changes on four residual races and a version-skew case that I documented rather than closed.
+Concerns/Blockers: the five open items above; the installed app was not rebuilt (lead's call).
