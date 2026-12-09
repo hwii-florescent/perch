@@ -528,7 +528,9 @@ Browser pages
     a canvas, and a drag the page draws itself are not something you can test this way.
     A click on an element a banner or dialog covers is refused (covered) and names what covers it.
     A dialog (alert, confirm, prompt) an action of yours raises is answered by --dialog and listed
-    in the action's effects; one the person's own input raises is theirs.
+    in the action's effects; one that comes after the effects were read (about a second) is
+    answered the same way but not listed; one the person's own input raises is theirs.
+    A click that makes the page ask for a file chooser opens none: use upload.
     Actions never take the person's keyboard. Within 2 seconds of the person's own input to the
     page an action waits, then answers person_is_using_page. Pass --expect-url with the address you
     saw: a page elsewhere answers expected_url_mismatch and nothing is done. After an action

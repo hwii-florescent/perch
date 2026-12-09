@@ -654,12 +654,15 @@
       if (disabled(el)) return refuse("disabled");
       if (secret(el) && !request.secretOk) return refuse("secret_field");
       if (values.length !== 1) return refuse("no_option");
+      // Lists already showing before the click are another widget's (a sidebar with the same words), not this one's.
+      const baseline = new Set();
       const lists = () => {
         const ids = (el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "").split(/\s+/)
           .map((id) => id && document.getElementById(id)).filter(Boolean);
         if (ids.length) return ids;
         const own = (el.getAttribute("role") || "") === "listbox" ? [el] : [];
-        return own.concat(Array.from(document.querySelectorAll("[role=listbox],[role=menu]")));
+        return own.concat(Array.from(document.querySelectorAll("[role=listbox],[role=menu]")))
+          .filter((list) => !baseline.has(list));
       };
       const optionsNow = () => {
         const found = [];
@@ -679,6 +682,7 @@
       };
       const opened = el.getAttribute("aria-expanded") !== "true" && !optionsNow().length;
       if (opened) {
+        for (const list of document.querySelectorAll("[role=listbox],[role=menu]")) if (shownNode(list)) baseline.add(list);
         press(el);
         for (let tries = 0; tries < 20 && !optionsNow().length; tries++) await pause(50);
       }
@@ -692,6 +696,10 @@
           key(el, "keydown", "Escape", {}); key(el, "keyup", "Escape", {});
           await pause(100);
           if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) { press(el); await pause(100); }
+          // A list that stays open is said so: the page was changed and the agent must look.
+          if (el.getAttribute("aria-expanded") === "true" || optionsNow().length) {
+            return reply({ ok: false, error: choice ? "disabled" : "no_option", mayHaveStarted: true, options: names, open: true });
+          }
         }
         return refuse(choice ? "disabled" : "no_option", { options: names });
       }
@@ -840,7 +848,10 @@
         if (request.native && name !== "Tab" && !mods.ctrlKey && !mods.metaKey && node !== document.body &&
             node !== document.documentElement && plainHit(node, null)) {
           if (node !== document.activeElement) node.focus({ preventScroll: true });
-          return reply({ ok: true, plan: { kind: "press", key: name, modifiers: parts }, before });
+          // The key goes to whatever holds the focus: only when that is the element checked, and as plain.
+          if (document.activeElement === node) {
+            return reply({ ok: true, plan: { kind: "press", key: name, modifiers: parts }, before });
+          }
         }
         let emulated;
         if (key(node, "keydown", name, mods)) {

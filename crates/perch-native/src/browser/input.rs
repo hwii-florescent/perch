@@ -145,6 +145,11 @@ pub(super) fn plan_of(plan: &Value) -> Option<Plan> {
 
 /// Sends the plan to `web`: the events, in order, now.
 ///
+/// ponytail: the page script checked what is under the point a few milliseconds ago; a page that swaps the element
+/// in that gap (a `select` under the point) gets a click it did not get checked. File choosers and permission
+/// prompts that click raises are denied meanwhile (`unseen.rs`), and the pointer never moves. Upgrade path: check
+/// the hit again in the page at the instant of the click, which WebKit's own hit test API does not offer.
+///
 /// # Safety
 /// `web` is a live `WKWebView` in a window; main thread.
 pub(super) unsafe fn send(web: *mut AnyObject, plan: &Plan, zoom: f64) -> Result<(), &'static str> {
@@ -160,27 +165,28 @@ pub(super) unsafe fn send(web: *mut AnyObject, plan: &Plan, zoom: f64) -> Result
         let in_window = |at: At| -> CgPoint {
             msg_send![web, convertPoint: CgPoint { x: at.x * zoom, y: at.y * zoom }, toView: std::ptr::null_mut::<AnyObject>()]
         };
-        let mouse = |kind: usize,
-                     at: At,
-                     clicks: isize,
-                     flags: usize,
-                     selector: objc2::runtime::Sel| {
+        let mouse = |kind: usize, at: At, clicks: isize, flags: usize| {
             let event: *mut AnyObject = msg_send![class!(NSEvent), mouseEventWithType: kind, location: in_window(at),
                 modifierFlags: flags, timestamp: now(), windowNumber: number, context: std::ptr::null_mut::<AnyObject>(),
                 eventNumber: 0isize, clickCount: clicks, pressure: 1.0f32];
+            // The view's own responder methods, typed: nothing goes through the window or the application.
             if !event.is_null() {
-                let _: () = msg_send![web, performSelector: selector, withObject: event];
+                match kind {
+                    1 => msg_send![web, mouseDown: event],
+                    2 => msg_send![web, mouseUp: event],
+                    _ => msg_send![web, mouseDragged: event],
+                }
             }
         };
         match plan {
             Plan::Click { at, clicks, flags } => {
                 for n in 1..=*clicks {
-                    mouse(1, *at, n, *flags, objc2::sel!(mouseDown:));
-                    mouse(2, *at, n, *flags, objc2::sel!(mouseUp:));
+                    mouse(1, *at, n, *flags);
+                    mouse(2, *at, n, *flags);
                 }
             }
             Plan::Drag { from, to } => {
-                mouse(1, *from, 1, 0, objc2::sel!(mouseDown:));
+                mouse(1, *from, 1, 0);
                 // A page that follows the pointer sees it travel, not jump.
                 for step in 1..=8 {
                     let t = f64::from(step) / 8.;
@@ -188,9 +194,9 @@ pub(super) unsafe fn send(web: *mut AnyObject, plan: &Plan, zoom: f64) -> Result
                         x: from.x + (to.x - from.x) * t,
                         y: from.y + (to.y - from.y) * t,
                     };
-                    mouse(6, at, 1, 0, objc2::sel!(mouseDragged:));
+                    mouse(6, at, 1, 0);
                 }
-                mouse(2, *to, 1, 0, objc2::sel!(mouseUp:));
+                mouse(2, *to, 1, 0);
             }
             Plan::Press {
                 characters,
@@ -202,15 +208,17 @@ pub(super) unsafe fn send(web: *mut AnyObject, plan: &Plan, zoom: f64) -> Result
                     let c = std::ffi::CString::new(s).unwrap_or_default();
                     msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
                 };
-                for (kind, selector) in
-                    [(10usize, objc2::sel!(keyDown:)), (11, objc2::sel!(keyUp:))]
-                {
+                for kind in [10usize, 11] {
                     let event: *mut AnyObject = msg_send![class!(NSEvent), keyEventWithType: kind,
                         location: CgPoint { x: 0., y: 0. }, modifierFlags: *flags, timestamp: now(), windowNumber: number,
                         context: std::ptr::null_mut::<AnyObject>(), characters: text(characters),
                         charactersIgnoringModifiers: text(ignoring), isARepeat: Bool::NO, keyCode: *code];
                     if !event.is_null() {
-                        let _: () = msg_send![web, performSelector: selector, withObject: event];
+                        if kind == 10 {
+                            let _: () = msg_send![web, keyDown: event];
+                        } else {
+                            let _: () = msg_send![web, keyUp: event];
+                        }
                     }
                 }
             }

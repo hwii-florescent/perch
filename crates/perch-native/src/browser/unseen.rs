@@ -97,6 +97,10 @@ thread_local! {
 }
 
 /// How long after an agent's action a dialog is still its own: one a script raises on a timer comes late.
+/// ponytail: it is answered as the agent chose, but only the dialogs that came before the action's effects were
+/// read (about a second) are listed in them, and one answer is kept per page (the latest action's); a dialog on a
+/// page the agent had no grant for meanwhile is listed under the page's current address. Upgrade path: key the
+/// notes by the frame's origin and report the rest to the next read.
 const DIALOG_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// An agent acts on `web`: a dialog its action raises is answered as `answer` (`accept`, `dismiss` or a prompt's text).
@@ -179,7 +183,7 @@ define_class!(
             frame: &AnyObject,
             done: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
         ) {
-            if self.ivars().1 && !asked(web) {
+            if self.theirs_to_deny(web) {
                 return done.call((std::ptr::null_mut(),));
             }
             // SAFETY: passed on as WebKit gave it, main thread.
@@ -282,7 +286,7 @@ define_class!(
             kind: isize,
             decide: &block2::DynBlock<dyn Fn(isize)>,
         ) {
-            if self.ivars().1 && !asked(web) {
+            if self.theirs_to_deny(web) {
                 // WKPermissionDecisionDeny
                 return decide.call((2,));
             }
@@ -300,7 +304,19 @@ fn asked(web: &AnyObject) -> bool {
         .is_some_and(|at| at.elapsed() < perch_core::browser_agent::QUIET)
 }
 
+/// Whether a panel or permission `web` asks for goes to no one (`Unasked::theirs_to_deny`).
+fn denies(agent_page: bool, web: &AnyObject) -> bool {
+    (agent_page || agents_answer(web).is_some()) && !asked(web)
+}
+
 impl Unasked {
+    /// Whether a panel or a permission the page asks for is for no one: a page an agent opened, or any page an agent just
+    /// acted on (its click has the user activation a page needs to open a file chooser), when the person has not used
+    /// it a moment ago. What the person's own input asks for goes on to wry.
+    fn theirs_to_deny(&self, web: &AnyObject) -> bool {
+        denies(self.ivars().1, web)
+    }
+
     /// Puts one over `web`'s UI delegate; the page holds it while it lives (the view holds its delegates weakly).
     ///
     /// # Safety
@@ -314,5 +330,37 @@ impl Unasked {
             let _: () = msg_send![web, setUIDelegate: &*watch];
             Some(watch)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_an_agent_just_acted_on_opens_no_panel_until_the_person_uses_it() {
+        // SAFETY: a plain NSObject stands for the page; main thread is not needed for a pointer key.
+        let page: *mut AnyObject = unsafe { msg_send![class!(NSObject), new] };
+        let page_ref = unsafe { &*page };
+        assert!(
+            !denies(false, page_ref),
+            "a person's page with no agent's action on it asks as ever"
+        );
+        assert!(denies(true, page_ref), "an agent's own page asks nothing");
+        arm(page, "dismiss");
+        assert!(
+            denies(false, page_ref),
+            "a click of an agent has the activation a file chooser needs: no panel"
+        );
+        assert_eq!(agents_answer(page_ref).as_deref(), Some("dismiss"));
+        super::super::keys::stamp(page);
+        assert!(
+            !denies(false, page_ref) && !denies(true, page_ref),
+            "the person's own use is theirs"
+        );
+        assert!(
+            agents_answer(page_ref).is_none(),
+            "a dialog after the person used the page is theirs"
+        );
     }
 }

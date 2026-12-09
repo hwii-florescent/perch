@@ -351,6 +351,7 @@ fn build(
         _unasked: unsafe { super::unseen::Unasked::watch(page_web, agent_page) },
         downloads: started,
         zoom: 1.,
+        suppressed_at: None,
         highlight: None,
     };
     // wry gives a new page the keyboard even when told not to: the window keeps it until asked.
@@ -493,6 +494,8 @@ pub struct WryPage {
     _unasked: Option<Retained<super::unseen::Unasked>>,
     /// The page's zoom: a point in CSS pixels is that many points in the view.
     zoom: f64,
+    /// When WebKit was told, for an agent's action on this page, not to give the page the window's keyboard.
+    suppressed_at: Option<std::time::Instant>,
     /// Downloads the page started; every agent answer says how many (an action's effects).
     downloads: Rc<std::cell::Cell<u64>>,
 }
@@ -910,7 +913,8 @@ impl PageView for WryPage {
         // SAFETY: main thread, live WKWebView (an NSView).
         unsafe {
             let _: () = msg_send![self.web(), setAccessibilityHidden: Bool::new(parked)];
-            super::unseen::keep_keyboard(self.web(), parked);
+            // A shown page keeps WebKit's switch on while an agent's action settles (`relax_keyboard`).
+            super::unseen::keep_keyboard(self.web(), parked || self.suppressed_at.is_some());
         }
     }
 
@@ -960,6 +964,23 @@ impl PageView for WryPage {
 
     fn agent_acted(&mut self) {
         super::keys::agent_acted(self.web());
+        // A click that focuses a field, or a key, would otherwise make WebKit take the window's keyboard for the page.
+        // SAFETY: main thread, live WKWebView.
+        unsafe { super::unseen::keep_keyboard(self.web(), true) };
+        self.suppressed_at = Some(std::time::Instant::now());
+    }
+
+    fn relax_keyboard(&mut self, parked: bool) {
+        let Some(at) = self.suppressed_at.filter(|_| !parked) else {
+            return;
+        };
+        // The person's own press in the page ends it at once; else the action has settled by then.
+        let person = super::keys::input_at(self.web()).is_some_and(|input| input > at);
+        if person || at.elapsed() > std::time::Duration::from_secs(3) {
+            self.suppressed_at = None;
+            // SAFETY: main thread, live WKWebView.
+            unsafe { super::unseen::keep_keyboard(self.web(), false) };
+        }
     }
 
     fn native_input(&self) -> bool {

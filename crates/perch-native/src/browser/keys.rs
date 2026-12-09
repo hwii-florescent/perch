@@ -91,7 +91,7 @@ pub fn may_hold(web: *mut AnyObject) -> bool {
 }
 
 /// The person used the page: a key in it, a press or a scroll on it.
-fn stamp(page: *mut AnyObject) {
+pub(super) fn stamp(page: *mut AnyObject) {
     note(&INPUT, page);
 }
 

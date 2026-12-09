@@ -169,6 +169,8 @@ pub trait PageView {
     fn native_input(&self) -> bool {
         false
     }
+    /// Time passes: a shown page's keyboard switch (`agent_acted`) goes off once the action has settled.
+    fn relax_keyboard(&mut self, _parked: bool) {}
     /// An agent's action may raise a dialog: it is answered `accept`, `dismiss`, or with that text (a prompt).
     fn agent_dialogs(&mut self, _answer: &str) {}
     /// `where`: the page script's answer, with where Back and Forward would go (`back`, `forward`).
@@ -1049,6 +1051,7 @@ impl Browsers {
             } else if parked || !view.may_hold_keyboard() {
                 view.release_focus();
             }
+            view.relax_keyboard(parked);
         }
     }
 

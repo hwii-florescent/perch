@@ -228,6 +228,7 @@ mod probe {
           <li role=option style='height:24px'>Red</li><li role=option style='height:24px'>Blue</li><li role=option style='height:24px'>Green</li></ul>
         <input id=f type=file multiple aria-label=Files style='position:absolute;left:300px;top:10px;width:200px'>
         <select id=sel aria-label=Size style='position:absolute;left:300px;top:170px'><option>S</option><option>M</option></select>
+        <button id=attach style='position:absolute;left:420px;top:50px' onclick="document.getElementById('hidden').click()">Attach</button><input id=hidden type=file hidden>
         <button id=alert style='position:absolute;left:300px;top:50px'>Alert</button>
         <button id=confirm style='position:absolute;left:300px;top:90px'>Confirm</button>
         <button id=prompt style='position:absolute;left:300px;top:130px'>Prompt</button>
@@ -235,7 +236,7 @@ mod probe {
         // The agent's script lives in its own world and sees the page's DOM, not its variables: the log is in the DOM.
         const L = [], D = [];
         const said = (list, key, row) => { list.push(row); document.body.dataset[key] = JSON.stringify(list); };
-        for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown'])
+        for (const t of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown'])
           addEventListener(t, e => said(L, 'l', [t, e.isTrusted ? 'trusted' : 'SYNTH', e.target.id || e.target.tagName, e.detail, e.key || '', e.code || '', e.keyCode || 0, e.shiftKey ? 1 : 0]), true);
         const list = document.getElementById('list'), combo = document.getElementById('combo');
         combo.addEventListener('click', () => { list.hidden = !list.hidden; combo.setAttribute('aria-expanded', String(!list.hidden)); });
@@ -406,6 +407,23 @@ mod probe {
                     method.set_implementation(imp);
                 }
             }
+        }
+    }
+
+    /// The classes of every window the application has: a menu, popover or panel an action opened is one more.
+    fn app_windows() -> Vec<String> {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let windows: *mut AnyObject = msg_send![app, windows];
+            let count: usize = msg_send![windows, count];
+            let mut classes: Vec<String> = (0..count)
+                .map(|at| {
+                    let window: *mut AnyObject = msg_send![windows, objectAtIndex: at];
+                    (*window).class().name().to_string_lossy().into_owned()
+                })
+                .collect();
+            classes.sort();
+            classes
         }
     }
 
@@ -1434,6 +1452,7 @@ mod probe {
                             );
                             check("unseen pages never move the window's first responder", RESPONDERS.load(Ordering::Relaxed) == 0 && responder(cx) == before);
                             check("nor bring Perch forward", ACTIVATIONS.load(Ordering::Relaxed) == 0);
+                            let windows_before = app_windows();
                             // Phase 10C: an agent's actions go in as real input (trusted events), as the window runs them.
                             {
                                 let page = form.replace("/form", "/input");
@@ -1531,6 +1550,7 @@ mod probe {
                                 check(
                                     "a right click is the page's own event, said so, and opens no menu",
                                     right["ok"] == json!(true) && right["synthetic"] == json!(true)
+                                        && logged(&log, "contextmenu", "plain").len() == 1
                                         && logged(&log, "contextmenu", "plain").iter().all(|e| e[1] == "SYNTH"),
                                 );
                                 // Drag: from one ref to another, with pressed and moving trusted mouse events.
@@ -1542,6 +1562,7 @@ mod probe {
                                     "a drag presses on one element and releases on the other as trusted input",
                                     dragged["ok"] == json!(true) && dragged["synthetic"] == json!(false)
                                         && !logged(&log, "mousedown", "card").is_empty()
+                                        && !logged(&log, "mousemove", "slot").is_empty() && logged(&log, "mousemove", "slot").iter().all(|e| e[1] == "trusted")
                                         && dropped["got"] == json!(["dropped:true"]),
                                 );
                                 // Keys move a slider and a caret as they would for a person.
@@ -1608,6 +1629,14 @@ mod probe {
                                     "two files are given to one upload",
                                     sent["ok"] == json!(true) && named["got"] == json!("a.txt,b.txt"),
                                 );
+                                // A button that opens a file chooser from its click gets none: nothing opens, the page hears nothing.
+                                let attach = node("Attach");
+                                let attached = act!("click", call_for(json!({ "verb": "click", "ref": attach["ref"] }), Some(&attach), None, None));
+                                let chosen = page_says!("document.getElementById('hidden').files.length");
+                                check(
+                                    "a click that asks the page for a file chooser opens none",
+                                    attached["ok"] == json!(true) && chosen["got"] == json!(0),
+                                );
                                 // A dialog an agent's action raises is answered as chosen (dismissed by default) and counted.
                                 let (alert, confirm, prompt) = (node("Alert"), node("Confirm"), node("Prompt"));
                                 act!("click", call_for(json!({ "verb": "click", "ref": alert["ref"] }), Some(&alert), None, None));
@@ -1628,6 +1657,7 @@ mod probe {
                                         && counted["dialogs"] == json!(5),
                                 );
                             }
+                            check("no window, menu, popover or panel was opened by any of it", app_windows() == windows_before);
                             check(
                                 "none of it moved the window's first responder or brought Perch forward",
                                 RESPONDERS.load(Ordering::Relaxed) == 0 && responder(cx) == before && ACTIVATIONS.load(Ordering::Relaxed) == 0,
@@ -2293,6 +2323,20 @@ mod probe {
                     let _ = answer(&mut rx, &pages, &exec, "g1a").await;
                     pages.borrow_mut().command("page", "g1", "click", Some(grab)).unwrap();
                     answer(&mut rx, &pages, &exec, "g1").await.expect("the page focused its field");
+                    // While an agent's action settles WebKit is told not to give the window's keyboard to the page; after,
+                    // a page that takes it is the key monitor's to deal with.
+                    pause(700).await;
+                    check(
+                        "a page that focuses itself while an agent's action settles does not get the keyboard",
+                        !pages.borrow().page_has_keyboard(),
+                    );
+                    for _ in 0..34 {
+                        pages.borrow_mut().poll();
+                        pages.borrow_mut().keep_keyboard_out();
+                        pause(100).await;
+                    }
+                    pages.borrow_mut().command("page", "g1c", "click", Some(grab)).unwrap();
+                    answer(&mut rx, &pages, &exec, "g1c").await.expect("the page focused its field again");
                     let deadline = Instant::now() + Duration::from_secs(2);
                     while !pages.borrow().page_has_keyboard() && Instant::now() < deadline {
                         pause(50).await;
@@ -2326,6 +2370,12 @@ mod probe {
                         .agent_command("page", "g2a", "focus", &serde_json::json!({ "call": { "verb": "act", "action": "focus", "ref": "e9999" } }))
                         .unwrap();
                     let _ = answer(&mut rx, &pages, &exec, "g2a").await;
+                    // Once the action has settled (WebKit's switch goes off) a page's own focus is the monitor's to handle.
+                    for _ in 0..34 {
+                        pages.borrow_mut().poll();
+                        pages.borrow_mut().keep_keyboard_out();
+                        pause(100).await;
+                    }
                     pages.borrow_mut().command("page", "g2", "click", Some(later)).unwrap();
                     answer(&mut rx, &pages, &exec, "g2").await.expect("the page set its focus for later");
                     unsafe { send(press(number, 1, 100., 300.)) };

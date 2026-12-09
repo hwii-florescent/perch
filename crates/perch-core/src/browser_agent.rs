@@ -1566,7 +1566,10 @@ pub fn action_script(
         "expectHref": expect_href,
         "secretOk": secret_ok,
         // `file` stays for a window that knows one file only (an upload of several is never sent to one).
-        "file": files.as_ref().and_then(|files| files.get(0)),
+        "file": files
+            .as_ref()
+            .filter(|files| files.as_array().is_some_and(|files| files.len() == 1))
+            .and_then(|files| files.get(0)),
         "files": files,
         "to": request.to,
         "saidTo": seen_to.map(Said::json),
@@ -1663,7 +1666,7 @@ pub fn window_refusal(code: &str) -> Refusal {
         ),
         "no_option" => Refusal::new(
             "no_option",
-            "that select or list has no option with that value or label (one that is not multiple takes one); nothing was left open",
+            "that select or list has no option with that value or label (one that is not multiple takes one); the list was closed again unless the answer says it is still open",
         ),
         "covered" => Refusal::new(
             "covered",
@@ -1790,24 +1793,31 @@ pub fn page_says(refusal: Refusal, raw: &Value, url: &str) -> Refusal {
             .shown(),
         )
     };
-    let lines: Vec<String> = match refusal.code {
-        "covered" => said(&raw["covering"])
-            .map(|covering| format!("it is covered by {covering}"))
-            .into_iter()
-            .collect(),
-        "no_option" => raw["options"]
-            .as_array()
-            .map(|options| {
-                options
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .take(30)
-                    .map(|option| format!("option {}", quote(&clip(&redact_urls_in(option), 200))))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    };
+    let lines: Vec<String> =
+        match refusal.code {
+            "covered" => said(&raw["covering"])
+                .map(|covering| format!("it is covered by {covering}"))
+                .into_iter()
+                .collect(),
+            "no_option" => {
+                raw["options"]
+                    .as_array()
+                    .map(|options| {
+                        let still = raw["open"] == json!(true);
+                        still
+                            .then(|| "the list is still open".to_string())
+                            .into_iter()
+                            .chain(options.iter().filter_map(Value::as_str).take(30).map(
+                                |option| {
+                                    format!("option {}", quote(&clip(&redact_urls_in(option), 200)))
+                                },
+                            ))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
     if lines.is_empty() {
         return refusal;
     }

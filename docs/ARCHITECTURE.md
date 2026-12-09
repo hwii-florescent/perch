@@ -1203,13 +1203,14 @@ double or modifier (Shift, Alt) click, a drag between two refs and a key as the 
 own `WKWebView` (never to the window or the app): the page script plans them in the page's CSS pixels (`plan`), the
 window checks and sends them, and the answer says `synthetic: false`. That works in a window never shown, and the pointer
 and the person's keyboard never move (`tests/browser_webkit.rs`); a page view parked outside the window needs WebKit's
-first-responder switch on, which it has. Everything that would open native UI over the person's screen is never sent that
+first-responder switch on, which it has, and a shown page has it on while an action settles (3 s, or until the person uses the page).
+A file chooser or a camera/microphone prompt that an agent's click raises is denied on every page, unless the person used the page just before. Everything that would open native UI over the person's screen is never sent that
 way but as the DOM's own events with `synthetic: true` (a page that checks `isTrusted` may ignore them): a right click or
 Control- or Meta-click (a context menu or new window), hover, an HTML5 drag-and-drop (it starts WebKit's drag session), a
 click or key at a `select`, a colour/date/time field, a field with a `datalist`, a file field or a link that opens elsewhere,
 and keys with Control or Meta (the pasteboard and shortcuts). The page script refuses a click on an element another one
 covers (`covered`, naming what covers it, in the envelope; nothing is sent). `select` on a custom list opens it, finds the option
-by its text and chooses it, or answers `no_option` with the options and nothing left open (the window awaits the script's promise
+by its text and chooses it, or answers `no_option` with the options and the list closed again, or says it is still open (the window awaits the script's promise
 with `callAsyncJavaScript`). `upload` takes up to 10 files (10 MiB together): the card names every file, one answer covers that
 upload, and the page gets them as one `FileList`. A dialog (`alert`, `confirm`, `prompt`) is answered by the window's UI delegate
 (`unseen.rs`) as the action's `--dialog` says (dismissed by default) only within 10 s of that agent's action and while the person
