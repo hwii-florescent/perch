@@ -912,6 +912,7 @@ impl Browsers {
                 address::web_url(&meta.url)?;
                 let on_screen = page.is_some_and(|page| page.visible);
                 let shown = page.and_then(|page| page.shown_at);
+                let opener = self.popup_opener(&key);
                 Some(BrowserPageReport {
                     workspace_id: self.workspace_of(&key)?,
                     key,
@@ -921,7 +922,7 @@ impl Browsers {
                     focused_at: shown,
                     engine: Some("webkit".into()),
                     live: page.is_some_and(Page::live),
-                    opener: page.and_then(|page| page.everyday.opener.clone()),
+                    opener,
                 })
             })
             .collect();

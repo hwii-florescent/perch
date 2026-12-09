@@ -165,7 +165,7 @@ mod probe {
                     );
                         return;
                     }
-                    if let Some(name) = ["probe.bin", "report.bin", "moved.bin"]
+                    if let Some(name) = ["probe.bin", "report.bin", "moved.bin", "agent.bin"]
                         .into_iter()
                         .find(|name| path == format!("/{name}"))
                     {
@@ -187,6 +187,12 @@ mod probe {
                         ("200 OK", UNSEEN.to_string())
                     } else if path.starts_with("/done") {
                         ("200 OK", "<title>Done</title>sent".to_string())
+                    } else if path.starts_with("/frames") {
+                        ("200 OK", FRAMES.replace("PORT", &port.to_string()))
+                    } else if path.starts_with("/frame-same") {
+                        ("200 OK", FRAME_SAME.to_string())
+                    } else if path.starts_with("/popup-stay") {
+                        ("200 OK", "<title>Stays</title>stays".to_string())
                     } else if path.starts_with("/frame") {
                         ("200 OK", "<p>another origin's frame</p>".to_string())
                     } else if path.starts_with("/missing") {
@@ -218,6 +224,11 @@ mod probe {
                     "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nSet-Cookie: sid=c00kie\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
+                    // A request body that comes after its head is read, not left unread: closing a socket with unread
+                    // data resets it, and the page's request fails by a race of the probe's own.
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                    while stream.read(&mut head).is_ok_and(|n| n > 0) {}
                 });
             }
         });
@@ -263,6 +274,23 @@ mod probe {
         document.getElementById('prompt').addEventListener('click', () => said(D, 'd', 'prompt:' + prompt('Name?', 'def')));
         </script>"#;
 
+    /// An agent's page with a frame of its own origin, one of another (`localhost` is not `127.0.0.1`), a secret field, a
+    /// styled element, a link to a new window and a link to a download.
+    const FRAMES: &str = r#"<title>Frames</title><body style='margin:0;font:14px sans-serif'>
+        <button id=outer style='position:absolute;left:20px;top:10px;width:100px;height:30px'>Outer</button>
+        <iframe id=same src='/frame-same' style='position:absolute;left:40px;top:60px;width:300px;height:140px;border:0'></iframe>
+        <iframe id=cross src='http://localhost:PORT/frame' style='position:absolute;left:360px;top:60px;width:300px;height:80px;border:0'></iframe>
+        <input id=pw type=password value=hunter2 aria-label=Secret style='position:absolute;left:20px;top:220px;color:rgb(1,2,3)'>
+        <div id=styled role=button tabindex=0 style='position:absolute;left:20px;top:250px;width:120px;height:30px;color:rgb(10,20,30);background:rgb(200,210,220)'>Styled</div>
+        <a id=pop target=_blank href='/popup-stay' style='position:absolute;left:20px;top:290px'>Pop</a>
+        <a id=dl href='/agent.bin' style='position:absolute;left:120px;top:290px'>Agent file</a>"#;
+
+    /// The frame of its own origin in [`FRAMES`]: a button that says, in the page above, how it was clicked.
+    const FRAME_SAME: &str = r#"<title>Inner</title><body style='margin:0;font:14px sans-serif'>
+        <button id=in style='position:absolute;left:10px;top:10px;width:100px;height:30px' onclick="top.document.body.dataset.fc = (event.isTrusted ? 'trusted' : 'SYNTH') + ':' + location.pathname">Inside</button>
+        <input id=ipw type=password value=hunter2 aria-label='Inner secret' style='position:absolute;left:10px;top:60px'>
+        <p style='position:absolute;left:10px;top:90px'>Frame text</p>"#;
+
     /// A form an agent fills in and sends.
     const ACT: &str = "<title>Act</title><form action='/done'><label>Query <input name=q></label><button>Send</button></form>\
         <label for=f><span role=button>Choose file</span></label><input id=f type=file hidden>";
@@ -304,22 +332,23 @@ mod probe {
           x.open(method, abs(path), !sync); x.send(body);
           if (sync) resolve([x.status, seen.join(',')]);
         });
+        const mark = (text) => { document.documentElement.dataset.s = (document.documentElement.dataset.s || '') + text + ' '; };
         async function scenario(w, f, X, Req) {
-          const seen = []; let unhandled = 0;
+          const seen = []; let unhandled = 0; mark(w === window ? 'mine' : 'frame');
           w.addEventListener('unhandledrejection', (e) => { unhandled += 1; e.preventDefault(); });
           const post = await f(abs('/api/ok?token=abc'), { method: 'post', headers: { 'X-Secret': 'hunter2', Authorization: 'Bearer s3cret' }, body: 'password=hunter2' });
-          seen.push(['post', post.status, post.ok, (await post.text()).length > 0]);
-          seen.push(['missing', (await f(abs('/missing?x=1'))).status]);
+          seen.push(['post', post.status, post.ok, (await post.text()).length > 0]); mark('post');
+          seen.push(['missing', (await f(abs('/missing?x=1'))).status]); mark('missing');
           try { await f('http://127.0.0.1:1/gone'); } catch (e) { seen.push(['net', e.name, e.message]); }
           const stop = new w.AbortController(); const slow = f(abs('/slow'), { signal: stop.signal }); stop.abort();
-          try { await slow; } catch (e) { seen.push(['abort', e.name]); }
+          try { await slow; } catch (e) { seen.push(['abort', e.name]); } mark('abort');
           const stream = await f(abs('/stream')); const chunk = await stream.body.getReader().read();
-          seen.push(['stream', chunk.value.length > 0, chunk.done]);
+          seen.push(['stream', chunk.value.length > 0, chunk.done]); mark('stream');
           seen.push(['request', (await f(new Req(abs('/api/req'), { method: 'PUT' }))).status]);
           seen.push(['url', (await f(new w.URL(abs('/api/url')))).status]);
-          f('http://127.0.0.1:1/unhandled'); await sleep(300); seen.push(['unhandled', unhandled]);
+          f('http://127.0.0.1:1/unhandled'); await sleep(300); seen.push(['unhandled', unhandled]); mark('unhandled');
           f('http://127.0.0.1:1/handled').catch(() => {}); await sleep(300); seen.push(['handled', unhandled]);
-          seen.push(['xhr', await request(X, 'PATCH', '/api/x', false, 'b'), await request(X, 'GET', '/missing?y=1', true)]);
+          seen.push(['xhr', await request(X, 'PATCH', '/api/x', false, 'b'), await request(X, 'GET', '/missing?y=1', true)]); mark('xhr');
           return JSON.stringify(seen);
         }
         const HOOK = HOOK_SOURCE;
@@ -1387,7 +1416,7 @@ mod probe {
                         };
                         cookie(&key, "k1", true);
                         let person = answer(&mut rx, &pages, &exec, "k1").await.expect("cookies");
-                        let opened = format!("w1\n\0browser\n{}probe1", rules::AGENT_TAB);
+                        let opened = format!("w1\n\0browser\n{}0e1", rules::AGENT_TAB);
                         pages.borrow_mut().ensure(&opened, &form.replace("/form", "/done"));
                         handle.update(cx, |host, _, _| host.key = opened.clone()).unwrap();
                         redraw(cx, false);
@@ -1407,25 +1436,39 @@ mod probe {
                             person["cookie"].as_str().is_some_and(|c| c.contains("person=yes"))
                                 && agent["cookie"].as_str().is_some_and(|c| !c.contains("person=yes")),
                         );
-                        // Its window.open, even from a click's stand-in, makes no popup (one would be a tab of the
-                        // person's, kept and restored with their logins): the page goes there itself.
-                        let open = format!("window.open('{}', '_blank'); true", form.replace("/form", "/opener-file"));
+                        // Its window.open, from a click's stand-in, makes a page of the agent's own kind (never one of the
+                        // person's, kept and restored with their logins), in the agents' store.
+                        let open = format!("window.open('{}', '_blank'); true", form.replace("/form", "/done"));
                         let _ = pages.borrow_mut().command(&opened, "k3", "eval", Some(&open));
-                        let (mut popped, deadline) = (false, Instant::now() + Duration::from_secs(5));
-                        while pages.borrow().meta(&opened).title != "Opener file" && Instant::now() < deadline {
+                        let (mut popup, deadline) = (None::<String>, Instant::now() + Duration::from_secs(8));
+                        while popup.is_none() && Instant::now() < deadline {
                             pages.borrow_mut().poll();
                             while let Ok((k, event)) = rx.try_recv() {
                                 match event {
-                                    PageEvent::Popup { .. } => popped = true,
+                                    PageEvent::Popup { key: made, url } => popup = pages.borrow_mut().adopt_popup(&k, &made, &url),
                                     other => pages.borrow_mut().on_event(&k, other),
                                 }
                             }
                             pause(50).await;
                         }
+                        let popup = popup.unwrap_or_default();
+                        pause(1500).await;
+                        let title_script = "JSON.stringify({ ok: true, title: document.title })";
+                        let _ = pages.borrow_mut().command(&popup, "k5", "text", Some(title_script));
+                        let loaded = answer(&mut rx, &pages, &exec, "k5").await.unwrap_or_default();
+                        println!("browser_webkit: agent popup {popup:?} says {loaded}");
                         check(
-                            "a page an agent opened opens no popup: it goes there itself",
-                            !popped && pages.borrow().meta(&opened).title == "Opener file",
+                            "a page an agent opened opens a popup that is the agent's own page, naming its opener",
+                            rules::is_agent_key(&popup, "w1") && pages.borrow().popup_opener(&popup).as_deref() == Some(opened.as_str())
+                                && loaded["title"] == json!("Done"),
                         );
+                        cookie(&popup, "k4", false);
+                        let inherited = answer(&mut rx, &pages, &exec, "k4").await.expect("cookies");
+                        check(
+                            "and it holds none of the person's cookies either",
+                            inherited["cookie"].as_str().is_some_and(|c| !c.contains("person=yes")),
+                        );
+                        pages.borrow_mut().close(&popup);
                         pages.borrow_mut().close(&opened);
                         handle.update(cx, |host, _, _| host.key = key.clone()).unwrap();
                         // Pages agents open while nobody looks at them: live without a frame drawn, and Perch is not brought
@@ -1750,6 +1793,129 @@ mod probe {
                                         && place["lateDialogs"][0]["answer"] == json!("dismissed")
                                         && again["lateDialogs"] == json!([]),
                                 );
+
+                                // Frames, styles, popups and downloads of an agent's page.
+                                {
+                                    let page = form.replace("/form", "/frames");
+                                    pages.borrow_mut().go(&inp, &page);
+                                    check("the frames page loads", titled!(&inp, "Frames"));
+                                    pause(1000).await;
+                                    let seen = inp_ask!("snapshot", script(json!({ "verb": "snapshot" }), None).unwrap());
+                                    let doc = seen["doc"].as_str().unwrap_or_default().to_string();
+                                    let node = |name: &str| {
+                                        seen["nodes"].as_array().into_iter().flatten()
+                                            .find(|n| n["name"].as_str().is_some_and(|n| n.contains(name)))
+                                            .cloned()
+                                            .unwrap_or(serde_json::Value::Null)
+                                    };
+                                    let (inside, secret) = (node("Inside"), node("Inner secret"));
+                                    println!("browser_webkit: frames {}", seen["nodes"]);
+                                    check(
+                                        "a frame of the page's own origin is read: its button, with its origin and its box in the page's viewport",
+                                        inside["frame"] == json!(origin) && inside["box"] == json!([50, 70, 100, 30]),
+                                    );
+                                    let states = |role: &str| {
+                                        seen["nodes"].as_array().into_iter().flatten()
+                                            .filter(|n| n["role"] == json!(role))
+                                            .map(|n| n["states"].to_string())
+                                            .collect::<Vec<_>>()
+                                    };
+                                    let frames = states("iframe");
+                                    check(
+                                        "the frame of its own origin says open and the one of another origin closed, with nothing of what it holds",
+                                        frames.iter().any(|s| s.contains("open")) && frames.iter().any(|s| s.contains("closed"))
+                                            && !seen.to_string().contains("another origin"),
+                                    );
+                                    check(
+                                        "a secret field in a frame has no value",
+                                        secret["states"].to_string().contains("secret") && secret.get("value").is_none()
+                                            && !seen.to_string().contains("hunter2"),
+                                    );
+                                    let nodes = rules::check_snapshot(&rules::check_answer(&seen).unwrap()).unwrap();
+                                    check(
+                                        "the core keeps the rows of the page's own frame and drops a row said to be from another origin",
+                                        nodes.iter().any(|n| n.name == "Inside") && {
+                                            let mut other = seen.clone();
+                                            other["nodes"].as_array_mut().unwrap().iter_mut().for_each(|n| {
+                                                if n["frame"].is_string() {
+                                                    n["frame"] = json!("http://localhost:1");
+                                                }
+                                            });
+                                            !rules::check_snapshot(&rules::check_answer(&other).unwrap()).unwrap().iter().any(|n| n.name == "Inside")
+                                        },
+                                    );
+                                    let text = inp_ask!("text", script(json!({ "verb": "text" }), Some(&doc)).unwrap());
+                                    check(
+                                        "text includes the frame's text and not the other origin's",
+                                        text.to_string().contains("Frame text") && !text.to_string().contains("another origin"),
+                                    );
+                                    let call_in = |body: serde_json::Value, from: &serde_json::Value| {
+                                        let request = rules::parse_request(&body).unwrap();
+                                        let from = rules::Said {
+                                            role: from["role"].as_str().unwrap_or_default().into(),
+                                            name: from["name"].as_str().unwrap_or_default().into(),
+                                        };
+                                        let script = rules::action_script(&request, Some((doc.as_str(), &from)), None, &origin, None, true, None).unwrap();
+                                        rules::call_of(&script).unwrap()
+                                    };
+                                    let clicked = act!("click", call_in(json!({ "verb": "click", "ref": inside["ref"] }), &inside));
+                                    let log = page_says!("document.body.dataset.fc || ''");
+                                    check(
+                                        "a click on a button in the frame is real input there (the frame's own handler saw it trusted)",
+                                        clicked["ok"] == json!(true) && log["got"] == json!("trusted:/frame-same"),
+                                    );
+                                    // style: a fixed list; a secret field's layout only.
+                                    let (styled, pw) = (node("Styled"), node("Secret"));
+                                    let shown = inp_ask!("style", script(json!({ "verb": "style", "ref": styled["ref"] }), Some(&doc)).unwrap());
+                                    let hidden = inp_ask!("style", script(json!({ "verb": "style", "ref": pw["ref"] }), Some(&doc)).unwrap());
+                                    let (shown, hidden) = (shown.to_string(), hidden.to_string());
+                                    check(
+                                        "style gives an element's colours and layout",
+                                        shown.contains("rgb(10, 20, 30)") && shown.contains("rgb(200, 210, 220)"),
+                                    );
+                                    check(
+                                        "style of a password field gives its layout only, no colour and no value",
+                                        hidden.contains("display") && !hidden.contains("rgb(1, 2, 3)") && !hidden.contains("hunter2"),
+                                    );
+                                    // A download's file name, as the page's server gave it.
+                                    let link = node("Agent file");
+                                    act!("click", call_in(json!({ "verb": "click", "ref": link["ref"] }), &link));
+                                    pause(1500).await;
+                                    let place = inp_ask!("where", perch_core::browser_agent::where_script());
+                                    println!("browser_webkit: where {place}");
+                                    check(
+                                        "the window counts a download and names its file",
+                                        place["downloads"] == json!(1) && place["downloadNames"] == json!(["agent.bin"]),
+                                    );
+                                    // A link to a new window of an agent's page opens a page of the agent's own.
+                                    let pop = node("Pop");
+                                    let call = call_in(json!({ "verb": "click", "ref": pop["ref"] }), &pop);
+                                    pages.borrow_mut().agent_command(&inp, "pop", "click", &json!({ "call": call })).unwrap();
+                                    let (mut adopted, mut answered) = (None::<String>, false);
+                                    let deadline = Instant::now() + Duration::from_secs(10);
+                                    while !(answered && adopted.is_some()) && Instant::now() < deadline {
+                                        pages.borrow_mut().poll();
+                                        while let Ok((k, event)) = rx.try_recv() {
+                                            match event {
+                                                PageEvent::Popup { key: made, url } => adopted = pages.borrow_mut().adopt_popup(&k, &made, &url),
+                                                PageEvent::Answer { request, .. } if request == "pop" => answered = true,
+                                                other => pages.borrow_mut().on_event(&k, other),
+                                            }
+                                        }
+                                        pause(50).await;
+                                    }
+                                    let popup = adopted.unwrap_or_default();
+                                    println!("browser_webkit: popup key {popup:?}");
+                                    check(
+                                        "a new window of an agent's page is a page of the agent's own kind, which names its opener",
+                                        rules::is_agent_key(&popup, "w1") && pages.borrow().popup_opener(&popup).as_deref() == Some(inp.as_str()),
+                                    );
+                                    pause(1000).await;
+                                    let _ = pages.borrow_mut().command(&popup, "pt", "text", Some("JSON.stringify({ ok: true, title: document.title })"));
+                                    let titled = answer(&mut rx, &pages, &exec, "pt").await.unwrap_or_default();
+                                    check("the popup loads", titled["title"] == json!("Stays"));
+                                    pages.borrow_mut().close(&popup);
+                                }
                             }
                             check("no window, menu, popover or panel was opened by any of it", app_windows() == windows_before);
                             check(
@@ -1800,6 +1966,10 @@ mod probe {
                         }
                         let title = pages.borrow().meta(&key).title.clone();
                         println!("browser_webkit: requests page says {title}");
+                        if !title.ends_with("same alone") {
+                            let _ = pages.borrow_mut().command(&key, "rq-out", "text", Some("JSON.stringify({ ok: true, out: (document.getElementById('out') || {}).textContent, stage: document.documentElement.dataset.s })"));
+                            println!("browser_webkit: requests page out {:?}", answer(&mut rx, &pages, &exec, "rq-out").await);
+                        }
                         check(
                             "a page's fetch and XMLHttpRequest behave as a frame's unwrapped ones (results, errors, an abort, a stream, a Request and a URL as input, unhandled rejections, event order), and the hook's source wraps nothing on a non-local address",
                             title == "Requests same alone",
