@@ -17082,6 +17082,7 @@ function s2(e) {
     a2(e).then((k) => {
       if (!(!u.current || g < m.current.shown || y !== b.current)) {
         if (!k) {
+          if (g !== m.current.asked) return;
           c((T) => T.sessionId === e ? T : { sessionId: e, state: null });
           return;
         }

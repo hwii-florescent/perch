@@ -123,7 +123,8 @@ export function useInbound(sessionId: string): { state: InboundState; settled: b
     const during = connection.current;
     void ask(sessionId).then((state) => {
       if (!live.current || asked < order.current.shown || during !== connection.current) return;
-      if (!state) { setAnswer((was) => (was.sessionId === sessionId ? was : { sessionId, state: null })); return; }
+      // A newer request is out: its answer or its failure decides, not this older one's.
+      if (!state) { if (asked !== order.current.asked) return; setAnswer((was) => (was.sessionId === sessionId ? was : { sessionId, state: null })); return; }
       order.current.shown = asked;
       setAnswer({ sessionId, state });
     });

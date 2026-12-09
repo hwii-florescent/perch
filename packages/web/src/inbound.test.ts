@@ -67,6 +67,26 @@ it("never goes back to an answer asked for before the one it shows", async () =>
   await act(async () => root.unmount());
 });
 
+it("an older request that fails while a newer one is out does not end the wait", async () => {
+  vi.useFakeTimers();
+  usePerchStore.setState({ connected: true, sessions: [] });
+  let settled: boolean | undefined;
+  const Shown = () => { settled = useInbound("s1").settled; return null; };
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(createElement(Shown)));
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  await act(async () => tell({ type: "inbound.changed", sessionId: "s1" }));
+  const asks = send.mock.calls.flatMap(([message]) => (message.type === "inbound.get" ? [message.requestId] : []));
+  expect(asks).toHaveLength(2);
+  // The first times out while the second is still out.
+  await act(async () => { vi.advanceTimersByTime(4000); });
+  expect(settled).toBe(false);
+  await act(async () => tell({ type: "inbound.state", requestId: asks[1], sessionId: "s1", mode: "accept", held: [], stopped: true }));
+  expect(settled).toBe(true);
+  await act(async () => root.unmount());
+  vi.useRealTimers();
+});
+
 it("is settled only once the core has answered, or failed to, and never for an answer it was not asked", async () => {
   vi.useFakeTimers();
   usePerchStore.setState({ connected: true, sessions: [] });
