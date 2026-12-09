@@ -67,6 +67,9 @@ pub fn agent_acted(web: *mut AnyObject) {
 pub(super) fn give(page: *mut AnyObject) {
     note(&GIVEN, page);
     stamp(page);
+    // The person's press ends WebKit's hold on the keyboard for an agent's action (`view.rs`) before it takes it.
+    // SAFETY: `page` is a live WKWebView, main thread.
+    unsafe { super::unseen::keep_keyboard(page, false) };
 }
 
 /// The page does not have the keyboard (now, or as of this moment).

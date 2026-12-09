@@ -31,9 +31,11 @@ pub(super) struct At {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Plan {
+    /// Clicks `from` to `clicks` (a double click's second one is sent alone, after the page was asked again).
     Click {
         at: At,
         clicks: isize,
+        from: isize,
         flags: usize,
     },
     Drag {
@@ -123,6 +125,10 @@ pub(super) fn plan_of(plan: &Value) -> Option<Plan> {
             Some(Plan::Click {
                 at: point(plan)?,
                 clicks: clicks as isize,
+                from: plan["from"]
+                    .as_i64()
+                    .filter(|f| (1..=2).contains(f))
+                    .unwrap_or(1) as isize,
                 flags: flags(&plan["modifiers"], true)?,
             })
         }
@@ -179,8 +185,13 @@ pub(super) unsafe fn send(web: *mut AnyObject, plan: &Plan, zoom: f64) -> Result
             }
         };
         match plan {
-            Plan::Click { at, clicks, flags } => {
-                for n in 1..=*clicks {
+            Plan::Click {
+                at,
+                clicks,
+                from,
+                flags,
+            } => {
+                for n in *from..=*clicks {
                     mouse(1, *at, n, *flags);
                     mouse(2, *at, n, *flags);
                 }
@@ -242,6 +253,7 @@ mod tests {
             Some(Plan::Click {
                 at: At { x: 10.5, y: 4. },
                 clicks: 2,
+                from: 1,
                 flags: SHIFT | ALT
             })
         );

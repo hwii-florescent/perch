@@ -219,6 +219,7 @@ mod probe {
         <button id=blocked style='position:absolute;left:20px;top:50px;width:100px;height:30px'>Blocked</button>
         <div id=veil style='position:absolute;left:0;top:40px;width:160px;height:50px;z-index:5;background:#ccc'>Cookie banner</div>
         <button id=dbl style='position:absolute;left:20px;top:100px;width:100px;height:30px'>Twice</button>
+        <button id=swap style='position:absolute;left:140px;top:100px;width:100px;height:30px' onclick="this.replaceWith(Object.assign(document.createElement('select'), { id: 'swapsel', innerHTML: '<option>A</option>', style: 'position:absolute;left:140px;top:100px;width:100px;height:30px' }))">Swap</button>
         <div id=card role=button tabindex=0 style='position:absolute;left:20px;top:150px;width:100px;height:30px;background:#9cf'>Card</div>
         <div id=slot role=button tabindex=0 style='position:absolute;left:200px;top:150px;width:100px;height:30px;background:#9fc'>Slot</div>
         <input id=range type=range min=0 max=10 value=5 aria-label=Level style='position:absolute;left:20px;top:200px;width:200px'>
@@ -232,6 +233,7 @@ mod probe {
         <button id=alert style='position:absolute;left:300px;top:50px'>Alert</button>
         <button id=confirm style='position:absolute;left:300px;top:90px'>Confirm</button>
         <button id=prompt style='position:absolute;left:300px;top:130px'>Prompt</button>
+        <button id=tardy style='position:absolute;left:420px;top:90px'>Tardy</button>
         <script>
         // The agent's script lives in its own world and sees the page's DOM, not its variables: the log is in the DOM.
         const L = [], D = [];
@@ -239,13 +241,14 @@ mod probe {
         for (const t of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown'])
           addEventListener(t, e => said(L, 'l', [t, e.isTrusted ? 'trusted' : 'SYNTH', e.target.id || e.target.tagName, e.detail, e.key || '', e.code || '', e.keyCode || 0, e.shiftKey ? 1 : 0]), true);
         // A safety net for the probe only: a regression that sends real input to the select opens no pop-up on the screen.
-        for (const t of ['mousedown', 'keydown']) addEventListener(t, e => { if (e.target.id === 'sel') e.preventDefault(); }, true);
+        for (const t of ['mousedown', 'keydown']) addEventListener(t, e => { if (e.target.id === 'sel' || e.target.id === 'swapsel') e.preventDefault(); }, true);
         const list = document.getElementById('list'), combo = document.getElementById('combo');
         combo.addEventListener('click', () => { list.hidden = !list.hidden; combo.setAttribute('aria-expanded', String(!list.hidden)); });
         for (const li of list.children) li.addEventListener('click', () => { combo.textContent = li.textContent; list.hidden = true; combo.setAttribute('aria-expanded', 'false'); });
         document.getElementById('slot').addEventListener('mouseup', e => { said(D, 'd', 'dropped:' + e.isTrusted); document.getElementById('slot').after(document.getElementById('card')); });
         document.getElementById('alert').addEventListener('click', () => { alert('Hi'); said(D, 'd', 'alert'); });
         document.getElementById('confirm').addEventListener('click', () => said(D, 'd', 'confirm:' + confirm('Sure?')));
+        document.getElementById('tardy').addEventListener('click', () => setTimeout(() => said(D, 'd', 'tardy:' + confirm('Too late?')), 2500));
         document.getElementById('prompt').addEventListener('click', () => said(D, 'd', 'prompt:' + prompt('Name?', 'def')));
         </script>"#;
 
@@ -1537,6 +1540,18 @@ mod probe {
                                         && logged(&log, "click", "dbl").iter().any(|e| e[3] == json!(2))
                                         && logged(&log, "dblclick", "dbl").iter().all(|e| e[1] == "trusted"),
                                 );
+                                // A button that turns into a pick list under the pointer after the first click: no second click.
+                                let swap = node("Swap");
+                                let swapped = act!("click", call_for(json!({ "verb": "click", "ref": swap["ref"], "clicks": 2 }), Some(&swap), None, None));
+                                let log = page_says!("JSON.parse(document.body.dataset.l || '[]')");
+                                println!("browser_webkit: swapped {swapped} log {:?}", log["got"]);
+                                check(
+                                    "a double click whose element was swapped after the first click sends no second one",
+                                    swapped["ok"] == json!(false)
+                                        && !logged(&log, "click", "swap").is_empty()
+                                        && logged(&log, "mousedown", "swapsel").is_empty()
+                                        && logged(&log, "click", "swapsel").is_empty(),
+                                );
                                 // A button under a banner is not clicked: the answer is refused as covered.
                                 let blocked = node("Blocked");
                                 let refused = act!("click", call_for(json!({ "verb": "click", "ref": blocked["ref"] }), Some(&blocked), None, None));
@@ -1659,6 +1674,22 @@ mod probe {
                                     said["got"] == json!(["dropped:true", "alert", "confirm:false", "confirm:true", "prompt:Bo", "prompt:null"])
                                         && notes == ["alert:dismissed", "confirm:dismissed", "confirm:accepted", "prompt:Bo", "prompt:dismissed"]
                                         && counted["dialogs"] == json!(5),
+                                );
+                                // A dialog that comes after its action settled is dismissed, never answered as that action chose, and
+                                // the agent is told with the next read of where the page is.
+                                let tardy = node("Tardy");
+                                act!("click", call_for(json!({ "verb": "click", "ref": tardy["ref"], "dialog": "accept" }), Some(&tardy), None, None));
+                                pause(3500).await;
+                                let said = page_says!("JSON.parse(document.body.dataset.d || '[]').filter(x => x.startsWith('tardy'))");
+                                let place = inp_ask!("where", perch_core::browser_agent::where_script());
+                                let again = inp_ask!("where", perch_core::browser_agent::where_script());
+                                println!("browser_webkit: tardy {:?} late {:?}", said["got"], place["lateDialogs"]);
+                                check(
+                                    "a dialog after its action settled is dismissed, and told once with the next read",
+                                    said["got"] == json!(["tardy:false"])
+                                        && place["lateDialogs"][0]["kind"] == json!("confirm")
+                                        && place["lateDialogs"][0]["answer"] == json!("dismissed")
+                                        && again["lateDialogs"] == json!([]),
                                 );
                             }
                             check("no window, menu, popover or panel was opened by any of it", app_windows() == windows_before);
@@ -2327,8 +2358,8 @@ mod probe {
                     let _ = answer(&mut rx, &pages, &exec, "g1a").await;
                     pages.borrow_mut().command("page", "g1", "click", Some(grab)).unwrap();
                     answer(&mut rx, &pages, &exec, "g1").await.expect("the page focused its field");
-                    // While an agent's action settles WebKit is told not to give the window's keyboard to the page; after,
-                    // a page that takes it is the key monitor's to deal with.
+                    // WebKit is told not to give the window's keyboard to the page after an agent's action, until the person's
+                    // own input goes to the page.
                     pause(700).await;
                     check(
                         "a page that focuses itself while an agent's action settles does not get the keyboard",
@@ -2346,6 +2377,7 @@ mod probe {
                         pause(50).await;
                     }
                     let took = pages.borrow().page_has_keyboard();
+                    check("a page that focuses itself long after an agent's action still gets no keyboard", !took);
                     unsafe { send(key(number, "y", 16, false)) };
                     unsafe {
                         let w: *mut AnyObject = msg_send![parent, window];
@@ -2358,8 +2390,8 @@ mod probe {
                         pages.borrow_mut().on_event(&key, event);
                     }
                     check(
-                        "a page that took the keyboard itself after an agent's action gets no key: the window does",
-                        took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
+                        "a page that focused itself after an agent's action gets no key: the window does",
+                        pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
                     );
 
                     // A page that has the keyboard when an agent acts, which the person then leaves for the window,
@@ -2374,7 +2406,7 @@ mod probe {
                         .agent_command("page", "g2a", "focus", &serde_json::json!({ "call": { "verb": "act", "action": "focus", "ref": "e9999" } }))
                         .unwrap();
                     let _ = answer(&mut rx, &pages, &exec, "g2a").await;
-                    // Once the action has settled (WebKit's switch goes off) a page's own focus is the monitor's to handle.
+                    // The person has not used the page since: WebKit still keeps the window's keyboard from it.
                     for _ in 0..34 {
                         pages.borrow_mut().poll();
                         pages.borrow_mut().keep_keyboard_out();
@@ -2404,7 +2436,7 @@ mod probe {
                     }
                     check(
                         "a page that focuses later, after the person went back to the window, gets no key",
-                        took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
+                        !took && pages.borrow().meta("page").title == "key x" && !pages.borrow().page_has_keyboard(),
                     );
                     drop(monitor);
 

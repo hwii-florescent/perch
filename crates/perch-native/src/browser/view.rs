@@ -727,6 +727,12 @@ fn element_rect(answer: &Value, zoom: f64) -> Result<CgRect, String> {
     })
 }
 
+/// Whether WebKit is still told not to give the window's keyboard to a page: since an agent's action (`since`), and until
+/// the person's own mouse or key input goes to the page, so a field the page focuses later never takes it from them.
+fn suppressing(web: *mut AnyObject, since: Option<std::time::Instant>) -> bool {
+    since.is_some_and(|at| super::keys::input_at(web).is_none_or(|input| input <= at))
+}
+
 /// The page script that counts again what `made` shows: over a picture's own box (its element may have moved or grown
 /// since), else `script` as it was (a PDF's whole page).
 fn recount_script(script: &str, made: &Value) -> String {
@@ -913,8 +919,11 @@ impl PageView for WryPage {
         // SAFETY: main thread, live WKWebView (an NSView).
         unsafe {
             let _: () = msg_send![self.web(), setAccessibilityHidden: Bool::new(parked)];
-            // A shown page keeps WebKit's switch on while an agent's action settles (`relax_keyboard`).
-            super::unseen::keep_keyboard(self.web(), parked || self.suppressed_at.is_some());
+            // A shown page keeps WebKit's switch on after an agent's action until the person uses the page.
+            super::unseen::keep_keyboard(
+                self.web(),
+                parked || suppressing(self.web(), self.suppressed_at),
+            );
         }
     }
 
@@ -971,12 +980,7 @@ impl PageView for WryPage {
     }
 
     fn relax_keyboard(&mut self, parked: bool) {
-        let Some(at) = self.suppressed_at.filter(|_| !parked) else {
-            return;
-        };
-        // The person's own press in the page ends it at once; else the action has settled by then.
-        let person = super::keys::input_at(self.web()).is_some_and(|input| input > at);
-        if person || at.elapsed() > std::time::Duration::from_secs(3) {
+        if !parked && self.suppressed_at.is_some() && !suppressing(self.web(), self.suppressed_at) {
             self.suppressed_at = None;
             // SAFETY: main thread, live WKWebView.
             unsafe { super::unseen::keep_keyboard(self.web(), false) };
@@ -1015,6 +1019,13 @@ impl PageView for WryPage {
                     let (back, forward) = unsafe { history(&web) };
                     fields.insert("back".into(), json!(back));
                     fields.insert("forward".into(), json!(forward));
+                    // Dialogs dismissed after their action settled: told with the next read of where the page is.
+                    fields.insert(
+                        "lateDialogs".into(),
+                        json!(super::unseen::take_late(
+                            Retained::as_ptr(&web) as *mut AnyObject
+                        )),
+                    );
                 }
                 answer
             }))
@@ -1103,8 +1114,10 @@ impl PageView for WryPage {
 
     fn evaluate(&mut self, request: &str, script: &str) {
         let (done, world) = (self.answer(request), self.world());
-        // What the script planned as real input is sent now, and the agent is told it was real (not synthetic).
         let (web, zoom) = (self.web.clone(), self.zoom);
+        let call = perch_core::browser_agent::call_of(script);
+        let (again_world, again_call) = (world.clone(), call.clone());
+        // What the script planned as real input is sent now, and the agent is told it was real (not synthetic).
         let done: Done = Box::new(move |result| {
             let Ok(Value::Object(mut answer)) = result else {
                 return done(result);
@@ -1112,25 +1125,77 @@ impl PageView for WryPage {
             let Some(plan) = answer.remove("plan") else {
                 return done(Ok(Value::Object(answer)));
             };
-            let sent = super::input::plan_of(&plan)
-                // SAFETY: WebKit answers the script on the main thread; the WKWebView is alive (held).
-                .ok_or("no_native_input")
-                .and_then(|plan| unsafe {
-                    super::input::send(Retained::as_ptr(&web) as *mut AnyObject, &plan, zoom)
-                });
-            match sent {
-                Ok(()) => {
-                    answer.insert("synthetic".into(), json!(false));
-                    done(Ok(Value::Object(answer)))
+            let page = Retained::as_ptr(&web) as *mut AnyObject;
+            // SAFETY (all sends): WebKit answers the script on the main thread; the WKWebView is alive (held).
+            let plan = super::input::plan_of(&plan);
+            let refused =
+                |code: &str| Ok(json!({ "ok": false, "error": code, "mayHaveStarted": false }));
+            match plan {
+                // A double click: the first click, then the page is asked again whether the same element is under the
+                // same point; the second is sent only if it is, else nothing more is (a native menu must not open).
+                Some(super::input::Plan::Click {
+                    at,
+                    clicks: 2,
+                    from: 1,
+                    flags,
+                }) => {
+                    let first = super::input::Plan::Click {
+                        at,
+                        clicks: 1,
+                        from: 1,
+                        flags,
+                    };
+                    if let Err(code) = unsafe { super::input::send(page, &first, zoom) } {
+                        return done(refused(code));
+                    }
+                    let Some(mut call) = again_call else {
+                        return done(refused("no_native_input"));
+                    };
+                    call["recheck"] = json!({ "x": at.x, "y": at.y });
+                    let script = perch_core::browser_agent::page_script(&call);
+                    let second: Done = Box::new(move |again| {
+                        let planned = match &again {
+                            Ok(again) if again["ok"] == json!(true) => {
+                                super::input::plan_of(&again["plan"])
+                            }
+                            _ => None,
+                        };
+                        match planned {
+                            Some(plan) => match unsafe { super::input::send(page, &plan, zoom) } {
+                                Ok(()) => {
+                                    answer.insert("synthetic".into(), json!(false));
+                                    done(Ok(Value::Object(answer)))
+                                }
+                                Err(code) => done(Ok(
+                                    json!({ "ok": false, "error": code, "mayHaveStarted": true }),
+                                )),
+                            },
+                            // The page said it moved, or could not be asked: what the first click did is left.
+                            None => done(match again {
+                                Ok(Value::Object(refusal)) if refusal["ok"] == json!(false) => {
+                                    Ok(Value::Object(refusal))
+                                }
+                                _ => Ok(
+                                    json!({ "ok": false, "error": "moved", "mayHaveStarted": true }),
+                                ),
+                            }),
+                        }
+                    });
+                    // SAFETY: main thread, live WKWebView.
+                    unsafe { evaluate_in_world(page, again_world, &script, second, true) }
                 }
-                Err(code) => done(Ok(
-                    json!({ "ok": false, "error": code, "mayHaveStarted": false }),
-                )),
+                Some(plan) => match unsafe { super::input::send(page, &plan, zoom) } {
+                    Ok(()) => {
+                        answer.insert("synthetic".into(), json!(false));
+                        done(Ok(Value::Object(answer)))
+                    }
+                    Err(code) => done(refused(code)),
+                },
+                None => done(refused("no_native_input")),
             }
         });
         // A list the page draws when it likes is waited for in the script, which answers when it has chosen.
-        let asynchronous = perch_core::browser_agent::call_of(script)
-            .is_some_and(|call| call["action"] == "select");
+        let asynchronous = call.is_some_and(|call| call["action"] == "select");
         // SAFETY: main thread, live WKWebView.
         unsafe { evaluate_in_world(self.web(), world, script, done, asynchronous) }
     }

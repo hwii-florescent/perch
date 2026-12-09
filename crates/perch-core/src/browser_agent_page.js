@@ -733,16 +733,43 @@
         // A file field, or a label for one (a click inside it activates the field).
         const label = el.closest("label");
         if (fileInput(el) || (label && fileInput(label.control))) return refuse("file_chooser");
+        const mods = Array.isArray(request.modifiers) ? request.modifiers : [];
+        // The second click of a double click, asked after the window sent the first: once the page has handled that
+        // one, the same element must be under the same point and still plain; else nothing more is sent (a page that
+        // swapped in a picker gets no click). Async: the first click reaches the page when it does.
+        // ponytail: a page that swaps the element later than its own click handler (a timer) is not seen.
+        if (request.recheck) {
+          return (async () => {
+            for (let tries = 0; tries < 30 && !state.first; tries++) await pause(50);
+            const there = request.recheck;
+            const again = state.first ? aim(el) : { error: "moved" };
+            if (!request.native || again.error || !plainHit(el, again.hit) ||
+                Math.abs(again.x - there.x) > 1 || Math.abs(again.y - there.y) > 1) {
+              return reply({ ok: false, error: "moved", mayHaveStarted: true });
+            }
+            guardPickers();
+            return reply({ ok: true, plan: { kind: "click", x: again.x, y: again.y, clicks: 2, from: 2, modifiers: mods }, before });
+          })();
+        }
         const aimed = aim(el);
         if (aimed.error) return refuse(aimed.error, aimed);
         const clicks = request.clicks === 2 ? 2 : 1;
-        const mods = Array.isArray(request.modifiers) ? request.modifiers : [];
         const right = request.button === "right";
         // Real input (the window's, when it has it): a menu a right click or Control-click opens, a picker or a
         // new window (Meta) would open over the person's screen, so those stay the page's own events.
         const real = request.native && !right && !mods.includes("Control") && !mods.includes("Meta") &&
           plainHit(el, aimed.hit);
-        if (real) { guardPickers(); return reply({ ok: true, plan: { kind: "click", x: aimed.x, y: aimed.y, clicks, modifiers: mods }, before }); }
+        if (real) {
+          guardPickers();
+          if (clicks === 2) {
+            // What the second click waits for: the page's own handling of the first (a real one, `isTrusted`).
+            state.first = 0;
+            const mark = (event) => { if (event.isTrusted) { state.first = 1; view.removeEventListener("click", mark, true); } };
+            view.addEventListener("click", mark, true);
+            setTimeout(() => view.removeEventListener("click", mark, true), 3000);
+          }
+          return reply({ ok: true, plan: { kind: "click", x: aimed.x, y: aimed.y, clicks, modifiers: mods }, before });
+        }
         const flags = modifiers(mods), at = { clientX: aimed.x, clientY: aimed.y };
         const pressed = (n) => {
           for (const type of n === 1 ? mouseKinds : mouseKinds.slice(3)) {

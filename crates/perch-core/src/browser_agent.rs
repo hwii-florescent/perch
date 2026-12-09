@@ -185,6 +185,7 @@ pub fn next_for(code: &str, page: Option<&str>, sent: Sent) -> String {
         "stale_ref"
         | "navigated"
         | "covered"
+        | "moved"
         | "not_multiple"
         | "no_native_input"
         | "not_found"
@@ -1673,6 +1674,10 @@ pub fn window_refusal(code: &str) -> Refusal {
             "no_option",
             "that select or list has no option with that value or label (one that is not multiple takes one); the list was closed again unless the answer says it is still open",
         ),
+        "moved" => Refusal::new(
+            "moved",
+            "the first click of a double click landed, then what is under that point changed (a page swapped the element), so the second was not sent: look at the page before anything else",
+        ),
         "covered" => Refusal::new(
             "covered",
             "something else is on top of that element where a click would land, so nothing was clicked: close or scroll away what covers it, or take a new snapshot",
@@ -2559,6 +2564,8 @@ pub struct Place {
     /// answer any.
     pub dialogs: Option<u64>,
     pub dialog_notes: Vec<DialogNote>,
+    /// Dialogs dismissed since the window last told: ones that came after an action had settled.
+    pub late_dialogs: Vec<DialogNote>,
 }
 
 /// One dialog the page raised and the window answered for an agent's action.
@@ -2574,6 +2581,8 @@ pub struct DialogNote {
     pub origin: String,
     /// It came from another site than the page shows now (a page the action passed through): said, never shown.
     pub other_site: bool,
+    /// It came after the action it followed had settled: dismissed, whatever that action's answer was.
+    pub late: bool,
 }
 
 /// A `where` answer (or an action's `before`), or the window's refusal.
@@ -2593,27 +2602,33 @@ pub fn check_place(raw: &Value) -> Result<Place, Refusal> {
         back: raw["back"].as_str().map(String::from),
         forward: raw["forward"].as_str().map(String::from),
         dialogs: raw["dialogs"].as_u64(),
-        dialog_notes: raw["dialogNotes"]
-            .as_array()
-            .map(|notes| {
-                notes
-                    .iter()
-                    .filter_map(|note| {
-                        let kind = note["kind"]
-                            .as_str()
-                            .filter(|k| matches!(*k, "alert" | "confirm" | "prompt"))?;
-                        Some(DialogNote {
-                            kind: kind.into(),
-                            message: clip(note["message"].as_str().unwrap_or_default(), 300),
-                            answer: clip(note["answer"].as_str().unwrap_or_default(), 300),
-                            origin: note["origin"].as_str().unwrap_or_default().into(),
-                            other_site: false,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        dialog_notes: dialog_notes(&raw["dialogNotes"], false),
+        late_dialogs: dialog_notes(&raw["lateDialogs"], true),
     })
+}
+
+/// The dialogs a window listed (`late`: they came after an action had settled).
+fn dialog_notes(raw: &Value, late: bool) -> Vec<DialogNote> {
+    raw.as_array()
+        .map(|notes| {
+            notes
+                .iter()
+                .filter_map(|note| {
+                    let kind = note["kind"]
+                        .as_str()
+                        .filter(|k| matches!(*k, "alert" | "confirm" | "prompt"))?;
+                    Some(DialogNote {
+                        kind: kind.into(),
+                        message: clip(note["message"].as_str().unwrap_or_default(), 300),
+                        answer: clip(note["answer"].as_str().unwrap_or_default(), 300),
+                        origin: note["origin"].as_str().unwrap_or_default().into(),
+                        other_site: false,
+                        late,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// What an action's page script answered: whether it began, that its events were the DOM's own (`synthetic`), what
@@ -2690,8 +2705,9 @@ impl Effects {
                     let new = b.saturating_sub(a) as usize;
                     let notes = &after.dialog_notes;
                     let here = origin(&after.url);
-                    notes[notes.len().saturating_sub(new)..]
-                        .iter()
+                    // The late ones came while no action of this run was settling: told with the next action.
+                    let late = before.late_dialogs.iter().chain(&after.late_dialogs);
+                    late.chain(&notes[notes.len().saturating_sub(new)..])
                         .map(|note| match here.as_deref() {
                             // What a page of another site said is not shown under this page's origin.
                             Some(here) if note.origin != here => DialogNote {
@@ -2737,8 +2753,13 @@ impl Effects {
                 ));
                 continue;
             }
+            let when = if note.late {
+                " after an earlier action had settled"
+            } else {
+                ""
+            };
             out.push(format!(
-                "The page raised {} {} dialog: {} It was {}.",
+                "The page raised {} {} dialog{when}: {} It was {}.",
                 if note.kind == "alert" { "an" } else { "a" },
                 note.kind,
                 quote(&clip(&redact_urls_in(&note.message), 300)),
@@ -2936,7 +2957,8 @@ pub fn tabs(pages: &[Listed], readable: &dyn Fn(&str) -> bool, as_json: bool) ->
                 out
             })
             .collect();
-        return json!({ "pages": list });
+        // `input`: this core takes the click flags, drag and dialogs of real input (the CLI asks before using them).
+        return json!({ "pages": list, "input": true });
     }
     if pages.is_empty() {
         return json!({ "text": "No browser page of this workspace is open in a Perch window.\n" });
@@ -4001,6 +4023,16 @@ mod tests {
     }
 
     #[test]
+    fn the_list_of_pages_says_this_core_takes_real_input() {
+        let out = tabs(&[], &|_| true, true);
+        assert_eq!(
+            out["input"],
+            json!(true),
+            "the CLI asks before it sends a flag an older core would ignore"
+        );
+    }
+
+    #[test]
     fn real_input_is_what_only_a_window_with_it_can_do_and_a_plain_click_needs_nothing_new() {
         let parse = |body: Value| parse_request(&body);
         let needs = |body: Value| parse(body).unwrap().needs_input();
@@ -4047,6 +4079,7 @@ mod tests {
             answer: answer.into(),
             origin: "https://shop.test".into(),
             other_site: false,
+            late: false,
         };
         let before = Place {
             dialogs: Some(1),

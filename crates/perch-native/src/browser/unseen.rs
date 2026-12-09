@@ -91,17 +91,21 @@ thread_local! {
     /// How an agent chose to answer a dialog its last action raises, by `WKWebView`, and when it acted.
     static ARMED: std::cell::RefCell<std::collections::HashMap<usize, (String, std::time::Instant, String)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+    /// Dialogs dismissed after their action's settle window, by `WKWebView`, until a read of where the page is hands
+    /// them over (`take_late`).
+    static LATE: std::cell::RefCell<std::collections::HashMap<usize, Vec<serde_json::Value>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
     /// Dialogs answered for an agent, by `WKWebView`: how many so far, and the latest.
     static NOTES: std::cell::RefCell<std::collections::HashMap<usize, (u64, std::collections::VecDeque<serde_json::Value>)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// How long after an agent's action a dialog is still its own: one a script raises on a timer comes late.
-/// ponytail: it is answered as the agent chose, but only the dialogs that came before the action's effects were
-/// read (about a second) are listed in them, and one answer is kept per page (the latest action's); a dialog on a
-/// page the agent had no grant for meanwhile is listed under the page's current address. Upgrade path: key the
-/// notes by the frame's origin and report the rest to the next read.
-const DIALOG_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long an agent's answer to a dialog lives: the settle window of its action, in which the core reads what the
+/// action did. A dialog after it is dismissed (never another action's answer) and told with the agent's next action,
+/// until the person uses the page or `LATE_UNTIL` has passed.
+const DIALOG_WINDOW: std::time::Duration =
+    perch_core::browser_agent::SETTLE.saturating_add(std::time::Duration::from_millis(500));
+const LATE_UNTIL: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// An agent acts on `web`: a dialog its action raises is answered as `answer` (`accept`, `dismiss` or a prompt's text).
 pub(super) fn arm(web: *mut AnyObject, answer: &str, origin: &str) {
@@ -129,28 +133,42 @@ pub(super) fn notes(web: *mut AnyObject) -> (u64, Vec<serde_json::Value>) {
     })
 }
 
-/// The agent's answer when it is the agent's dialog: it acted in the last `DIALOG_WINDOW` and the person has not
-/// used the page since. A dialog the person's own input raises is theirs, and goes where it went before.
-fn agents_answer(web: &AnyObject) -> Option<String> {
-    armed(web).map(|(answer, _)| answer)
+/// Whether an agent acted on `web` and the person has not used it since: what the page asks for is no one's (a file
+/// chooser, say), and a dialog it raises is the agent's, answered or dismissed.
+fn agent_acted_on(web: &AnyObject) -> bool {
+    armed(web).is_some()
 }
 
-/// The armed answer and the origin it was armed for, while it is still the agent's dialog.
-fn armed(web: &AnyObject) -> Option<(String, String)> {
+/// The answer armed for `web`, the origin it was armed for, and whether the settle window of that action is over.
+fn armed(web: &AnyObject) -> Option<(String, String, bool)> {
     let page = web as *const AnyObject as *mut AnyObject;
     let (answer, at, origin) = ARMED.with(|armed| armed.borrow().get(&(page as usize)).cloned())?;
-    (at.elapsed() < DIALOG_WINDOW && super::keys::input_at(page).is_none_or(|input| input < at))
-        .then_some((answer, origin))
+    let age = at.elapsed();
+    (age < LATE_UNTIL && super::keys::input_at(page).is_none_or(|input| input < at)).then_some((
+        answer,
+        origin,
+        age >= DIALOG_WINDOW,
+    ))
 }
 
-/// How a dialog of `frame` is answered for an agent: as it chose when the dialog is from the origin it acted on,
-/// else dismissed (a page the action passed through on to another site gets none of what the agent typed).
-fn agents_answer_for(web: &AnyObject, frame: &AnyObject) -> Option<String> {
-    let (answer, origin) = armed(web)?;
-    Some(if origin_of(frame) == origin {
-        answer
+/// How a dialog of `frame` is answered for an agent, and whether it is a late one: as the agent chose when it is from the
+/// origin it acted on and its action is still settling, else dismissed (a page the action passed through on to another
+/// site, or a later dialog, gets none of what the agent typed or another action chose).
+fn agents_answer_for(web: &AnyObject, frame: &AnyObject) -> Option<(String, bool)> {
+    let (answer, origin, late) = armed(web)?;
+    Some(if !late && origin_of(frame) == origin {
+        (answer, false)
     } else {
-        "dismiss".into()
+        ("dismiss".into(), late)
+    })
+}
+
+/// The dialogs dismissed after their action settled, since the last call (what `where` hands the core).
+pub(super) fn take_late(web: *mut AnyObject) -> Vec<serde_json::Value> {
+    LATE.with(|late| {
+        late.borrow_mut()
+            .remove(&(web as usize))
+            .unwrap_or_default()
     })
 }
 
@@ -177,10 +195,28 @@ fn origin_of(frame: &AnyObject) -> String {
     }
 }
 
-fn note(web: &AnyObject, frame: &AnyObject, kind: &str, message: *mut AnyObject, answer: &str) {
+fn note(
+    web: &AnyObject,
+    frame: &AnyObject,
+    kind: &str,
+    late: bool,
+    message: *mut AnyObject,
+    answer: &str,
+) {
     // SAFETY: WebKit's message is nil or a live NSString, main thread.
     let message = unsafe { super::view::nsstring(message) }.unwrap_or_default();
     let origin = origin_of(frame);
+    if late {
+        LATE.with(|late| {
+            let mut late = late.borrow_mut();
+            let list = late.entry(web as *const AnyObject as usize).or_default();
+            list.push(serde_json::json!({ "kind": kind, "message": message, "answer": answer, "origin": origin }));
+            if list.len() > 20 {
+                list.remove(0);
+            }
+        });
+        return;
+    }
     NOTES.with(|notes| {
         let mut notes = notes.borrow_mut();
         let entry = notes.entry(web as *const AnyObject as usize).or_default();
@@ -244,8 +280,8 @@ define_class!(
             frame: &AnyObject,
             done: &block2::DynBlock<dyn Fn()>,
         ) {
-            if let Some(answer) = agents_answer_for(web, frame) {
-                note(web, frame, "alert", message, if answer == "dismiss" { "dismissed" } else { "accepted" });
+            if let Some((answer, late)) = agents_answer_for(web, frame) {
+                note(web, frame, "alert", late, message, if answer == "dismiss" { "dismissed" } else { "accepted" });
                 return done.call(());
             }
             let inner = &*self.ivars().0;
@@ -268,9 +304,9 @@ define_class!(
             frame: &AnyObject,
             done: &block2::DynBlock<dyn Fn(Bool)>,
         ) {
-            if let Some(answer) = agents_answer_for(web, frame) {
+            if let Some((answer, late)) = agents_answer_for(web, frame) {
                 let accept = answer != "dismiss";
-                note(web, frame, "confirm", message, if accept { "accepted" } else { "dismissed" });
+                note(web, frame, "confirm", late, message, if accept { "accepted" } else { "dismissed" });
                 return done.call((Bool::new(accept),));
             }
             let inner = &*self.ivars().0;
@@ -294,9 +330,9 @@ define_class!(
             frame: &AnyObject,
             done: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
         ) {
-            if let Some(answer) = agents_answer_for(web, frame) {
+            if let Some((answer, late)) = agents_answer_for(web, frame) {
                 if answer == "dismiss" {
-                    note(web, frame, "prompt", message, "dismissed");
+                    note(web, frame, "prompt", late, message, "dismissed");
                     return done.call((std::ptr::null_mut(),));
                 }
                 // SAFETY: WebKit's default text is nil or a live NSString, main thread.
@@ -305,7 +341,7 @@ define_class!(
                 } else {
                     answer
                 };
-                note(web, frame, "prompt", message, if given.is_empty() { "accepted" } else { &given });
+                note(web, frame, "prompt", late, message, if given.is_empty() { "accepted" } else { &given });
                 let text = objc2_foundation::NSString::from_str(&given);
                 return done.call((Retained::as_ptr(&text) as *mut AnyObject,));
             }
@@ -350,7 +386,7 @@ fn asked(web: &AnyObject) -> bool {
 
 /// Whether a panel or permission `web` asks for goes to no one (`Unasked::theirs_to_deny`).
 fn denies(agent_page: bool, web: &AnyObject) -> bool {
-    (agent_page || agents_answer(web).is_some()) && !asked(web)
+    (agent_page || agent_acted_on(web)) && !asked(web)
 }
 
 impl Unasked {
@@ -396,15 +432,51 @@ mod tests {
             denies(false, page_ref),
             "a click of an agent has the activation a file chooser needs: no panel"
         );
-        assert_eq!(agents_answer(page_ref).as_deref(), Some("dismiss"));
+        assert!(agent_acted_on(page_ref));
         super::super::keys::stamp(page);
         assert!(
             !denies(false, page_ref) && !denies(true, page_ref),
             "the person's own use is theirs"
         );
         assert!(
-            agents_answer(page_ref).is_none(),
+            !agent_acted_on(page_ref),
             "a dialog after the person used the page is theirs"
         );
+    }
+
+    #[test]
+    fn an_answer_lives_only_as_long_as_its_actions_settle_window() {
+        // SAFETY: a plain NSObject stands for the page.
+        let page: *mut AnyObject = unsafe { msg_send![class!(NSObject), new] };
+        let page_ref = unsafe { &*page };
+        let armed_ago = |seconds: u64| {
+            ARMED.with(|armed| {
+                armed.borrow_mut().insert(
+                    page as usize,
+                    (
+                        "accept".to_string(),
+                        std::time::Instant::now() - std::time::Duration::from_secs(seconds),
+                        "https://a.test".to_string(),
+                    ),
+                )
+            });
+            armed(page_ref)
+        };
+        let (answer, _, late) = armed_ago(0).expect("just acted");
+        assert_eq!(
+            (answer.as_str(), late),
+            ("accept", false),
+            "inside the settle window it is the action's answer"
+        );
+        let (_, _, late) = armed_ago(5).expect("still the agent's page");
+        assert!(
+            late,
+            "after it the dialog is late: dismissed, never that answer"
+        );
+        assert!(
+            armed_ago(700).is_none(),
+            "long after, it is no one's but the page's own default"
+        );
+        assert_eq!(take_late(page), Vec::<serde_json::Value>::new());
     }
 }
