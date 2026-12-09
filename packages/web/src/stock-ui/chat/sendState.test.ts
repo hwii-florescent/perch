@@ -30,5 +30,6 @@ describe("sendState", () => {
     expect(state({ draft: "hi", ready: false }).reason).toBe("Connecting to CLI…");
     expect(state({ draft: "hi", ready: false, stopped: true }).reason).toMatch(/^This bot is stopped\. Start it from its menu in the sidebar or in Settings > Bots\.$/);
     expect(state({ working: true, controlling: false })).toMatchObject({ action: "stop", disabled: true });
+    expect(state({ draft: "hi", ready: false, checking: true })).toMatchObject({ disabled: true, reason: null });
   });
 });

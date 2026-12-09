@@ -8,6 +8,8 @@ import { expect, it, vi } from "vitest";
 const stops = vi.hoisted(() => [] as unknown[][]);
 vi.mock("./agentTerminals", () => ({ onStopNotConfirmed: () => {}, isWatchingAgent: () => false, stopAgent: (...args: unknown[]) => { stops.push(args); return true; } }));
 const { usePerchStore } = await import("./store");
+const { socket } = await import("./ws");
+const realDeleteSession = usePerchStore.getState().deleteSession;
 const { useSplitSets } = await import("./splitSets");
 const { useFileTabs } = await import("./fileTabs");
 const { activeWorkspaceSessions } = await import("./store");
@@ -82,6 +84,48 @@ it("a bot's closed tab leaves the strip and the files stay on screen, until its 
   usePerchStore.getState().switchSession("bot");
   expect(strip()).toContain("bot");
   useFileTabs.setState({ tabs: [], active: null });
+});
+
+it("closing the former session of a deleted bot leaves its home for the app's home, as closing a live bot's tab does, and keeps a file open there", () => {
+  // The bot is gone: the session has no botName, and its Project is still listed to no one.
+  const former = { ...(session("former") as object), cliProviderId: "claude", workspaceId: "w" };
+  // The store's own deletion: the core is told, and the move away from the session is applied while it is still listed.
+  const sent = vi.spyOn(socket, "send").mockImplementation(() => {});
+  const deleted = () => sent.mock.calls.filter(([message]) => message.type === "session.delete");
+  const state = (workspaceProjects: unknown[], hostId = "local") => usePerchStore.setState({
+    sessions: [{ ...former, hostId }], sessionId: "former", activeWorkspaceId: "w", settings: { warnCloseAgent: false } as never,
+    workspaces: [{ id: "w", projectId: "bots", hostId, path: "/home/.perch/bots/night" }] as never, workspaceProjects: workspaceProjects as never,
+    deleteSession: realDeleteSession,
+  } as never);
+  state([{ id: "p" }]);
+  requestCloseSession("former");
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: null });
+  // With a file open in the home, the workspace stays on screen.
+  state([{ id: "p" }]);
+  useFileTabs.setState({ tabs: [{ workspaceId: "w", path: "a.md" }] as never, active: "w\na.md" });
+  requestCloseSession("former");
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: "w" });
+  expect(useFileTabs.getState().active).toBe("w\na.md");
+  useFileTabs.setState({ tabs: [], active: null });
+  // A snapshot that is ready with no Project listed is known too; a Project that is listed, another computer's, or a list
+  // not yet known is no bot's home.
+  state([]);
+  usePerchStore.setState({ workspaceSnapshotByHost: { local: { state: "ready" } } as never });
+  requestCloseSession("former");
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: null });
+  // Refreshing it does not make it unknown again.
+  state([]);
+  usePerchStore.setState({ workspaceSnapshotByHost: { local: { state: "loading", revision: 3 } } as never });
+  requestCloseSession("former");
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: null });
+  usePerchStore.setState({ workspaceSnapshotByHost: {} });
+  for (const [projects, host] of [[[{ id: "bots" }], "local"], [[{ id: "p" }], "h"], [[], "local"]] as const) {
+    state([...projects], host);
+    requestCloseSession("former");
+    expect(usePerchStore.getState().activeWorkspaceId).toBe("w");
+  }
+  expect(deleted()).toHaveLength(7);
+  sent.mockRestore();
 });
 
 it("the guard keeps the sub-sessions by default and closes them on its own button", () => {

@@ -11,7 +11,7 @@ const LABEL = {
 export function sendState(input) {
     const reason = !input.connected ? "Reconnecting…"
         : input.exited ? "The CLI exited"
-            : !input.ready ? (input.stopped ? BOT_STOPPED : "Connecting to CLI…")
+            : !input.ready ? (input.stopped ? BOT_STOPPED : input.checking ? null : "Connecting to CLI…")
                 : !input.controlling ? "Take control to send"
                     : input.uploading ? "Uploading attachment…"
                         : null;
@@ -19,6 +19,6 @@ export function sendState(input) {
     const action = input.sending ? "sending"
         : input.working && !hasDraft ? (input.stopping ? "stopping" : "stop")
             : input.working ? (input.whileWorking === "queue" ? "queue" : "steer") : "send";
-    const disabled = action === "sending" || action === "stopping" || reason !== null || (action !== "stop" && !hasDraft);
+    const disabled = action === "sending" || action === "stopping" || reason !== null || !input.ready || (action !== "stop" && !hasDraft);
     return { action, label: LABEL[action], disabled, reason: action === "sending" || action === "stopping" ? null : reason };
 }

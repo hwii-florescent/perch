@@ -56,7 +56,9 @@ fn state() -> State {
         "id": "alpha", "title": "alpha", "cwd": "/work", "createdAt": 0, "status": "idle",
         "hostId": "local", "cliProviderId": "claude"}, {
         "id": "bravo", "title": "bravo", "cwd": "/work", "createdAt": 1, "status": "idle",
-        "hostId": "local", "cliProviderId": "claude"}]})));
+        "hostId": "local", "cliProviderId": "claude"}, {
+        "id": "night", "title": "night", "cwd": "/work", "createdAt": 2, "status": "idle",
+        "hostId": "local", "cliProviderId": "claude", "botName": "Night"}]})));
     state
 }
 
@@ -660,4 +662,66 @@ fn main() {
         "the drawer is open"
     );
     assert_eq!(bars(&mut rig).len(), 1, "still one bar, the lead's");
+
+    // A bot's session also asks what it holds for the person (`inbound.get`) beside its cards. When only that answer
+    // fails the chip would stay as it was until the next change or connection: it is asked for again.
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "night".into(), Some("claude".into()), cx)
+        })
+    });
+    // The first two answers fail (the window's own repeat, asked while it waited, is the second); the next is only
+    // asked for by the retry.
+    let failing = std::cell::Cell::new(2);
+    let night = |rig: &mut Rig| -> Vec<String> {
+        rig.draw();
+        let mut kinds = Vec::new();
+        while let Ok(command) = rig.asked.try_recv() {
+            let Command::Ask { frame, reply } = command else {
+                continue;
+            };
+            if frame["sessionId"] != "night" {
+                let _ = reply.send(Ok(json!({"cards": []})));
+                continue;
+            }
+            kinds.push(frame["type"].as_str().unwrap().to_string());
+            let _ = reply.send(match frame["type"].as_str() {
+                Some("inbound.get") if failing.get() > 0 => {
+                    failing.set(failing.get() - 1);
+                    Err("the core did not answer".into())
+                }
+                Some("inbound.get") => {
+                    Ok(json!({"mode": "accept", "held": [{"id": "m1"}], "posts": []}))
+                }
+                _ => Ok(json!({"sessionId": "night", "cards": []})),
+            });
+        }
+        kinds
+    };
+    let chip = |rig: &mut Rig| {
+        rig.drawn()
+            .contains(&"terminal-suggestions-chip".to_string())
+    };
+    night(&mut rig);
+    // The tab is left before the first failure is read, so the retries fall due while another tab is shown.
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "bravo".into(), Some("claude".into()), cx)
+        })
+    });
+    for _ in 0..8 {
+        night(&mut rig);
+        rig.cx.advance_clock(std::time::Duration::from_secs(3));
+    }
+    assert_eq!(failing.get(), 0, "it asked a bot's session for both");
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "night".into(), Some("claude".into()), cx)
+        })
+    });
+    night(&mut rig);
+    assert!(
+        chip(&mut rig),
+        "the message that waits is on the chip, with no change told"
+    );
 }

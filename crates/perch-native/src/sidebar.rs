@@ -1668,9 +1668,24 @@ mod tests {
                 "isSsh": false, "version": "1",
             }))
         };
+        let pending = |state: &State, host: &str| {
+            let view = navigation::View {
+                host_id: host.into(),
+                ..Default::default()
+            };
+            navigation::navigation(&state.store(), &view).saved_bots_pending
+        };
+        assert!(
+            pending(&state, LOCAL),
+            "drawn before the core has said what it keeps"
+        );
         assert!(
             !state.apply(&info(json!([]))).contains(&Request::Bots),
             "an older core"
+        );
+        assert!(
+            !pending(&state, LOCAL),
+            "and not for a core that keeps none"
         );
         assert_eq!(state.store().saved_bots, None);
         assert!(state
@@ -1678,6 +1693,11 @@ mod tests {
             .contains(&Request::Bots));
         state.asked(&Request::Bots, "b1");
         assert_eq!(state.store().saved_bots, None, "until listed");
+        assert!(
+            pending(&state, LOCAL),
+            "the heading is drawn before the list"
+        );
+        assert!(!pending(&state, "h"), "another computer's");
 
         let night = json!({"leadSessionId": "lead", "state": "running", "subSessions": 2,
             "sourceProblems": {"slack": "not_authed"}});
@@ -1693,6 +1713,7 @@ mod tests {
              "problem": {"label": "Slack has a problem", "detail": "not_authed"}},
         ]);
         assert_eq!(listed(&state), known);
+        assert!(!pending(&state, LOCAL), "nothing is pending once listed");
         let on = |host: &str| navigation::View {
             host_id: host.into(),
             ..Default::default()

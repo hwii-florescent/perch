@@ -76,7 +76,7 @@ export function useNativeChat({ sessionId, providerId, terminalProviderId = prov
   const { rows: family, refresh: refreshFamily } = useCrew(sessionId);
   const canActOnFamily = usePerchStore((state) => state.serverInfo?.capabilities?.includes("crew.actions.v1") === true);
   const { cards: suggestions } = useSuggestions(sessionId);
-  const { state: inbound } = useInbound(sessionId);
+  const { state: inbound, settled: inboundSettled } = useInbound(sessionId);
   const fileLinks = useMemo(() => (canLinkFiles && workspaceId ? { workspaceId, hostId } : undefined), [canLinkFiles, workspaceId, hostId]);
   const [snapshot, setSnapshot] = useState<NativeUiSnapshot | null>(null);
   const [status, setStatus] = useState<AgentLifecycleStatus | null>(null);
@@ -286,7 +286,7 @@ export function useNativeChat({ sessionId, providerId, terminalProviderId = prov
       },
     },
     // Deliver and discard go under this chat's input lease, like typing in it; the mode, and a stopped bot's posts, need none.
-    inbound: { state: inbound, act: (click) => actOnInbound({ sessionId, ...click, generation: generation() } as InboundAction) },
+    inbound: { state: inbound, checking: !!session?.botName && !inboundSettled, act: (click) => actOnInbound({ sessionId, ...click, generation: generation() } as InboundAction) },
     lastTurn, loadTurnDiff, older, findHits,
     openSession: (id) => usePerchStore.getState().switchSession(id),
   };

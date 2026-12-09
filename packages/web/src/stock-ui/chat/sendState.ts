@@ -16,6 +16,8 @@ export interface SendStateInput {
   ready: boolean;
   /** This chat is a bot's and the bot is stopped: there is no CLI to connect to until it is started. */
   stopped?: boolean;
+  /** This chat is a bot lead's and the core has not yet said whether it is stopped: no reason to give, and nothing to send to. */
+  checking?: boolean;
   /** This view holds the agent's input lease. */
   controlling: boolean;
   exited: boolean;
@@ -49,7 +51,7 @@ const LABEL: Record<ComposerAction, string> = {
 export function sendState(input: SendStateInput): SendState {
   const reason = !input.connected ? "Reconnecting…"
     : input.exited ? "The CLI exited"
-    : !input.ready ? (input.stopped ? BOT_STOPPED : "Connecting to CLI…")
+    : !input.ready ? (input.stopped ? BOT_STOPPED : input.checking ? null : "Connecting to CLI…")
     : !input.controlling ? "Take control to send"
     : input.uploading ? "Uploading attachment…"
     : null;
@@ -57,6 +59,6 @@ export function sendState(input: SendStateInput): SendState {
   const action: ComposerAction = input.sending ? "sending"
     : input.working && !hasDraft ? (input.stopping ? "stopping" : "stop")
     : input.working ? (input.whileWorking === "queue" ? "queue" : "steer") : "send";
-  const disabled = action === "sending" || action === "stopping" || reason !== null || (action !== "stop" && !hasDraft);
+  const disabled = action === "sending" || action === "stopping" || reason !== null || !input.ready || (action !== "stop" && !hasDraft);
   return { action, label: LABEL[action], disabled, reason: action === "sending" || action === "stopping" ? null : reason };
 }

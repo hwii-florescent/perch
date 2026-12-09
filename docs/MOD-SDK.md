@@ -347,7 +347,7 @@ within what it is given, drag, menus and look.
   listed only with `showTerminals`. `bots` are the host's bots by name, each
   lead followed by its jobs, which are in no list of the Project they run in.
   `savedBots` (the desktop window, this computer only) also has the bots
-  without a session, with each one's state and a source's problem.
+  without a session, with each one's state and a source's problem. `savedBotsPending` is true there until the list arrives.
 - `nestSessions(list)` puts each sub-session after its lead.
 - `useSessionFolders()`: for a host without projects, its sessions by folder.
 - `useAddProject()` registers a folder (`add(path, name?, hostId?)`, `status`,

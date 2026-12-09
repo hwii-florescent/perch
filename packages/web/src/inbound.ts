@@ -101,26 +101,36 @@ export function useInboundAvailable(): boolean {
   return usePerchStore((state) => state.serverInfo?.capabilities?.includes(CAPABILITY) === true);
 }
 
-/** The mode and held messages of `sessionId`; the default (accepting, nothing held) while unknown. */
-export function useInbound(sessionId: string): { state: InboundState; refresh: () => void } {
+/** The mode and held messages of `sessionId`; the default (accepting, nothing held) while unknown. `settled`: the core
+ * has answered (or failed to) for this session, or will not be asked, so what `state` says is no longer a guess. */
+export function useInbound(sessionId: string): { state: InboundState; settled: boolean; refresh: () => void } {
   const connected = usePerchStore((state) => state.connected);
   const local = usePerchStore((state) => (state.sessions.find((session) => session.id === sessionId)?.hostId ?? "local") === "local");
   const capable = useInboundAvailable();
-  const [answer, setAnswer] = useState<{ sessionId: string; state: InboundState }>({ sessionId, state: NONE });
+  // `state: null`: asked and not answered (an error or a timeout), which still ends the wait.
+  const [answer, setAnswer] = useState<{ sessionId: string; state: InboundState | null }>({ sessionId: "", state: NONE });
   const enabled = connected && local && capable;
   const live = useRef(true);
   // Answers can arrive out of order: one asked for before the one shown never replaces it.
   const order = useRef({ asked: 0, shown: 0 });
+  // Counts the changes of `enabled`: what a request asked in an earlier one comes to (its answer, or its failure when the
+  // connection goes) says nothing of this one.
+  const connection = useRef(0);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const refresh = useCallback(() => {
     if (!enabled) return;
     const asked = ++order.current.asked;
+    const during = connection.current;
     void ask(sessionId).then((state) => {
-      if (!live.current || !state || asked < order.current.shown) return;
+      if (!live.current || asked < order.current.shown || during !== connection.current) return;
+      // A newer request is out: its answer or its failure decides, not this older one's.
+      if (!state) { if (asked !== order.current.asked) return; setAnswer((was) => (was.sessionId === sessionId ? was : { sessionId, state: null })); return; }
       order.current.shown = asked;
       setAnswer({ sessionId, state });
     });
   }, [enabled, sessionId]);
+  // An answer from an earlier connection says nothing of this one: the core is asked again, and until it answers the bot may have started or stopped meanwhile.
+  useEffect(() => { connection.current++; if (!enabled) setAnswer({ sessionId: "", state: NONE }); }, [enabled]);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     if (!enabled) return;
@@ -128,5 +138,6 @@ export function useInbound(sessionId: string): { state: InboundState; refresh: (
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   }, [enabled, sessionId, refresh]);
-  return { state: enabled && answer.sessionId === sessionId ? answer.state : NONE, refresh };
+  const answered = enabled && answer.sessionId === sessionId;
+  return { state: (answered && answer.state) || NONE, settled: !enabled || answered, refresh };
 }

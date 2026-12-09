@@ -10,6 +10,12 @@ it("says nothing while ready, and never shows unknown as ready", () => {
   expect(nowLine({ ...base, ready: false })).toEqual({ text: "Connecting to CLI…", tone: "quiet" });
 });
 
+it("says nothing about a bot lead the core has not yet answered for, never connecting and never stopped", () => {
+  expect(nowLine({ ...base, ready: false, checking: true })).toBeNull();
+  expect(nowLine({ ...base, ready: false, checking: true, stopped: true })!.text).toMatch(/^This bot is stopped/);
+  expect(nowLine({ ...base, ready: false, checking: true, connected: false })!.text).toBe("Reconnecting…");
+});
+
 it("says a stopped bot has no CLI to connect to, and how to start it", () => {
   const stopped = { ...base, ready: false, stopped: true };
   expect(nowLine(stopped)!.text).toBe("This bot is stopped. Start it from its menu in the sidebar or in Settings > Bots.");
