@@ -193,7 +193,7 @@ pub const BROWSER_COMMANDS: &str = "
                           One element's computed styles from a fixed list (colours, font, size,
                           spacing, layout), as Design mode reads them. A password, card or
                           one-time-code field gives its layout only. Read-only; needs a window
-                          that knows local pages, and a local page.
+                          that knows local pages.
   perch browser pdf [--page <id>] [file.pdf] [--json]
                           The whole page as a PDF; prints where. Read-only.
   perch browser wait --text <text> | --gone <ref> | --ref <ref> | --url <address or /path> | --load [--page <id>] [--timeout <ms>]
@@ -562,9 +562,10 @@ Browser pages
   - A frame of the page's own origin is part of the page: snapshot and text list what is in it (its
     rows are marked as the frame's), and a click or a typed key reaches an element in it. The
     frame's row says open. A frame of another origin, another port of the same site included, is
-    a closed box: its row says closed, nothing in it is read, and nothing reaches it.
+    a closed box: its row says closed, nothing in it is read, and real input is not aimed at it.
   - A link or script of a page you opened that opens a new window gives you a page of your own: it
-    counts against the 4 pages and the effects name its id (use it with --page). A download your
+    counts against the 4 pages (past them it is closed again and the effects say so) and the effects
+    name its id (use it with --page). A download your
     action starts shows its file name in the effects, as the page's server gave it; you cannot read
     the file or choose where it goes.
   - A command the window did not answer within 10 seconds is unconfirmed and is not sent again.

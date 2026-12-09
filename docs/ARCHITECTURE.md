@@ -1173,7 +1173,7 @@ navigation delegate is given for each frame, the page script in every frame, ref
 fixed list Design mode keeps, and a secret field's layout only (the core checks it again). A popup of a page an agent opened
 (`window.open`, `target=_blank`) is a tab of the agent's own kind in its opener's store: the window reports it with its
 `opener`, the core adds it to the run's pages (so it counts towards `OPEN_MAX`, `--page` reaches it, and the action's
-effects name its id), and a download's file name, as the page's server gave it, goes in the effects inside the envelope.
+effects name its id; the newest beyond the limit are closed again at the run's next action and the effects say so), and a download's file name, as the page's server gave it, goes in the effects inside the envelope.
 
 **Agents acting on pages, and consent** (`agent_consent.rs` grant rules and card table, `server/agent_consent.rs`
 viewers, answers and the sweep, `server/browser_agent.rs` actions; `perch browser open|goto|back|forward|reload|

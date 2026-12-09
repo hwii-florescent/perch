@@ -364,6 +364,12 @@ mod probe {
           const reuse = new XMLHttpRequest();
           await new Promise((done) => { reuse.addEventListener('loadend', done, { once: true }); reuse.open('GET', abs('/reuse/a')); reuse.send(); });
           await new Promise((done) => { reuse.addEventListener('loadend', done, { once: true }); reuse.open('POST', abs('/reuse/b')); reuse.send('x'); });
+          // A chain: the next request sent from the previous one's own load handler.
+          const chain = new XMLHttpRequest(); let links = 0;
+          await new Promise((done) => {
+            chain.onload = () => { if (links++ < 1) { chain.open('GET', abs('/chain/b')); chain.send(); } else done(); };
+            chain.open('GET', abs('/chain/a')); chain.send();
+          });
           document.head.append(Object.assign(document.createElement('base'), { href: abs('/based/') }));
           await fetch('rel.json');
           document.body.append(Object.assign(document.createElement('pre'), { id: 'out', textContent: mine + '\n' + native }));
@@ -2019,6 +2025,11 @@ mod probe {
                             "a reused XMLHttpRequest gives one row for each send, at its own address, and a relative address resolves under the page's base",
                             text.matches("/reuse/a").count() == 1 && text.contains("xmlhttprequest POST 200") && text.matches("/reuse/b").count() == 1
                                 && text.contains("/based/rel.json"),
+                        );
+                        check(
+                            "a request the page sends from the previous one's own load handler is recorded with its own status, once each",
+                            text.lines().filter(|l| l.contains("/chain/a") && l.contains("GET 200")).count() == 1
+                                && text.lines().filter(|l| l.contains("/chain/b") && l.contains("GET 200")).count() == 1,
                         );
                         let lower = raw.to_ascii_lowercase();
                         check(

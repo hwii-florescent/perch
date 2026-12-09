@@ -756,16 +756,24 @@ impl Registry {
 
     /// The newest popups of `run` beyond `OPEN_MAX` pages in `workspace`: a link's new window may not make more pages than
     /// `open` may.
-    fn popups_over_cap(&self, run: &str, workspace: &str) -> Vec<String> {
+    fn popups_over_cap(&self, run: &str, workspace: &str, keep: &str) -> Vec<String> {
         let inner = self.0.lock().unwrap();
+        let live: HashSet<&str> = (inner.windows.values())
+            .flat_map(|w| w.pages.iter().map(|p| p.report.key.as_str()))
+            .collect();
         let prefix = format!("{workspace}\n\0browser\n");
+        // As `open` counts them: a page the person closed no longer does, one no window has reported yet still does.
         let mine: Vec<&Opened> = inner
             .opened
             .iter()
             .filter(|o| o.run == run && o.key.starts_with(&prefix))
+            .filter(|o| o.seen_at.is_none() || live.contains(o.key.as_str()))
             .collect();
         let extra = mine.len().saturating_sub(rules::OPEN_MAX);
-        let mut popups: Vec<&Opened> = mine.into_iter().filter(|o| o.told.is_none()).collect();
+        // Never the page the action was on.
+        let mut popups: Vec<&Opened> = (mine.into_iter())
+            .filter(|o| o.told.is_none() && o.key != keep)
+            .collect();
         // Adopted later is later in the list.
         popups.reverse();
         popups
@@ -1819,9 +1827,9 @@ async fn act(
     // is not named here (perch browser tabs lists it). ponytail: no wait for the window's next report.
     // A link's new window may not make more pages than `open` may: the newest beyond the limit are closed again.
     // ponytail: counted when the window has reported them, so one that comes later goes at the run's next action.
-    for key in ctx
-        .registry
-        .popups_over_cap(&identity.incarnation, &identity.workspace_id)
+    for key in
+        ctx.registry
+            .popups_over_cap(&identity.incarnation, &identity.workspace_id, &target.key)
     {
         if close_page(ctx, identity, &key).await.is_ok() {
             effects.popups_closed += 1;
@@ -3613,17 +3621,18 @@ mod tests {
         assert_eq!(registry.popups_of("other", &opener), Vec::<String>::new());
         assert_eq!(registry.opened_by("other", &id(&popup(0))), None);
         // With the opener the run has 3 pages: under the limit nothing is over it.
-        assert!(registry.popups_over_cap("run", "w1").is_empty());
-        // Five more make 8: the newest four are over OPEN_MAX (4), and an `open` then takes the least recently used.
+        assert!(registry.popups_over_cap("run", "w1", "").is_empty());
+        // Four more make 7: the newest three are over OPEN_MAX (4), and an `open` then takes the least recently used.
         pages.extend((2..6).map(|n| from_opener(&popup(n))));
         registry.report("A", &out, pages);
-        let over = registry.popups_over_cap("run", "w1");
-        assert_eq!(
-            over,
-            vec![popup(5), popup(4), popup(3), popup(2)][..over.len()]
-        );
-        assert_eq!(over.len(), 7 - rules::OPEN_MAX);
+        let over = registry.popups_over_cap("run", "w1", "");
+        assert_eq!(over, vec![popup(5), popup(4), popup(3)]);
         assert!(!over.contains(&opener) && !over.contains(&popup(0)));
+        // The page an action was on stays.
+        assert_eq!(
+            registry.popups_over_cap("run", "w1", &popup(5)),
+            vec![popup(4), popup(3), popup(2)]
+        );
         assert!(
             matches!(
                 registry.open_slot(&agent(), "http://localhost:3000/", false, 99),
@@ -3635,6 +3644,11 @@ mod tests {
             ),
             "popups count: a further open at the limit takes the least recently used"
         );
+        // A page the person closed no longer counts: with the others gone nothing is over the limit.
+        let mut some = vec![report(&opener, "w1", "http://localhost:3000/", true, None)];
+        some.extend((0..2).map(|n| from_opener(&popup(n))));
+        registry.report("A", &out, some);
+        assert!(registry.popups_over_cap("run", "w1", "").is_empty());
     }
 
     #[test]

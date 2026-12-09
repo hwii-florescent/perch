@@ -110,6 +110,7 @@
     let row = null;
     try {
       if (typeof event.detail === "string" && event.detail.length <= 4 * MAX_URL) row = JSON.parse(event.detail);
+      else capture.network.dropped += 1;
     } catch (e) { row = null; }
     if (!row || typeof row !== "object") return;
     if (row.hooked === true) { hooked = true; return; }

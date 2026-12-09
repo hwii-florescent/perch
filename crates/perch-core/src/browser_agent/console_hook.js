@@ -144,8 +144,10 @@
   const requestMethod = getter(Request_, "method");
   const responseStatus = getter(Response_, "status");
   const xhrStatus = getter(typeof XMLHttpRequest === "function" ? XMLHttpRequest : null, "status");
+  const xhrReadyState = getter(typeof XMLHttpRequest === "function" ? XMLHttpRequest : null, "readyState");
   const thenOf = Promise.prototype.then;
   const addListener = EventTarget.prototype.addEventListener;
+  const removeListener = EventTarget.prototype.removeEventListener;
   const requestLimit = { second: -Infinity, sent: 0, dropped: 0, counting: false };
 
   function sendRequest(detail) {
@@ -215,7 +217,7 @@
       if (typeof given === "string") method = given;
       else if (given === null) method = "";
     }
-    return { method: toText(method).slice(0, 16), url };
+    return { method: toText(method).slice(0, 16), url: url.slice(0, 2048) };
   }
 
   const aborted = (error) => {
@@ -253,8 +255,10 @@
   }
 
   const Xhr = typeof XMLHttpRequest === "function" ? XMLHttpRequest : null;
-  if (Xhr && xhrStatus) {
+  if (Xhr && xhrStatus && xhrReadyState) {
     const known = new WeakMap();
+    // The requests whose own events this hook already listens to (each once, whatever the page reuses it for).
+    const listening = new WeakSet();
     const originalOpen = Xhr.prototype.open;
     const originalSend = Xhr.prototype.send;
     Xhr.prototype.open = {
@@ -263,9 +267,9 @@
         try {
           const text = typeof args[1] === "string" ? absolute(args[1]) : "";
           let url = text;
-          if (typeof args[1] === "object" && args[1] !== null) url = apply(hrefOf, args[1], []);
+          if (typeof args[1] === "object" && args[1] !== null) url = apply(hrefOf, args[1], []).slice(0, 2048);
           known.set(this, { method: typeof args[0] === "string" ? args[0].slice(0, 16) : "", url,
-            sync: args[2] === false, start: 0, aborted: false });
+            sync: args[2] === false, start: 0, aborted: false, status: undefined });
         } catch (e) { /* Not recorded. */ }
         return result;
       },
@@ -278,17 +282,31 @@
         if (info) {
           const finish = () => {
             try {
-              const status = apply(xhrStatus, this, []);
+              const status = info.status === undefined ? 0 : info.status;
               handRequest({ type: "xmlhttprequest", method: info.method, url: info.url, status,
                 failed: status === 0, aborted: info.aborted, at: info.start, duration: now() - info.start });
             } catch (e) { /* The page's request is not Perch's to break. */ }
           };
-          if (info.sync) finish();
+          if (info.sync) { info.status = apply(xhrStatus, this, []); finish(); }
           else {
-            // Once each, and in the capture phase, which runs before the page's own listeners on the same request: one that
-            // sends again from its own loadend has not yet reopened it. An XMLHttpRequest the page reuses sends again.
-            apply(addListener, this, ["abort", () => { info.aborted = true; }, { once: true, capture: true }]);
-            apply(addListener, this, ["loadend", finish, { once: true, capture: true }]);
+            // The status is read when the response is complete (readyState 4) and the abort noted when it comes, in
+            // the capture phase: it runs before the page's own listeners on the same request, so one that sends again
+            // from its own load or loadend has not reopened it yet. A request that finishes while the page's handler
+            // has already sent the next one does not take that one's end for its own.
+            if (!listening.has(this)) {
+              listening.add(this);
+              apply(addListener, this, ["readystatechange", () => {
+                const now_ = known.get(this);
+                if (now_ && now_.status === undefined && apply(xhrReadyState, this, []) === 4) now_.status = apply(xhrStatus, this, []);
+              }, true]);
+              apply(addListener, this, ["abort", () => { const now_ = known.get(this); if (now_) now_.aborted = true; }, true]);
+            }
+            const ended = () => {
+              if (info.status === undefined) return;
+              apply(removeListener, this, ["loadend", ended, true]);
+              finish();
+            };
+            apply(addListener, this, ["loadend", ended, true]);
           }
         }
         return result;

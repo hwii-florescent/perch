@@ -234,7 +234,7 @@
         if (++seen > 50) return;
         const inner = frameDoc(frame);
         const content = inner && (inner.body || inner.documentElement);
-        if (!content || computed(frame).display === "none" || computed(frame).visibility === "hidden" || !frame.getClientRects().length) continue;
+        if (!content || computed(frame).display === "none" || computed(frame).visibility === "hidden" || !frame.getClientRects().length || frame.getBoundingClientRect().width < 1 || frame.getBoundingClientRect().height < 1) continue;
         parts.push("\n[frame " + refOf(frame) + (frame.title ? ": " + clip(frame.title, 80) : "") + "]\n" + shownText(content));
         visit(content);
       }
@@ -413,6 +413,8 @@
     }
     // Past the bounds above, what was read so far, marked: the core says there is more. `skipped`: controls alone were
     // read from some point on.
+    // Rows inside a frame say whose they are, whether the walk began in one (`--within`) or came to it.
+    if (start.ownerDocument && start.ownerDocument !== document) inFrame = start.ownerDocument.defaultView.origin;
     const cut = !visit(start, 0, 0, false, true);
     return reply({ ok: true, nodes, cut, skipped });
   }
