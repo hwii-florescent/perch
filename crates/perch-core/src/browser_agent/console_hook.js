@@ -265,6 +265,9 @@
       open(...args) {
         const result = apply(originalOpen, this, args);
         try {
+          // A request cancelled by opening again has no end: its listener goes with it.
+          const before_ = known.get(this);
+          if (before_ && before_.ended && before_.status === undefined) apply(removeListener, this, ["loadend", before_.ended, true]);
           const text = typeof args[1] === "string" ? absolute(args[1]) : "";
           let url = text;
           if (typeof args[1] === "object" && args[1] !== null) url = apply(hrefOf, args[1], []).slice(0, 2048);
@@ -306,6 +309,7 @@
               apply(removeListener, this, ["loadend", ended, true]);
               finish();
             };
+            info.ended = ended;
             apply(addListener, this, ["loadend", ended, true]);
           }
         }

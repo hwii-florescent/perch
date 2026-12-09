@@ -1,13 +1,15 @@
 ---
 phase: 10D
 title: "Local pages: requests, frames and styles"
-status: pending
+status: done
 priority: P2
 effort: "5 to 7 days"
 dependencies: [10A; 10B for tabs of the agent]
 ---
 
 # Phase 10D: Local pages: requests, frames and styles
+
+Status: done, reviewed by Claude opus as an adversarial reviewer (pi's `openai-codex/gpt-6.2-sol` was out of quota: "The usage limit has been reached") (APPROVE, round 3), 2026-12-08
 
 On a local page an agent can see that a request failed, read inside same-site frames, ask how an element is styled, and
 follow a link that opens a tab. Approved in DECISIONS 2026-12-02. `eval` is **not** approved: look at it again only when

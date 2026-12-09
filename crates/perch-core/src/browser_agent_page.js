@@ -682,7 +682,7 @@
       for (let n = hit || node; n && n.nodeType === 1; n = n.parentNode || n.host) {
         const tag = n.localName, type = (n.type || "").toLowerCase();
         if (["select", "option", "audio", "video", "object", "embed"].includes(tag)) return false;
-        // A frame this script cannot read is a closed box: real input never goes into it.
+        // A frame this script cannot read is a closed box: real input is not aimed into it.
         if ((tag === "iframe" || tag === "frame") && !frameDoc(n)) return false;
         if (tag === "input" && ["file", "color", "date", "time", "datetime-local", "month", "week"].includes(type)) return false;
         if (tag === "a" && n.hasAttribute("href") && n.target && n.target !== "_self") return false;
