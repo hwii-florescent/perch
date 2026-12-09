@@ -1,6 +1,7 @@
-// The page-world console hook (DECISIONS 2026-11-30), for agents' `perch browser console`. A window runs it at
-// document start in the page's own world, main frame only, and on a local page only (localhost, 127.0.0.0/8, ::1), the
-// only pages agents read: every other site keeps its own console untouched. It wraps `console.error`, `console.warn` and `console.log`
+// The page-world hook (DECISIONS 2026-11-30 and 2026-12-02), for agents' `perch browser console` and `network`. A window
+// runs it at document start in the page's own world, main frame only, and on a local page only (localhost, 127.0.0.0/8,
+// ::1), the only pages agents read: every other site keeps its own console, `fetch` and `XMLHttpRequest` untouched. It
+// wraps `console.error`, `console.warn` and `console.log`
 // and hands each message, as text of at most 2048 characters, to Perch's isolated world (`capture.js`) in a
 // `__perch_console` event, which that world only appends to the page's ring. It calls nothing of Perch's and answers
 // nothing; past 100 messages a second it only counts what it drops, and hands the count over when the second ends.
@@ -120,6 +121,183 @@
     }
     send({ level, text: text.slice(0, MAX_TEXT), dropped });
     dropped = 0;
+  }
+
+  // The page's own requests (DECISIONS 2026-12-02): `fetch` and `XMLHttpRequest`, each handed over as method, address,
+  // status and time, never a header, a body or a cookie, and never read from the page's own objects but a request's
+  // method (an own data property of the init object, found without running a getter, or the brand-checked getter of a
+  // `Request`) and its address (a string, a `URL`'s or a `Request`'s own getter). A page that passes a Proxy as `init`
+  // sees one `getOwnPropertyDescriptor` trap per level of its prototype chain, as it would from any analytics wrapper.
+  // The wrapped `fetch` answers the page with a promise that settles as the page's own would, with the same response or
+  // the same error (it adds one microtask), so a stream, an abort and an error behave as before; an unhandled rejection
+  // is still reported once, for the promise the page was given. The page can see and undo the wrappers and can send such
+  // events itself: what arrives is what the page claims.
+  const Url = URL;
+  const Request_ = typeof Request === "function" ? Request : null;
+  const Response_ = typeof Response === "function" ? Response : null;
+  const getter = (type, key) => {
+    const found = type ? describe(type.prototype, key) : undefined;
+    return found && typeof found.get === "function" ? found.get : null;
+  };
+  const hrefOf = getter(Url, "href");
+  const requestUrl = getter(Request_, "url");
+  const requestMethod = getter(Request_, "method");
+  const responseStatus = getter(Response_, "status");
+  const xhrStatus = getter(typeof XMLHttpRequest === "function" ? XMLHttpRequest : null, "status");
+  const thenOf = Promise.prototype.then;
+  const addListener = EventTarget.prototype.addEventListener;
+  const requestLimit = { second: -Infinity, sent: 0, dropped: 0, counting: false };
+
+  function sendRequest(detail) {
+    apply(dispatch, window, [new Custom("__perch_request", { detail: stringify(detail) })]);
+  }
+
+  function flushRequests() {
+    requestLimit.counting = false;
+    if (requestLimit.dropped > 0) {
+      const count = requestLimit.dropped;
+      requestLimit.dropped = 0;
+      sendRequest({ dropped: count });
+    }
+  }
+
+  // One finished request. Past 100 a second only the count goes over.
+  function handRequest(row) {
+    const time = now();
+    if (time - requestLimit.second >= 1000) {
+      requestLimit.second = time;
+      requestLimit.sent = 0;
+    }
+    if (requestLimit.sent >= RATE) {
+      requestLimit.dropped += 1;
+      if (!requestLimit.counting) {
+        requestLimit.counting = true;
+        apply(later, window, [flushRequests, 1000 - (time - requestLimit.second)]);
+      }
+      return;
+    }
+    requestLimit.sent += 1;
+    row.dropped = requestLimit.dropped;
+    requestLimit.dropped = 0;
+    sendRequest(row);
+  }
+
+  function absolute(text) {
+    try { return apply(hrefOf, new Url(text, location.href), []); } catch (e) { return ""; }
+  }
+
+  // `init.method` as `fetch` will read it, when no getter stands in the way; `null` when one does.
+  function methodOf(init) {
+    let found = init;
+    for (let depth = 0; depth < 8 && found !== null && found !== undefined; depth++) {
+      const own_ = describe(found, "method");
+      if (own_) return apply(hasOwn, own_, ["value"]) ? own_.value : null;
+      found = protoOf(found);
+    }
+    return undefined;
+  }
+
+  function fetchInfo(args) {
+    let method = "GET";
+    let url = "";
+    const input = args[0];
+    if (typeof input === "string") {
+      url = absolute(input);
+    } else if (typeof input === "object" && input !== null) {
+      try { url = apply(requestUrl, input, []); } catch (e) {
+        try { url = apply(hrefOf, input, []); } catch (f) { url = ""; }
+      }
+      try { method = apply(requestMethod, input, []); } catch (e) { /* Not a Request. */ }
+    }
+    const init = args[1];
+    if (typeof init === "object" && init !== null) {
+      const given = methodOf(init);
+      if (typeof given === "string") method = given;
+      else if (given === null) method = "";
+    }
+    return { method: toText(method).slice(0, 16), url };
+  }
+
+  const aborted = (error) => {
+    try { return apply(domName, error, []) === "AbortError"; } catch (e) { return false; }
+  };
+
+  const originalFetch = typeof fetch === "function" ? fetch : null;
+  if (originalFetch && responseStatus && domName) {
+    window.fetch = {
+      fetch(...args) {
+        let info = { method: "", url: "" };
+        try { info = fetchInfo(args); } catch (e) { /* The request still goes. */ }
+        const start = now();
+        const promise = apply(originalFetch, this, args);
+        const done = (status, failed, stopped) => {
+          try {
+            handRequest({ type: "fetch", method: info.method, url: info.url, status, failed, aborted: stopped,
+              at: start, duration: now() - start });
+          } catch (e) { /* The page's request is not Perch's to break. */ }
+        };
+        return apply(thenOf, promise, [
+          (response) => {
+            let status = 0;
+            try { status = apply(responseStatus, response, []); } catch (e) { /* Not a Response. */ }
+            done(status, false, false);
+            return response;
+          },
+          (error) => {
+            done(0, true, aborted(error));
+            throw error;
+          },
+        ]);
+      },
+    }.fetch;
+  }
+
+  const Xhr = typeof XMLHttpRequest === "function" ? XMLHttpRequest : null;
+  if (Xhr && xhrStatus) {
+    const known = new WeakMap();
+    const originalOpen = Xhr.prototype.open;
+    const originalSend = Xhr.prototype.send;
+    Xhr.prototype.open = {
+      open(...args) {
+        const result = apply(originalOpen, this, args);
+        try {
+          const text = typeof args[1] === "string" ? absolute(args[1]) : "";
+          let url = text;
+          if (typeof args[1] === "object" && args[1] !== null) url = apply(hrefOf, args[1], []);
+          known.set(this, { method: typeof args[0] === "string" ? args[0].slice(0, 16) : "", url,
+            sync: args[2] === false, start: 0, aborted: false });
+        } catch (e) { /* Not recorded. */ }
+        return result;
+      },
+    }.open;
+    Xhr.prototype.send = {
+      send(...args) {
+        const info = known.get(this);
+        if (info) info.start = now();
+        const result = apply(originalSend, this, args);
+        if (info) {
+          const finish = () => {
+            try {
+              const status = apply(xhrStatus, this, []);
+              handRequest({ type: "xmlhttprequest", method: info.method, url: info.url, status,
+                failed: status === 0, aborted: info.aborted, at: info.start, duration: now() - info.start });
+            } catch (e) { /* The page's request is not Perch's to break. */ }
+          };
+          if (info.sync) finish();
+          else {
+            apply(addListener, this, ["abort", () => { info.aborted = true; }]);
+            apply(addListener, this, ["loadend", finish]);
+          }
+        }
+        return result;
+      },
+    }.send;
+  }
+
+  // Said once both scripts have run: from here the recorder takes the page's own requests from this hook, and not
+  // from Resource Timing, which gives no method or status.
+  if ((originalFetch && responseStatus && domName) || (Xhr && xhrStatus)) {
+    apply(later, window, [() => sendRequest({ hooked: true }), 0]);
   }
 
   for (const level of ["error", "warn", "log"]) {

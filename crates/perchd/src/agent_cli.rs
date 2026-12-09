@@ -287,10 +287,10 @@ fn not_expected(asked: bool, answer: &Value) -> Result<(), String> {
     }
 }
 
-/// A core from before `--find`, `--full` and `--errors` reads everything and says nothing of them.
+/// A core from before `--find`, `--full`, `--errors` and `--failed` reads everything and says nothing of them.
 fn not_narrowed(asked: bool, answer: &Value) -> Result<(), String> {
     if asked && answer["narrowed"] != json!(true) {
-        return Err("this Perch is older than --find, --full and --errors, so that is the whole read, not what you asked for: update Perch".into());
+        return Err("this Perch is older than --find, --full, --errors and --failed, so that is the whole read, not what you asked for: update Perch".into());
     }
     Ok(())
 }
@@ -2142,6 +2142,7 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
                 body["dialog"] = json!(value_of(word, &mut rest)?)
             }
             "--full" | "--errors" if verb != "notes" => body[&word[2..]] = json!(true),
+            "--failed" if verb == "network" => body["failed"] = json!(true),
             // One look the core repeats: what `wait` waits for, and what an action is to bring about.
             "--load" if verb == "wait" => body["until"]["load"] = json!(true),
             "--expect-load" => body["expect"]["load"] = json!(true),
@@ -2305,8 +2306,10 @@ fn browser(args: &[String]) -> Result<(), String> {
         "browser"
     };
     let expects = body["expect"].is_object();
-    let narrows =
-        body["find"].is_string() || body["full"] == json!(true) || body["errors"] == json!(true);
+    let narrows = body["find"].is_string()
+        || body["full"] == json!(true)
+        || body["errors"] == json!(true)
+        || body["failed"] == json!(true);
     let (status, answer) = ask_status(route, body)?;
     if let Some(refusal) = browser_refusal_json(status, &answer).filter(|_| as_json) {
         println!("{refusal}");
@@ -3857,6 +3860,20 @@ mod tests {
             parse_browser(&args("network")).unwrap(),
             (json!({ "verb": "network" }), None)
         );
+        assert_eq!(
+            parse_browser(&args("network --failed --json")).unwrap(),
+            (
+                json!({ "verb": "network", "failed": true, "json": true }),
+                None
+            )
+        );
+        for bad in [
+            "console --failed",
+            "snapshot --failed",
+            "network --errors extra",
+        ] {
+            assert!(parse_browser(&args(bad)).is_err(), "{bad}");
+        }
         let (body, file) = parse_browser(&args("pdf page.pdf")).unwrap();
         assert_eq!(body, json!({ "verb": "pdf" }));
         assert_eq!(file.as_deref(), Some("page.pdf"));

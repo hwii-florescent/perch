@@ -428,6 +428,8 @@ pub struct Request {
     pub find: Option<String>,
     /// `console --errors`.
     pub errors: bool,
+    /// `network --failed`: only the requests that failed or got a status of 400 and over.
+    pub failed: bool,
     /// `wait --shown`.
     pub shown: bool,
     /// What `wait` waits for, or an action after it was done.
@@ -780,7 +782,8 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     }
     let takes = |name: &str| match verb {
         _ if verb.acts() && matches!(name, "expect" | "timeout") => true,
-        Verb::Tabs | Verb::Network | Verb::Pdf | Verb::Close => false,
+        Verb::Tabs | Verb::Pdf | Verb::Close => false,
+        Verb::Network => name == "failed",
         Verb::Console => matches!(name, "errors" | "find"),
         Verb::Snapshot => matches!(
             name,
@@ -815,6 +818,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
         "find",
         "full",
         "errors",
+        "failed",
         "until",
         "expect",
         "element",
@@ -869,6 +873,7 @@ pub fn parse_request(body: &Value) -> Result<Request, Refusal> {
     request.changes = flag("changes");
     request.full = flag("full");
     request.errors = flag("errors");
+    request.failed = flag("failed");
     request.find = text("find")?;
     if [request.changes, request.full, request.find.is_some()]
         .iter()

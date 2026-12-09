@@ -6,7 +6,9 @@
 // It keeps, per document, two rings of at most 500 entries and 64 KiB (as UTF-8 JSON) each, the oldest going first and
 // counted as dropped: the console (uncaught errors, unhandled rejections, and the text the page-world hook
 // `console_hook.js` hands over as `__perch_console` events, which it only appends) and the requests (Resource
-// Timing's entries, and elements that failed to load). WebKit gives no method or status for a request. It never reads
+// Timing's entries, elements that failed to load and, on a local page, the method, status and time of the page's own
+// `fetch` and `XMLHttpRequest`, which the hook hands over as `__perch_request` events and which replace those two
+// kinds of Resource Timing entry: WebKit gives no method or status for a request). It never reads
 // headers, cookies, storage or bodies. A new document starts empty, and nothing outlives the view.
 (function () {
   "use strict";
@@ -17,6 +19,8 @@
   const MAX_URL = 4096;
   const ring = () => ({ entries: [], sizes: [], bytes: 0, dropped: 0 });
   const capture = { console: ring(), network: ring() };
+  // Whether the page-world hook said it records the page's own fetch and XMLHttpRequest (`__perch_request` `hooked`).
+  let hooked = false;
   Object.defineProperty(globalThis, "__perchCapture", { value: capture });
 
   const clip = (text, max) => {
@@ -97,9 +101,30 @@
     push(capture.console, { level, text: clip(message.text, MAX_TEXT), at: at() });
   });
 
+  addEventListener("__perch_request", (event) => {
+    let row = null;
+    try {
+      if (typeof event.detail === "string" && event.detail.length <= 4 * MAX_URL) row = JSON.parse(event.detail);
+    } catch (e) { row = null; }
+    if (!row || typeof row !== "object") return;
+    if (row.hooked === true) { hooked = true; return; }
+    if (Number.isInteger(row.dropped) && row.dropped > 0) capture.network.dropped += Math.min(row.dropped, 1e9);
+    if (typeof row.url !== "string") return;
+    const entry = { type: row.type === "xmlhttprequest" ? "xmlhttprequest" : "fetch", url: clip(row.url, MAX_URL),
+      method: clip(typeof row.method === "string" ? row.method : "", 16), at: Math.round(Number(row.at)) || 0 };
+    const status = Number(row.status);
+    if (Number.isInteger(status) && status >= 100 && status <= 999) entry.status = status;
+    const duration = Number(row.duration);
+    if (Number.isFinite(duration) && duration >= 0) entry.duration = Math.round(duration);
+    if (row.failed === true) entry.failed = true;
+    if (row.aborted === true) entry.aborted = true;
+    push(capture.network, entry);
+  });
+
   try {
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
+        if (hooked && (entry.initiatorType === "fetch" || entry.initiatorType === "xmlhttprequest")) continue;
         push(capture.network, { type: clip(entry.initiatorType || "other", 24), url: clip(entry.name, MAX_URL),
           size: Math.round(entry.encodedBodySize) || 0, duration: Math.round(entry.duration), at: Math.round(entry.startTime) });
       }

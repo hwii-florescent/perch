@@ -1372,7 +1372,7 @@ async fn run(ctx: &Ctx<'_>, identity: &AgentIdentity, body: &Value) -> Result<Va
     activity(ctx, identity, &target.page, verb);
     let mut value = value;
     // An older core would leave these out without a word; the CLI tells by this.
-    if request.find.is_some() || request.errors || request.full {
+    if request.find.is_some() || request.errors || request.full || request.failed {
         value["narrowed"] = json!(true);
     }
     Ok(value)
@@ -2539,7 +2539,7 @@ fn finish(
         Verb::Console => reply.console(rules::capture::check_console(&answer)?, request),
         Verb::Network => {
             let (requests, document) = rules::capture::check_network(&answer)?;
-            reply.network(&requests, &document, request.json)
+            reply.network(&requests, &document, request)
         }
         _ => {
             let (text, more) = rules::check_text(&answer);

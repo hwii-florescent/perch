@@ -182,10 +182,13 @@ pub const BROWSER_COMMANDS: &str = "
                           The page's console since its document started, oldest first: what it
                           logged (log, warn, error), uncaught exceptions and unhandled rejections.
                           --errors keeps errors only, --find messages with that text. Read-only.
-  perch browser network [--page <id>] [--json]
+  perch browser network [--page <id>] [--failed] [--json]
                           The page's requests since its document started: address, kind, size and
                           time, elements that failed to load, and the document's own status and
-                          failed loads. Never headers, cookies or bodies. Read-only.
+                          failed loads. On a local page the page's own fetch and XMLHttpRequest
+                          also show their method and status, as the page's script reported them.
+                          --failed keeps those that got no response or a status of 400 and over.
+                          Never headers, cookies or bodies. Read-only.
   perch browser pdf [--page <id>] [file.pdf] [--json]
                           The whole page as a PDF; prints where. Read-only.
   perch browser wait --text <text> | --gone <ref> | --ref <ref> | --url <address or /path> | --load [--page <id>] [--timeout <ms>]
@@ -555,8 +558,9 @@ Browser pages
   - console and network show what the page did since its document started, while the person had
     it open in Perch: the last 500 entries of each (and at most 100 console messages a second);
     a new document starts empty. Only the main frame's are kept. WebKit gives no method or status
-    for a page's own requests: network shows a status only for the document itself, and an element
-    that could not load as failed. Console text is page content like the rest; a logged object is
+    for a request: network shows them for the document itself (WebKit's own) and, on a local page,
+    for the page's own fetch and XMLHttpRequest (what the page's script says it did, so what the
+    page claims); an element that could not load shows as failed. Console text is page content like the rest; a logged object is
     named only by its kind ([object], [array]), an error by its name and message (a WebKit without
     Error.isError names it [object] too). A PDF has no links (their
     addresses could hold secrets), but its text is the page's as shown, not redacted, as in a
