@@ -3553,7 +3553,7 @@ mod tests {
         };
         let popup = format!("w1\n\0browser\n{}{}", rules::AGENT_TAB, "70707070");
         let person = "w1\n\0browser\nblank:popup-1".to_string();
-        let mut from_opener = |key: &str| {
+        let from_opener = |key: &str| {
             let mut page = report(key, "w1", "http://localhost:3000/pop", true, None);
             page.opener = Some(opener.clone());
             page
