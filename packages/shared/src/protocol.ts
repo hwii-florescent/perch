@@ -3877,6 +3877,8 @@ export interface BrowserPageReport {
   engine?: string;
   /** The page has a live view, on screen or not: it can be read and acted on. An older window never says so. */
   live?: boolean;
+  /** The key of the page that opened this one as a popup, when it was one. */
+  opener?: string;
 }
 
 /** The window's browser pages, whole on every change (capability `browser.agent.v1`: sent only to a core that

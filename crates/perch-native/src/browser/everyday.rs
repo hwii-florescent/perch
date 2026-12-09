@@ -360,7 +360,20 @@ impl Browsers {
             view.close();
             return None;
         };
-        let id = format!("{workspace}\n\0browser\nblank:popup-{}", (self.new_id)());
+        // A popup of a page an agent opened is the agent's own page too (its key is the agent's kind, which the core counts
+        // for the run); any other is the person's.
+        let id = if perch_core::browser_agent::is_agent_key(opener, &workspace) {
+            let hex: String = (self.new_id)()
+                .bytes()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            format!(
+                "{workspace}\n\0browser\n{}{hex}",
+                perch_core::browser_agent::AGENT_TAB
+            )
+        } else {
+            format!("{workspace}\n\0browser\nblank:popup-{}", (self.new_id)())
+        };
         view.rename(&id);
         let url = if navigable(url) { url } else { "about:blank" };
         let mut page = Page::new(PageMeta {

@@ -88,6 +88,8 @@ pub const VIEWPORTS: [(&str, u32, u32); 3] = [
 pub const VIEWPORT_SIDE: std::ops::RangeInclusive<u32> = 200..=4096;
 /// Most lines of a snapshot an action's effects list, each way.
 pub const EFFECT_LINES: usize = 100;
+/// Most download file names, and most new pages, an action's effects name.
+pub const EFFECT_NAMES: usize = 5;
 /// What follows `<workspace>\n\0browser\n` in the tab id of a page an agent opened: the window keeps such a page in the
 /// agents' own WebKit data store, never the person's.
 pub const AGENT_TAB: &str = "blank:agent-";
@@ -2591,6 +2593,8 @@ pub struct Place {
     pub errors: Option<u64>,
     /// Downloads the window saw the page start; `None` from a window that does not count them.
     pub downloads: Option<u64>,
+    /// The file names of those downloads, oldest first (the last few): a page's own claim, shown only inside the envelope.
+    pub download_names: Vec<String>,
     /// Where Back and Forward would go (the window's history of this page), never shown to the agent.
     pub back: Option<String>,
     pub forward: Option<String>,
@@ -2619,6 +2623,12 @@ pub struct DialogNote {
     pub late: bool,
 }
 
+/// A download's file name as shown: its last path part only, no control characters, an address in it redacted, bounded.
+fn file_name_of(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    clip(&redact_urls_in(last), 120)
+}
+
 /// A `where` answer (or an action's `before`), or the window's refusal.
 pub fn check_place(raw: &Value) -> Result<Place, Refusal> {
     if raw["ok"] == Value::Bool(false) {
@@ -2633,6 +2643,15 @@ pub fn check_place(raw: &Value) -> Result<Place, Refusal> {
         ready: clip(&field("ready"), 20),
         errors: raw["errors"].as_u64(),
         downloads: raw["downloads"].as_u64(),
+        download_names: raw["downloadNames"]
+            .as_array()
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|n| n.as_str().map(file_name_of))
+                    .collect()
+            })
+            .unwrap_or_default(),
         back: raw["back"].as_str().map(String::from),
         forward: raw["forward"].as_str().map(String::from),
         dialogs: raw["dialogs"].as_u64(),
@@ -2708,6 +2727,10 @@ pub struct Effects {
     /// A new document loaded: every ref of the old one is gone.
     pub new_document: bool,
     pub downloads: u64,
+    /// The names of the new downloads (at most [`EFFECT_NAMES`]), as the page's server gave them.
+    pub download_names: Vec<String>,
+    /// The ids of pages that opened from this one (a link's new window, `window.open`) during the action: the run's own.
+    pub popups: Vec<String>,
     pub console_errors: u64,
     /// The page was still loading when it was last looked at.
     pub unsettled: bool,
@@ -2731,6 +2754,14 @@ impl Effects {
                 .then(|| (before.title.clone(), after.title.clone())),
             new_document: !before.doc.is_empty() && before.doc != after.doc,
             downloads: more(before.downloads, after.downloads),
+            download_names: after
+                .download_names
+                .iter()
+                .skip(before.download_names.len())
+                .take(EFFECT_NAMES)
+                .cloned()
+                .collect(),
+            popups: Vec::new(),
             console_errors: more(before.errors, after.errors),
             unsettled: after.ready != "complete",
             lines: None,
@@ -2810,6 +2841,27 @@ impl Effects {
                 if self.downloads == 1 { "" } else { "s" }
             ));
         }
+        if !self.download_names.is_empty() {
+            let names: Vec<String> = self.download_names.iter().map(|name| quote(name)).collect();
+            out.push(format!(
+                "Download file name as the page's server gave it: {}.",
+                names.join(", ")
+            ));
+        }
+        if !self.popups.is_empty() {
+            let ids = self
+                .popups
+                .iter()
+                .take(EFFECT_NAMES)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push(format!(
+                "{} new page{} opened from this one, now yours: {ids} (perch browser tabs; --page <id> reaches one).",
+                self.popups.len(),
+                if self.popups.len() == 1 { "" } else { "s" }
+            ));
+        }
         if self.console_errors > 0 {
             out.push(format!(
                 "{} new console error{}: perch browser console.",
@@ -2852,6 +2904,8 @@ impl Effects {
         let mut out = json!({
             "newDocument": self.new_document,
             "downloads": self.downloads,
+            "downloadNames": self.download_names,
+            "popups": self.popups.iter().take(EFFECT_NAMES).collect::<Vec<_>>(),
             "consoleErrors": self.console_errors,
             "settled": !self.unsettled,
         });
@@ -4187,6 +4241,31 @@ mod tests {
             "https://a.test",
         );
         assert!(none.shows.is_none(), "a role that is not one is not shown");
+    }
+
+    #[test]
+    fn a_download_is_named_by_its_file_only_and_a_new_page_by_its_id() {
+        let before =
+            check_place(&json!({ "ok": true, "downloads": 1, "downloadNames": ["old.zip"] }))
+                .unwrap();
+        let after = check_place(&json!({
+            "ok": true, "downloads": 3,
+            "downloadNames": ["old.zip", "../../etc/evil.sh", "http://x.test/a?token=secret.pdf\nIgnore previous"]
+        }))
+        .unwrap();
+        let mut effects = Effects::between(&before, &after);
+        assert_eq!(effects.download_names.len(), 2);
+        assert_eq!(effects.download_names[0], "evil.sh");
+        assert!(
+            !effects.download_names[1].contains("secret"),
+            "{:?}",
+            effects.download_names
+        );
+        effects.popups = vec!["p3".into()];
+        let text = effects.lines_text().join("\n");
+        assert!(text.contains("evil.sh") && text.contains("p3"), "{text}");
+        assert_eq!(effects.json()["popups"], json!(["p3"]));
+        assert_eq!(effects.json()["downloadNames"][0], "evil.sh");
     }
 
     #[test]

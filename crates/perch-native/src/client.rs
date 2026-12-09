@@ -2876,6 +2876,7 @@ mod tests {
                 focused_at: Some(1),
                 engine: Some("webkit".into()),
                 live: true,
+                opener: None,
             }]),
             browser_pages_frame(&[]),
             browser_result_frame("r", Ok(json!({"ok": true}))),

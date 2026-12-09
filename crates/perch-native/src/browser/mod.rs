@@ -921,6 +921,7 @@ impl Browsers {
                     focused_at: shown,
                     engine: Some("webkit".into()),
                     live: page.is_some_and(Page::live),
+                    opener: page.and_then(|page| page.everyday.opener.clone()),
                 })
             })
             .collect();
