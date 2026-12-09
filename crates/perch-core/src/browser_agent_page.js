@@ -706,6 +706,8 @@
         || options.find((o) => label(o).toLowerCase() === wanted.toLowerCase());
       if (!choice || disabled(choice)) {
         const names = options.map(label).filter(Boolean).slice(0, 30);
+        // A list that was open already is left as found, and said to be.
+        if (!opened) return reply({ ok: false, error: choice ? "disabled" : "no_option", mayHaveStarted: false, options: names, open: true });
         if (opened) {
           key(el, "keydown", "Escape", {}); key(el, "keyup", "Escape", {});
           await pause(100);

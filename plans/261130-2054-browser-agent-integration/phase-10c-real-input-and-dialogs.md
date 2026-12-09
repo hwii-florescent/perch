@@ -9,6 +9,8 @@ dependencies: [10A]
 
 # Phase 10C: Real input and dialogs
 
+Status: done, reviewed by pi openai-codex/gpt-6.2-sol (REQUEST_CHANGES, round 3; rounds 1 and 2 fixed, round 3's fixed where they held and the rest open in the report), 2026-12-08
+
 Agents' clicks and keys do what a person's do, or say that they did not, and a page that asks "Are you sure?" can be
 tested. Approved in DECISIONS 2026-12-02.
 

@@ -228,7 +228,7 @@ mod probe {
           <li role=option style='height:24px'>Red</li><li role=option style='height:24px'>Blue</li><li role=option style='height:24px'>Green</li></ul>
         <input id=f type=file multiple aria-label=Files style='position:absolute;left:300px;top:10px;width:200px'>
         <select id=sel aria-label=Size style='position:absolute;left:300px;top:170px'><option>S</option><option>M</option></select>
-        <button id=attach style='position:absolute;left:420px;top:50px' onclick="document.getElementById('hidden').click()">Attach</button><input id=hidden type=file hidden>
+        <button id=attach style='position:absolute;left:420px;top:50px' onclick="document.getElementById('hidden').click()">Attach</button><input id=hidden type=file hidden onclick="event.preventDefault(); document.body.dataset.attempt = '1'">
         <button id=alert style='position:absolute;left:300px;top:50px'>Alert</button>
         <button id=confirm style='position:absolute;left:300px;top:90px'>Confirm</button>
         <button id=prompt style='position:absolute;left:300px;top:130px'>Prompt</button>
@@ -1636,9 +1636,10 @@ mod probe {
                                 let attach = node("Attach");
                                 let attached = act!("click", call_for(json!({ "verb": "click", "ref": attach["ref"] }), Some(&attach), None, None));
                                 let chosen = page_says!("document.getElementById('hidden').files.length");
+                                let attempt = page_says!("document.body.dataset.attempt || ''");
                                 check(
                                     "a click that asks the page for a file chooser opens none",
-                                    attached["ok"] == json!(true) && chosen["got"] == json!(0),
+                                    attached["ok"] == json!(true) && chosen["got"] == json!(0) && attempt["got"] == json!("1"),
                                 );
                                 // A dialog an agent's action raises is answered as chosen (dismissed by default) and counted.
                                 let (alert, confirm, prompt) = (node("Alert"), node("Confirm"), node("Prompt"));

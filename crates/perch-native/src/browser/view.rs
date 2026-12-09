@@ -987,8 +987,8 @@ impl PageView for WryPage {
         true
     }
 
-    fn agent_dialogs(&mut self, answer: &str) {
-        super::unseen::arm(self.web(), answer);
+    fn agent_dialogs(&mut self, answer: &str, origin: &str) {
+        super::unseen::arm(self.web(), answer, origin);
     }
 
     fn history(&self) -> (Option<String>, Option<String>) {

@@ -89,7 +89,7 @@ pub(super) struct Inner(Retained<AnyObject>, bool);
 
 thread_local! {
     /// How an agent chose to answer a dialog its last action raises, by `WKWebView`, and when it acted.
-    static ARMED: std::cell::RefCell<std::collections::HashMap<usize, (String, std::time::Instant)>> =
+    static ARMED: std::cell::RefCell<std::collections::HashMap<usize, (String, std::time::Instant, String)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     /// Dialogs answered for an agent, by `WKWebView`: how many so far, and the latest.
     static NOTES: std::cell::RefCell<std::collections::HashMap<usize, (u64, std::collections::VecDeque<serde_json::Value>)>> =
@@ -104,11 +104,15 @@ thread_local! {
 const DIALOG_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// An agent acts on `web`: a dialog its action raises is answered as `answer` (`accept`, `dismiss` or a prompt's text).
-pub(super) fn arm(web: *mut AnyObject, answer: &str) {
+pub(super) fn arm(web: *mut AnyObject, answer: &str, origin: &str) {
     ARMED.with(|armed| {
         armed.borrow_mut().insert(
             web as usize,
-            (answer.to_string(), std::time::Instant::now()),
+            (
+                answer.to_string(),
+                std::time::Instant::now(),
+                origin.to_string(),
+            ),
         )
     });
 }
@@ -128,10 +132,26 @@ pub(super) fn notes(web: *mut AnyObject) -> (u64, Vec<serde_json::Value>) {
 /// The agent's answer when it is the agent's dialog: it acted in the last `DIALOG_WINDOW` and the person has not
 /// used the page since. A dialog the person's own input raises is theirs, and goes where it went before.
 fn agents_answer(web: &AnyObject) -> Option<String> {
+    armed(web).map(|(answer, _)| answer)
+}
+
+/// The armed answer and the origin it was armed for, while it is still the agent's dialog.
+fn armed(web: &AnyObject) -> Option<(String, String)> {
     let page = web as *const AnyObject as *mut AnyObject;
-    let (answer, at) = ARMED.with(|armed| armed.borrow().get(&(page as usize)).cloned())?;
+    let (answer, at, origin) = ARMED.with(|armed| armed.borrow().get(&(page as usize)).cloned())?;
     (at.elapsed() < DIALOG_WINDOW && super::keys::input_at(page).is_none_or(|input| input < at))
-        .then_some(answer)
+        .then_some((answer, origin))
+}
+
+/// How a dialog of `frame` is answered for an agent: as it chose when the dialog is from the origin it acted on,
+/// else dismissed (a page the action passed through on to another site gets none of what the agent typed).
+fn agents_answer_for(web: &AnyObject, frame: &AnyObject) -> Option<String> {
+    let (answer, origin) = armed(web)?;
+    Some(if origin_of(frame) == origin {
+        answer
+    } else {
+        "dismiss".into()
+    })
 }
 
 /// The origin of the frame that raised a dialog, as `scheme://host[:port]` (no port when it is the default one).
@@ -224,7 +244,7 @@ define_class!(
             frame: &AnyObject,
             done: &block2::DynBlock<dyn Fn()>,
         ) {
-            if let Some(answer) = agents_answer(web) {
+            if let Some(answer) = agents_answer_for(web, frame) {
                 note(web, frame, "alert", message, if answer == "dismiss" { "dismissed" } else { "accepted" });
                 return done.call(());
             }
@@ -248,7 +268,7 @@ define_class!(
             frame: &AnyObject,
             done: &block2::DynBlock<dyn Fn(Bool)>,
         ) {
-            if let Some(answer) = agents_answer(web) {
+            if let Some(answer) = agents_answer_for(web, frame) {
                 let accept = answer != "dismiss";
                 note(web, frame, "confirm", message, if accept { "accepted" } else { "dismissed" });
                 return done.call((Bool::new(accept),));
@@ -274,7 +294,7 @@ define_class!(
             frame: &AnyObject,
             done: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
         ) {
-            if let Some(answer) = agents_answer(web) {
+            if let Some(answer) = agents_answer_for(web, frame) {
                 if answer == "dismiss" {
                     note(web, frame, "prompt", message, "dismissed");
                     return done.call((std::ptr::null_mut(),));
@@ -371,7 +391,7 @@ mod tests {
             "a person's page with no agent's action on it asks as ever"
         );
         assert!(denies(true, page_ref), "an agent's own page asks nothing");
-        arm(page, "dismiss");
+        arm(page, "dismiss", "https://a.test");
         assert!(
             denies(false, page_ref),
             "a click of an agent has the activation a file chooser needs: no panel"

@@ -1518,6 +1518,35 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_of_several_files_names_each_on_its_one_card() {
+        let target = Target::page("http://localhost:3000/").unwrap();
+        let ask = |file: &str| {
+            let question = Question {
+                class: Class::Upload,
+                target: &target,
+                field: Field::Plain,
+                file: Some(file),
+            };
+            let Decision::Ask(card) = decide(question, &BTreeSet::new(), WHO) else {
+                panic!("an upload asks");
+            };
+            card
+        };
+        let one = ask("a.txt");
+        assert!(one.title.contains("\"a.txt\"") && one.grant.is_none());
+        let many = ask("a.txt\nb.txt\nc.txt");
+        assert!(many.title.contains("3 files"), "{}", many.title);
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            assert!(
+                many.detail.contains(&format!("\"{name}\"")),
+                "{}",
+                many.detail
+            );
+        }
+        assert!(many.grant.is_none(), "an upload grants nothing");
+    }
+
+    #[test]
     fn a_projects_answer_ends_with_stop_settings_and_the_window_it_was_given_in() {
         let allowed = || {
             let table = Consents::default();

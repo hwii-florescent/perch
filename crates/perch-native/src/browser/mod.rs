@@ -172,7 +172,8 @@ pub trait PageView {
     /// Time passes: a shown page's keyboard switch (`agent_acted`) goes off once the action has settled.
     fn relax_keyboard(&mut self, _parked: bool) {}
     /// An agent's action may raise a dialog: it is answered `accept`, `dismiss`, or with that text (a prompt).
-    fn agent_dialogs(&mut self, _answer: &str) {}
+    /// `origin` is the page's: a dialog of another site's frame is dismissed.
+    fn agent_dialogs(&mut self, _answer: &str, _origin: &str) {}
     /// `where`: the page script's answer, with where Back and Forward would go (`back`, `forward`).
     fn locate(&mut self, request: &str, script: &str) {
         self.evaluate(request, script);
@@ -1014,7 +1015,10 @@ impl Browsers {
                 view.agent_acted();
                 // A dialog this action raises gets the agent's answer, or is dismissed.
                 if call["action"].is_string() {
-                    view.agent_dialogs(call["dialog"].as_str().unwrap_or("dismiss"));
+                    view.agent_dialogs(
+                        call["dialog"].as_str().unwrap_or("dismiss"),
+                        &perch_core::browser_agent::origin(&url).unwrap_or_default(),
+                    );
                 }
             }
         }
