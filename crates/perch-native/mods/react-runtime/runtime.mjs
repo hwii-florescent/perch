@@ -17072,38 +17072,38 @@ function r2() {
   return Ut((e) => e.serverInfo?.capabilities?.includes(t2) === !0);
 }
 function s2(e) {
-  const a = Ut((h) => h.connected), r = Ut((h) => (h.sessions.find((g) => g.id === e)?.hostId ?? "local") === "local"), s = r2(), [i, c] = U.useState({ sessionId: "", state: gc }), d = a && r && s, u = U.useRef(!0), m = U.useRef({ asked: 0, shown: 0 });
+  const a = Ut((g) => g.connected), r = Ut((g) => (g.sessions.find((y) => y.id === e)?.hostId ?? "local") === "local"), s = r2(), [i, c] = U.useState({ sessionId: "", state: gc }), d = a && r && s, u = U.useRef(!0), m = U.useRef({ asked: 0, shown: 0 }), b = U.useRef(0);
   ht(() => (u.current = !0, () => {
     u.current = !1;
   }), []);
-  const b = U.useCallback(() => {
+  const v = U.useCallback(() => {
     if (!d) return;
-    const h = ++m.current.asked;
-    a2(e).then((g) => {
-      if (!(!u.current || h < m.current.shown)) {
-        if (!g) {
-          c((y) => y.sessionId === e ? y : { sessionId: e, state: null });
+    const g = ++m.current.asked, y = b.current;
+    a2(e).then((k) => {
+      if (!(!u.current || g < m.current.shown || y !== b.current)) {
+        if (!k) {
+          c((T) => T.sessionId === e ? T : { sessionId: e, state: null });
           return;
         }
-        m.current.shown = h, c({ sessionId: e, state: g });
+        m.current.shown = g, c({ sessionId: e, state: k });
       }
     });
   }, [d, e]);
   ht(() => {
-    d || c({ sessionId: "", state: gc });
+    b.current++, d || c({ sessionId: "", state: gc });
   }, [d]), ht(() => {
-    b();
-  }, [b]), ht(() => {
+    v();
+  }, [v]), ht(() => {
     if (!d) return;
-    const h = (g) => {
-      g === e && b();
+    const g = (y) => {
+      y === e && v();
     };
-    return Lc.add(h), () => {
-      Lc.delete(h);
+    return Lc.add(g), () => {
+      Lc.delete(g);
     };
-  }, [d, e, b]);
-  const v = d && i.sessionId === e;
-  return { state: v && i.state || gc, settled: !d || v, refresh: b };
+  }, [d, e, v]);
+  const h = d && i.sessionId === e;
+  return { state: h && i.state || gc, settled: !d || h, refresh: v };
 }
 const i2 = "crew.v1", o2 = 250, c2 = 5e3, u2 = 5e3, _l = /* @__PURE__ */ new Map();
 Zt.onMessage((e) => {

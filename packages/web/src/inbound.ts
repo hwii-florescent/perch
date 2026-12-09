@@ -113,19 +113,23 @@ export function useInbound(sessionId: string): { state: InboundState; settled: b
   const live = useRef(true);
   // Answers can arrive out of order: one asked for before the one shown never replaces it.
   const order = useRef({ asked: 0, shown: 0 });
+  // Counts the changes of `enabled`: what a request asked in an earlier one comes to (its answer, or its failure when the
+  // connection goes) says nothing of this one.
+  const connection = useRef(0);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const refresh = useCallback(() => {
     if (!enabled) return;
     const asked = ++order.current.asked;
+    const during = connection.current;
     void ask(sessionId).then((state) => {
-      if (!live.current || asked < order.current.shown) return;
+      if (!live.current || asked < order.current.shown || during !== connection.current) return;
       if (!state) { setAnswer((was) => (was.sessionId === sessionId ? was : { sessionId, state: null })); return; }
       order.current.shown = asked;
       setAnswer({ sessionId, state });
     });
   }, [enabled, sessionId]);
   // An answer from an earlier connection says nothing of this one: the core is asked again, and until it answers the bot may have started or stopped meanwhile.
-  useEffect(() => { if (!enabled) setAnswer({ sessionId: "", state: NONE }); }, [enabled]);
+  useEffect(() => { connection.current++; if (!enabled) setAnswer({ sessionId: "", state: NONE }); }, [enabled]);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     if (!enabled) return;

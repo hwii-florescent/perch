@@ -83,15 +83,33 @@ it("is settled only once the core has answered, or failed to, and never for an a
   expect(settled).toBe(true);
   await act(async () => tell({ type: "inbound.state", requestId, sessionId: "s1", mode: "accept", held: [] }));
   expect(settled).toBe(true);
-  // A new connection's answer is waited for; the one from before it says nothing of it.
+  // A new connection's answer is waited for; the one from before it says nothing of it, nor does a request of the old
+  // connection that fails (here: times out) after it.
   usePerchStore.setState({ connected: false });
   await act(async () => root.render(createElement(Shown)));
   expect(settled).toBe(true);
   usePerchStore.setState({ connected: true });
   await act(async () => root.render(createElement(Shown)));
   expect(settled).toBe(false);
-  const again = send.mock.calls.flatMap(([message]) => (message.type === "inbound.get" ? [message.requestId] : [])).at(-1);
+  const asks = () => send.mock.calls.flatMap(([message]) => (message.type === "inbound.get" ? [message.requestId] : []));
+  const again = asks().at(-1);
+  expect(again).not.toBe(requestId);
   await act(async () => tell({ type: "inbound.state", requestId: again, sessionId: "s1", mode: "accept", held: [] }));
+  expect(settled).toBe(true);
+  // Disconnected while the first request after a reconnect is out: its timeout, after the next reconnect, settles nothing.
+  usePerchStore.setState({ connected: false });
+  await act(async () => root.render(createElement(Shown)));
+  usePerchStore.setState({ connected: true });
+  await act(async () => root.render(createElement(Shown)));
+  expect(settled).toBe(false);
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  usePerchStore.setState({ connected: false });
+  await act(async () => root.render(createElement(Shown)));
+  usePerchStore.setState({ connected: true });
+  await act(async () => root.render(createElement(Shown)));
+  await act(async () => { vi.advanceTimersByTime(4000); });
+  expect(settled).toBe(false);
+  await act(async () => { vi.advanceTimersByTime(2000); });
   expect(settled).toBe(true);
   // Where the core is never asked, nothing is pending.
   usePerchStore.setState({ serverInfo: { capabilities: [] } as never });
