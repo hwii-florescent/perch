@@ -10,7 +10,7 @@ vi.mock("./agentTerminals", () => ({ onStopNotConfirmed: () => {}, isWatchingAge
 const { usePerchStore } = await import("./store");
 const { useSplitSets } = await import("./splitSets");
 const { useFileTabs } = await import("./fileTabs");
-const { activeWorkspaceSessions, leaveSession } = await import("./store");
+const { activeWorkspaceSessions, deletingSessionIds, leaveSession } = await import("./store");
 const { requestCloseSession, requestStopAgent, useCloseGuard } = await import("./closeGuard");
 const { default: CloseGuard } = await import("./stock-ui/close-guard/main");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -91,7 +91,12 @@ it("closing the former session of a deleted bot leaves its home for the app's ho
   const state = (workspaceProjects: unknown[], hostId = "local") => usePerchStore.setState({
     sessions: [{ ...former, hostId }], sessionId: "former", activeWorkspaceId: "w", settings: { warnCloseAgent: false } as never,
     workspaces: [{ id: "w", projectId: "bots", hostId, path: "/home/.perch/bots/night" }] as never, workspaceProjects: workspaceProjects as never,
-    deleteSession: (...args: unknown[]) => { deleted.push(args); usePerchStore.getState().sessionId === "former" && leaveSession(usePerchStore.getState(), "former"); },
+    // As the store's own: the session is still listed while the move away from it is applied.
+    deleteSession: (...args: unknown[]) => {
+      deleted.push(args);
+      deletingSessionIds.add("former");
+      try { leaveSession(usePerchStore.getState(), "former"); } finally { deletingSessionIds.delete("former"); }
+    },
   } as never);
   state([{ id: "p" }]);
   requestCloseSession("former");
@@ -101,14 +106,21 @@ it("closing the former session of a deleted bot leaves its home for the app's ho
   useFileTabs.setState({ tabs: [{ workspaceId: "w", path: "a.md" }] as never, active: "w\na.md" });
   requestCloseSession("former");
   expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: "w" });
+  expect(useFileTabs.getState().active).toBe("w\na.md");
   useFileTabs.setState({ tabs: [], active: null });
-  // A Project that is listed, another computer's, or a list not yet known is no bot's home.
+  // A snapshot that is ready with no Project listed is known too; a Project that is listed, another computer's, or a list
+  // not yet known is no bot's home.
+  state([]);
+  usePerchStore.setState({ workspaceSnapshotByHost: { local: { state: "ready" } } as never });
+  requestCloseSession("former");
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: null });
+  usePerchStore.setState({ workspaceSnapshotByHost: {} });
   for (const [projects, host] of [[[{ id: "bots" }], "local"], [[{ id: "p" }], "h"], [[], "local"]] as const) {
     state([...projects], host);
     requestCloseSession("former");
     expect(usePerchStore.getState().activeWorkspaceId).toBe("w");
   }
-  expect(deleted).toHaveLength(5);
+  expect(deleted).toHaveLength(6);
 });
 
 it("the guard keeps the sub-sessions by default and closes them on its own button", () => {

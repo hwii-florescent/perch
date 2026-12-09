@@ -1724,9 +1724,11 @@ export function leaveSession(state: PerchState, sessionId: string, hasFiles?: bo
   const workspace = effectiveWorkspace(state);
   const leaving = state.sessions.find((s) => s.id === sessionId);
   const unlisted = !state.workspaceProjects.some((project) => project.id === workspace?.projectId);
-  // A session that is no bot's lead is taken for one in a bot's home only once the projects are known, and on this computer.
+  // A session that is no bot's lead is taken for one in a bot's home only once the projects are known (a ready snapshot,
+  // even an empty one, or any listed), and on this computer.
+  const known = state.workspaceProjects.length > 0 || state.workspaceSnapshotByHost[leaving?.hostId ?? "local"]?.state === "ready";
   const botHome = !(hasFiles ?? filesOpen.in(workspace?.id)) && unlisted
-    && (isBotLead(leaving) || (state.workspaceProjects.length > 0 && !!leaving && (leaving.hostId ?? "local") === "local"));
+    && (isBotLead(leaving) || (known && !!leaving && (leaving.hostId ?? "local") === "local"));
   switchAwayFromActiveSession(siblings, state.activeHostId, botHome ? undefined : workspace?.id);
 }
 
