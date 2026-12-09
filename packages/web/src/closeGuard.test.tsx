@@ -114,13 +114,18 @@ it("closing the former session of a deleted bot leaves its home for the app's ho
   usePerchStore.setState({ workspaceSnapshotByHost: { local: { state: "ready" } } as never });
   requestCloseSession("former");
   expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: null });
+  // Refreshing it does not make it unknown again.
+  state([]);
+  usePerchStore.setState({ workspaceSnapshotByHost: { local: { state: "loading", revision: 3 } } as never });
+  requestCloseSession("former");
+  expect(usePerchStore.getState()).toMatchObject({ sessionId: null, activeWorkspaceId: null });
   usePerchStore.setState({ workspaceSnapshotByHost: {} });
   for (const [projects, host] of [[[{ id: "bots" }], "local"], [[{ id: "p" }], "h"], [[], "local"]] as const) {
     state([...projects], host);
     requestCloseSession("former");
     expect(usePerchStore.getState().activeWorkspaceId).toBe("w");
   }
-  expect(deleted).toHaveLength(6);
+  expect(deleted).toHaveLength(7);
 });
 
 it("the guard keeps the sub-sessions by default and closes them on its own button", () => {
