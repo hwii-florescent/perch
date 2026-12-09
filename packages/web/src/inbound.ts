@@ -124,6 +124,8 @@ export function useInbound(sessionId: string): { state: InboundState; settled: b
       setAnswer({ sessionId, state });
     });
   }, [enabled, sessionId]);
+  // An answer from an earlier connection says nothing of this one: the core is asked again, and until it answers the bot may have started or stopped meanwhile.
+  useEffect(() => { if (!enabled) setAnswer({ sessionId: "", state: NONE }); }, [enabled]);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     if (!enabled) return;

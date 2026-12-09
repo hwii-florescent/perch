@@ -83,6 +83,16 @@ it("is settled only once the core has answered, or failed to, and never for an a
   expect(settled).toBe(true);
   await act(async () => tell({ type: "inbound.state", requestId, sessionId: "s1", mode: "accept", held: [] }));
   expect(settled).toBe(true);
+  // A new connection's answer is waited for; the one from before it says nothing of it.
+  usePerchStore.setState({ connected: false });
+  await act(async () => root.render(createElement(Shown)));
+  expect(settled).toBe(true);
+  usePerchStore.setState({ connected: true });
+  await act(async () => root.render(createElement(Shown)));
+  expect(settled).toBe(false);
+  const again = send.mock.calls.flatMap(([message]) => (message.type === "inbound.get" ? [message.requestId] : [])).at(-1);
+  await act(async () => tell({ type: "inbound.state", requestId: again, sessionId: "s1", mode: "accept", held: [] }));
+  expect(settled).toBe(true);
   // Where the core is never asked, nothing is pending.
   usePerchStore.setState({ serverInfo: { capabilities: [] } as never });
   await act(async () => root.render(createElement(Shown)));
