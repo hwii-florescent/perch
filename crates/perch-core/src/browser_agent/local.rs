@@ -1,5 +1,5 @@
 //! What phase 10D adds for pages an agent reads on this computer: an element's styles (`perch browser style`, capability
-//! [`LOCAL_CAPABILITY`]), and the checks of what a window says of frames. Approved in DECISIONS 2026-12-02.
+//! [`LOCAL_CAPABILITY`]). Approved in DECISIONS 2026-12-02. (What a window says of frames is checked in `check_snapshot`.)
 //!
 //! `style` asks the page script for the computed styles of one element, from a fixed list ([`STYLES`], the one Design
 //! mode keeps in a note). Nothing else of the element comes: no custom property, no attribute, no text. A secret field

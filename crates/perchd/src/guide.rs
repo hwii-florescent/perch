@@ -191,7 +191,7 @@ pub const BROWSER_COMMANDS: &str = "
                           Never headers, cookies or bodies. Read-only.
   perch browser style <ref> [--page <id>] [--json]
                           One element's computed styles from a fixed list (colours, font, size,
-                          layout, visibility), as Design mode reads them. A password, card or
+                          spacing, layout), as Design mode reads them. A password, card or
                           one-time-code field gives its layout only. Read-only; needs a window
                           that knows local pages, and a local page.
   perch browser pdf [--page <id>] [file.pdf] [--json]

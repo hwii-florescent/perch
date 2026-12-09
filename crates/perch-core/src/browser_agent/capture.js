@@ -101,7 +101,12 @@
     push(capture.console, { level, text: clip(message.text, MAX_TEXT), at: at() });
   });
 
+  // The hook runs on local pages only; what another page dispatches under its name is not taken for it.
+  const localPage = (location.protocol === "http:" || location.protocol === "https:") &&
+    (location.hostname === "localhost" || location.hostname.endsWith(".localhost") || location.hostname === "[::1]" ||
+      /^127(\.\d{1,3}){3}$/.test(location.hostname));
   addEventListener("__perch_request", (event) => {
+    if (!localPage) return;
     let row = null;
     try {
       if (typeof event.detail === "string" && event.detail.length <= 4 * MAX_URL) row = JSON.parse(event.detail);

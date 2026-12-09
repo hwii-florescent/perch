@@ -367,8 +367,14 @@ impl Browsers {
                 .bytes()
                 .map(|b| format!("{b:02x}"))
                 .collect();
+            // A popup of a `--fresh` page is fresh too: the store it shares is that page's own, never another `open`'s.
+            let fresh = if perch_core::browser_agent::is_fresh_key(opener) {
+                perch_core::browser_agent::FRESH
+            } else {
+                ""
+            };
             format!(
-                "{workspace}\n\0browser\n{}{hex}",
+                "{workspace}\n\0browser\n{}{fresh}{hex}",
                 perch_core::browser_agent::AGENT_TAB
             )
         } else {

@@ -360,6 +360,12 @@ mod probe {
           const before = [window.fetch, XMLHttpRequest.prototype.open, XMLHttpRequest.prototype.send, console.log];
           new Function('location', HOOK)({ protocol: 'https:', hostname: 'example.test', href: 'https://example.test/' });
           const left = before[0] === window.fetch && before[1] === XMLHttpRequest.prototype.open && before[2] === XMLHttpRequest.prototype.send && before[3] === console.log;
+          // One XMLHttpRequest the page reuses, and a relative address under a <base>: each shown once, at the address it went to.
+          const reuse = new XMLHttpRequest();
+          await new Promise((done) => { reuse.addEventListener('loadend', done, { once: true }); reuse.open('GET', abs('/reuse/a')); reuse.send(); });
+          await new Promise((done) => { reuse.addEventListener('loadend', done, { once: true }); reuse.open('POST', abs('/reuse/b')); reuse.send('x'); });
+          document.head.append(Object.assign(document.createElement('base'), { href: abs('/based/') }));
+          await fetch('rel.json');
           document.body.append(Object.assign(document.createElement('pre'), { id: 'out', textContent: mine + '\n' + native }));
           document.title = 'Requests ' + (mine === native ? 'same' : 'differ') + ' ' + (left ? 'alone' : 'wrapped');
         })();
@@ -1849,6 +1855,10 @@ mod probe {
                                         "text includes the frame's text and not the other origin's",
                                         text.to_string().contains("Frame text") && !text.to_string().contains("another origin"),
                                     );
+                                    let cross = seen["nodes"].as_array().into_iter().flatten()
+                                        .find(|n| n["role"] == json!("iframe") && n["states"].to_string().contains("closed"))
+                                        .cloned()
+                                        .unwrap_or(serde_json::Value::Null);
                                     let call_in = |body: serde_json::Value, from: &serde_json::Value| {
                                         let request = rules::parse_request(&body).unwrap();
                                         let from = rules::Said {
@@ -1863,6 +1873,12 @@ mod probe {
                                     check(
                                         "a click on a button in the frame is real input there (the frame's own handler saw it trusted)",
                                         clicked["ok"] == json!(true) && log["got"] == json!("trusted:/frame-same"),
+                                    );
+                                    let into = act!("click", call_in(json!({ "verb": "click", "ref": cross["ref"] }), &cross));
+                                    println!("browser_webkit: click into the closed frame {into}");
+                                    check(
+                                        "a click on a frame of another origin is only the page's own synthetic event on the frame element: real input never goes into it",
+                                        into["synthetic"] == json!(true),
                                     );
                                     // style: a fixed list; a secret field's layout only.
                                     let (styled, pw) = (node("Styled"), node("Secret"));
@@ -1998,6 +2014,11 @@ mod probe {
                             "an asynchronous and a synchronous XMLHttpRequest are recorded",
                             text.contains("xmlhttprequest PATCH 200") && text.contains("/api/x")
                                 && text.contains("xmlhttprequest GET 404") && text.contains("/missing?y=1"),
+                        );
+                        check(
+                            "a reused XMLHttpRequest gives one row for each send, at its own address, and a relative address resolves under the page's base",
+                            text.matches("/reuse/a").count() == 1 && text.contains("xmlhttprequest POST 200") && text.matches("/reuse/b").count() == 1
+                                && text.contains("/based/rel.json"),
                         );
                         let lower = raw.to_ascii_lowercase();
                         check(

@@ -74,9 +74,11 @@
 
   // Frames (DECISIONS 2026-12-02). A frame whose document this script can read and whose origin is the page's own is part
   // of the page: its elements are listed, read and acted on like any other, with their boxes in the page's viewport.
-  // One it cannot read (another origin, or none) stays a closed box. WebKit gives a script no way into a frame of
-  // another origin, the same site on another port included, without a message handler for that frame, so those are
-  // not read. ponytail: same-origin frames only, at most 3 deep; a frame of the same site on another port is closed.
+  // One it cannot read (another origin, or none) stays a closed box: a script has no way into a frame of another
+  // origin, the same site on another port included. ponytail: same-origin frames only, at most 3 deep. The upgrade is
+  // native: `evaluateJavaScript:inFrame:inContentWorld:` with the `WKFrameInfo` of each frame (the navigation delegate
+  // is given one for every frame that loads), the page script installed in every frame, refs per frame, a frame's
+  // origin checked against the run's grants, and a click's coordinates added up through the frame elements.
   const MAX_FRAME_DEPTH = 3;
   function frameDoc(el) {
     if (el.localName !== "iframe") return null;
@@ -232,7 +234,7 @@
         if (++seen > 50) return;
         const inner = frameDoc(frame);
         const content = inner && (inner.body || inner.documentElement);
-        if (!content || computed(frame).display === "none") continue;
+        if (!content || computed(frame).display === "none" || computed(frame).visibility === "hidden" || !frame.getClientRects().length) continue;
         parts.push("\n[frame " + refOf(frame) + (frame.title ? ": " + clip(frame.title, 80) : "") + "]\n" + shownText(content));
         visit(content);
       }
@@ -678,6 +680,8 @@
       for (let n = hit || node; n && n.nodeType === 1; n = n.parentNode || n.host) {
         const tag = n.localName, type = (n.type || "").toLowerCase();
         if (["select", "option", "audio", "video", "object", "embed"].includes(tag)) return false;
+        // A frame this script cannot read is a closed box: real input never goes into it.
+        if ((tag === "iframe" || tag === "frame") && !frameDoc(n)) return false;
         if (tag === "input" && ["file", "color", "date", "time", "datetime-local", "month", "week"].includes(type)) return false;
         if (tag === "a" && n.hasAttribute("href") && n.target && n.target !== "_self") return false;
         if (tag === "input" && n.hasAttribute("list")) return false;
@@ -735,7 +739,7 @@
     const key = (node, type, name, mods) => node.dispatchEvent(new view.KeyboardEvent(type, Object.assign({ key: name,
       code: codeOf(name), keyCode: keyCodeOf(name), which: keyCodeOf(name), bubbles: true, cancelable: true,
       composed: true }, mods)));
-    const focusable = () => Array.from(document.querySelectorAll(
+    const focusable = (doc) => Array.from(doc.querySelectorAll(
       "a[href],button,input,select,textarea,[tabindex],[contenteditable='true']"))
       .filter((n) => !disabled(n) && n.tabIndex >= 0 && n.getClientRects().length);
     const kept = state.agentFocus && state.agentFocus.deref();
@@ -1010,7 +1014,7 @@
           } else if (plain && (name === "Enter" || name === " ") && ["button", "a", "summary"].includes(node.localName)) {
             node.click(); emulated = "click";
           } else if (plain && name === "Tab") {
-            const all = focusable();
+            const all = focusable(node.ownerDocument);
             const at = all.indexOf(node);
             const next = at < 0 ? all[mods.shiftKey ? all.length - 1 : 0]
               : all[(at + (mods.shiftKey ? all.length - 1 : 1)) % all.length];

@@ -183,7 +183,7 @@
   }
 
   function absolute(text) {
-    try { return apply(hrefOf, new Url(text, location.href), []); } catch (e) { return ""; }
+    try { return apply(hrefOf, new Url(text, document.baseURI || location.href), []).slice(0, 2048); } catch (e) { return ""; }
   }
 
   // `init.method` as `fetch` will read it, when no getter stands in the way; `null` when one does.
@@ -285,8 +285,10 @@
           };
           if (info.sync) finish();
           else {
-            apply(addListener, this, ["abort", () => { info.aborted = true; }]);
-            apply(addListener, this, ["loadend", finish]);
+            // Once each, and in the capture phase, which runs before the page's own listeners on the same request: one that
+            // sends again from its own loadend has not yet reopened it. An XMLHttpRequest the page reuses sends again.
+            apply(addListener, this, ["abort", () => { info.aborted = true; }, { once: true, capture: true }]);
+            apply(addListener, this, ["loadend", finish, { once: true, capture: true }]);
           }
         }
         return result;

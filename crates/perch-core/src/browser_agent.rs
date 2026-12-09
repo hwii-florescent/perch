@@ -2731,6 +2731,8 @@ pub struct Effects {
     pub download_names: Vec<String>,
     /// The ids of pages that opened from this one (a link's new window, `window.open`) during the action: the run's own.
     pub popups: Vec<String>,
+    /// New pages of the page's links beyond the run's limit of pages, closed again.
+    pub popups_closed: u64,
     pub console_errors: u64,
     /// The page was still loading when it was last looked at.
     pub unsettled: bool,
@@ -2762,6 +2764,7 @@ impl Effects {
                 .cloned()
                 .collect(),
             popups: Vec::new(),
+            popups_closed: 0,
             console_errors: more(before.errors, after.errors),
             unsettled: after.ready != "complete",
             lines: None,
@@ -2862,6 +2865,14 @@ impl Effects {
                 if self.popups.len() == 1 { "" } else { "s" }
             ));
         }
+        if self.popups_closed > 0 {
+            out.push(format!(
+                "{} further new page{} closed again: you may have {} pages (perch browser close <page> frees one).",
+                self.popups_closed,
+                if self.popups_closed == 1 { "" } else { "s" },
+                OPEN_MAX
+            ));
+        }
         if self.console_errors > 0 {
             out.push(format!(
                 "{} new console error{}: perch browser console.",
@@ -2906,6 +2917,7 @@ impl Effects {
             "downloads": self.downloads,
             "downloadNames": self.download_names,
             "popups": self.popups.iter().take(EFFECT_NAMES).collect::<Vec<_>>(),
+            "popupsClosed": self.popups_closed,
             "consoleErrors": self.console_errors,
             "settled": !self.unsettled,
         });

@@ -1167,8 +1167,9 @@ only when the person turns on Settings > General > Browser (`browserWebInspector
 reach and whose origin is the page's own (`contentDocument`, depth 3): its rows say whose they are (`frame`), `snapshot`
 and `text` list them, boxes are in the page's viewport, and a click, key or drag finds its element through the frames and
 goes to the page as real input at top-level coordinates; the core drops any row said to be from another origin than the
-page's. A frame of another origin (the same site on another port too) is a closed box: WebKit gives an
-isolated-world script no way into it without a message handler for that frame, which Perch does not add. `style` returns the
+page's. A frame of another origin (the same site on another port too) is a closed box: a script has no way
+into it. Reaching one is native work not done yet: `evaluateJavaScript:inFrame:inContentWorld:` with the `WKFrameInfo` the
+navigation delegate is given for each frame, the page script in every frame, refs and grants per frame. `style` returns the
 fixed list Design mode keeps, and a secret field's layout only (the core checks it again). A popup of a page an agent opened
 (`window.open`, `target=_blank`) is a tab of the agent's own kind in its opener's store: the window reports it with its
 `opener`, the core adds it to the run's pages (so it counts towards `OPEN_MAX`, `--page` reaches it, and the action's
