@@ -1353,6 +1353,8 @@ impl PageView for WryPage {
     fn close(mut self: Box<Self>) {
         self.release_focus();
         super::keys::forget(self.web());
+        // Its late dialog notes go with it: a later view at the same address is another page.
+        super::unseen::take_late(self.web());
         // A released WKWebView leaves its WebContent process (tens of MB) running for the life of the app; the
         // private `_close` ends it within a second (measured). Guarded: without it the view is just released.
         // SAFETY: main thread, live WKWebView; the selector takes no arguments and returns nothing.
