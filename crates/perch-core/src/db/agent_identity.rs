@@ -408,6 +408,35 @@ impl IdentityStore for HistoryDb {
         self.revoke_launch_pid(session_id, pid)
     }
 
+    fn reinstate_launch(
+        &self,
+        session_id: &str,
+        pid: u32,
+        provider: &str,
+        started_ms: u64,
+    ) -> anyhow::Result<bool> {
+        // The incarnation was issued to a process that already ran: a process of the same pid that
+        // started later is another one (pids are reused), however alike it looks. Two seconds is
+        // the slack of `ps`'s whole-second elapsed time.
+        let started = i64::try_from(started_ms).unwrap_or(i64::MAX);
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE agent_identities SET revoked_at = NULL
+             WHERE rowid = (SELECT rowid FROM agent_identities WHERE session_id = ?1
+                            ORDER BY rowid DESC LIMIT 1)
+               AND launch_pid = ?2 AND provider_id = ?3 AND created_at + 2000 >= ?4
+               AND revoked_at IS NOT NULL",
+            params![session_id, pid, provider, started],
+        )?;
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_identities
+                           WHERE session_id = ?1 AND launch_pid = ?2 AND provider_id = ?3
+                             AND created_at + 2000 >= ?4 AND revoked_at IS NULL)",
+            params![session_id, pid, provider, started],
+            |row| row.get(0),
+        )?)
+    }
+
     fn revoke_session(&self, key: &AgentKey) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = now_millis();
@@ -632,5 +661,50 @@ mod tests {
         db.delete_session("a").unwrap();
         assert_eq!(db.authenticate_agent(&issued.token).unwrap(), None);
         assert!(db.agent_report(&issued.incarnation).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_the_newest_incarnation_of_the_process_can_be_reinstated() {
+        let db = db();
+        let (_, launcher) = shell(&db, "tab");
+        let first = db
+            .issue_for_launch(&launcher, "claude", 100)
+            .unwrap()
+            .unwrap();
+        let second = db.issue_for_launch(&launcher, "pi", 200).unwrap().unwrap();
+        db.revoke_launch_pid("tab", 200).unwrap();
+        assert_eq!(db.authenticate_agent(&second.token).unwrap(), None);
+        // Another process, another provider, an older incarnation or another session: refused.
+        assert!(!db.reinstate_launch("tab", 300, "pi", 0).unwrap());
+        assert!(!db.reinstate_launch("tab", 200, "claude", 0).unwrap());
+        assert!(!db.reinstate_launch("tab", 100, "claude", 0).unwrap());
+        assert!(!db.reinstate_launch("elsewhere", 200, "pi", 0).unwrap());
+        // A process of that pid that started after the incarnation was issued is a reused pid.
+        let later = now_millis() as u64 + 60_000;
+        assert!(!db.reinstate_launch("tab", 200, "pi", later).unwrap());
+        assert_eq!(db.authenticate_agent(&first.token).unwrap(), None);
+        assert_eq!(db.authenticate_agent(&second.token).unwrap(), None);
+        // The newest one of that very process lives again; asking twice changes nothing.
+        assert!(db.reinstate_launch("tab", 200, "pi", 0).unwrap());
+        assert!(db.reinstate_launch("tab", 200, "pi", 0).unwrap());
+        assert!(db.authenticate_agent(&second.token).unwrap().is_some());
+        // The clock going backwards does not make an older incarnation the newest: issue order does.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE agent_identities SET created_at = created_at - 3600000 WHERE launch_pid = 200",
+                [],
+            )
+            .unwrap();
+        assert!(!db.reinstate_launch("tab", 100, "claude", 0).unwrap());
+        // A newer launch ends it for good: the older one cannot be brought back over it.
+        let third = db
+            .issue_for_launch(&launcher, "codex", 300)
+            .unwrap()
+            .unwrap();
+        assert!(!db.reinstate_launch("tab", 200, "pi", 0).unwrap());
+        assert_eq!(db.authenticate_agent(&second.token).unwrap(), None);
+        assert!(db.authenticate_agent(&third.token).unwrap().is_some());
     }
 }

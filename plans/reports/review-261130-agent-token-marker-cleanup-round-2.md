@@ -1,0 +1,15 @@
+Request changes. A missing marker no longer revokes a known agent on its own, but the branch still has paths that revoke a live agent or revive a superseded token.
+
+1. **Blocker — `crates/perch-core/src/db/agent_identity.rs:425`: A clock correction can revive a superseded token.** If the clock moves backward between launches A and B, A can sort as the newest row even though B revoked it. If A is still alive and later comes back to the foreground with no marker, reinstatement clears A’s revocation without revoking B. Both tokens can then authorize the same tab. Use issuance order, not wall-clock order, and test with B’s timestamp earlier than A’s.
+
+2. **Important — `crates/perch-core/src/db/agent_identity.rs:427`: PID reuse is still accepted inside the two-second window.** A same-provider replacement that starts one second after the old token was issued passes the recovery guard. For an already-tracked agent, `crates/perch-core/src/shell_integration.rs:147` checks only PID, so a reused PID can keep the old token live without any start-time check. The regression test uses a start time 60 seconds later and misses both cases. The existing macOS process query already exposes a precise start time and avoids spawning a blocking `ps` under the active-runtime lock.
+
+3. **Important — `crates/perch-core/src/shell_integration.rs:149`: A nested shim can revoke the foreground agent without issuing a successor.** If Claude starts a nested `pi` just after cleanup removes `active`, the shim can publish Pi’s marker while Claude remains the foreground owner. Claude’s environment no longer has `PERCH_LAUNCH`, so Pi does not get a new identity. The observer nevertheless drops Claude and revokes its token. This is distinct from the accepted case where a newer identity actually supersedes the old one. Test a different marker PID while the known agent is still foreground.
+
+4. **Important — `crates/perch-core/src/agent_runtime.rs:659`: One failed start-time lookup can prevent recovery indefinitely.** After a core restart with no marker, a transient `ps` failure records the PID as already tried, so subsequent ticks skip the same live agent even after its start time becomes available. The test manually clears `adoption_tried` after the failed lookup, masking this failure. Keep unknown results retryable with bounded backoff, and test recovery without resetting internal state.
+
+5. **Important — `crates/perch-core/src/server/mod.rs:1710`: The startup keepalive can miss live runtimes as they reattach.** Boot recovery runs in the background (`server/mod.rs:856`). If the first keepalive runs before a tab is reattached, that tab is skipped for an hour. A macOS cleanup during that window can delete aged run notes that reattach does not rewrite, even though the core is back up. Refresh those files on successful reattach or after boot recovery completes.
+
+`git diff --check main...HEAD` passed. I checked the installed macOS cleaner: refreshing access time alone protects hook events without changing their ordering. I did not run the Rust tests because they write files.
+
+VERDICT: REQUEST_CHANGES
