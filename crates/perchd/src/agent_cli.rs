@@ -2269,10 +2269,33 @@ fn parse_browser(args: &[String]) -> Result<(Value, Option<String>), String> {
     Ok((body, file))
 }
 
+/// Whether a request uses what only a core with real input takes (a double, right or modifier click, drag, a dialog's
+/// answer, several upload files): a core without it ignores the flags and would click plainly instead.
+fn needs_real_input(body: &Value) -> bool {
+    body["verb"] == "drag"
+        || body["clicks"].as_u64().is_some_and(|clicks| clicks > 1)
+        || body["button"] == "right"
+        || body["modifiers"].is_string()
+        || body["dialog"].is_string()
+        || body["files"].is_array()
+}
+
+/// A core says in its list of pages that it takes real input; one that does not is refused here, with nothing sent.
+fn input_known(status: u16, tabs: &Value) -> Result<(), String> {
+    if status == 200 && tabs["input"] == json!(true) {
+        return Ok(());
+    }
+    Err("this Perch is older than --double, --right, --mod, --dialog, drag and several upload files, so nothing was done: update Perch".into())
+}
+
 /// `perch browser`: the browser pages of the caller's Workspace (`perch guide browser`). The core quotes
 /// everything a page said in its untrusted envelope; this prints it as it came.
 fn browser(args: &[String]) -> Result<(), String> {
     let (body, file) = parse_browser(args)?;
+    if needs_real_input(&body) {
+        let (status, tabs) = ask_status("browser", json!({ "verb": "tabs", "json": true }))?;
+        input_known(status, &tabs)?;
+    }
     let as_json = body["json"] == json!(true);
     let verb = body["verb"].as_str().unwrap_or_default().to_string();
     // The person's notes from Design mode (`/agent/browser/notes`): only the ones they shared or sent.
@@ -3756,6 +3779,27 @@ mod tests {
         let two = ok(&["upload", "--element", "e5", "a.txt", "b.txt"]);
         assert!(two["file"].is_null());
         assert_eq!(two["files"].as_array().map(|files| files.len()), Some(2));
+        // What a core without real input would turn into a plain click is refused before anything is sent.
+        let uses = |args: &[&str]| needs_real_input(&ok(args));
+        assert!(uses(&["click", "e1", "--right"]) && uses(&["click", "e1", "--double"]));
+        assert!(uses(&["click", "e1", "--mod", "Shift"]) && uses(&["drag", "e1", "e2"]));
+        assert!(
+            uses(&["click", "e1", "--dialog", "accept"])
+                && uses(&["upload", "--element", "e1", "a", "b"])
+        );
+        assert!(
+            !uses(&["click", "e1"])
+                && !uses(&["upload", "--element", "e1", "a"])
+                && !uses(&["press", "Enter"])
+        );
+        assert!(input_known(200, &json!({ "pages": [], "input": true })).is_ok());
+        for older in [
+            json!({ "pages": [] }),
+            json!({ "pages": [], "input": false }),
+        ] {
+            assert!(input_known(200, &older).unwrap_err().contains("older"));
+        }
+        assert!(input_known(500, &json!({ "input": true })).is_err());
         let upload = ok(&["upload", "--element", "e5", "fixtures/a.txt"]);
         assert_eq!(upload["element"], "e5");
         let file = upload["file"].as_str().unwrap();
