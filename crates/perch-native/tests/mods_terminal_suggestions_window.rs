@@ -702,11 +702,24 @@ fn main() {
         rig.drawn()
             .contains(&"terminal-suggestions-chip".to_string())
     };
+    night(&mut rig);
+    // The tab is left before the first failure is read, so the retries fall due while another tab is shown.
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "bravo".into(), Some("claude".into()), cx)
+        })
+    });
     for _ in 0..8 {
         night(&mut rig);
         rig.cx.advance_clock(std::time::Duration::from_secs(3));
     }
     assert_eq!(failing.get(), 0, "it asked a bot's session for both");
+    rig.ws(|ws, _, cx| {
+        ws.sidebar().update(cx, |s, cx| {
+            s.open("local".into(), "night".into(), Some("claude".into()), cx)
+        })
+    });
+    night(&mut rig);
     assert!(
         chip(&mut rig),
         "the message that waits is on the chip, with no change told"
