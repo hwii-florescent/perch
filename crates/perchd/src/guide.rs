@@ -189,6 +189,11 @@ pub const BROWSER_COMMANDS: &str = "
                           also show their method and status, as the page's script reported them.
                           --failed keeps those that got no response or a status of 400 and over.
                           Never headers, cookies or bodies. Read-only.
+  perch browser style <ref> [--page <id>] [--json]
+                          One element's computed styles from a fixed list (colours, font, size,
+                          layout, visibility), as Design mode reads them. A password, card or
+                          one-time-code field gives its layout only. Read-only; needs a window
+                          that knows local pages, and a local page.
   perch browser pdf [--page <id>] [file.pdf] [--json]
                           The whole page as a PDF; prints where. Read-only.
   perch browser wait --text <text> | --gone <ref> | --ref <ref> | --url <address or /path> | --load [--page <id>] [--timeout <ms>]
@@ -554,10 +559,18 @@ Browser pages
   - Nothing reads cookies, storage, the clipboard or the value of a password, card or one-time-code
     field ([secret]). Addresses, relative ones in text too, lose their fragment and the values of
     secret query keys; in other words of text, a secret key's value after a ? or # is redacted.
+  - A frame of the page's own origin is part of the page: snapshot and text list what is in it (its
+    rows are marked as the frame's), and a click or a typed key reaches an element in it. The
+    frame's row says open. A frame of another origin, another port of the same site included, is
+    a closed box: its row says closed, nothing in it is read, and nothing reaches it.
+  - A link or script of a page you opened that opens a new window gives you a page of your own: it
+    counts against the 4 pages and the effects name its id (use it with --page). A download your
+    action starts shows its file name in the effects, as the page's server gave it; you cannot read
+    the file or choose where it goes.
   - A command the window did not answer within 10 seconds is unconfirmed and is not sent again.
   - console and network show what the page did since its document started, while the person had
     it open in Perch: the last 500 entries of each (and at most 100 console messages a second);
-    a new document starts empty. Only the main frame's are kept. WebKit gives no method or status
+    a new document starts empty. Only the main frame's are kept (the requests of a frame are not). WebKit gives no method or status
     for a request: network shows them for the document itself (WebKit's own) and, on a local page,
     for the page's own fetch and XMLHttpRequest (what the page's script says it did, so what the
     page claims); an element that could not load shows as failed. Console text is page content like the rest; a logged object is
