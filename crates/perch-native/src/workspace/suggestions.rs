@@ -209,8 +209,10 @@ impl Workspace {
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(wait).await;
                             let _ = this.update(cx, |ws, cx| {
+                                // A session on screen, or shown before (its cards are kept), as on `suggestions.changed`.
                                 if ws.sidebar.read(cx).model().connected
-                                    && ws.tabs.shown().contains(&id)
+                                    && (ws.suggestions.cards.contains_key(&id)
+                                        || ws.tabs.shown().contains(&id))
                                 {
                                     ws.ask_attempt(id, attempt + 1, cx);
                                 }
