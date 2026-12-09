@@ -114,7 +114,7 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
   function restoreUnconfirmed() {
     if (chat.restoreUnconfirmed()) field.current?.focus();
   }
-  const sendable = sendState({ draft: text, attachments: images.length, uploading: chat.uploading, connected, ready: !!snapshot, stopped: chat.inbound.state.stopped === true, checking: chat.inbound.checking === true, controlling, exited, working: !!snapshot?.running, sending: outbox?.phase === "sending", stopping: chat.stopping, whileWorking: chat.whileWorking });
+  const sendable = sendState({ draft: text, attachments: images.length, uploading: chat.uploading, connected, ready: !!snapshot && chat.inbound.state.stopped !== true, stopped: chat.inbound.state.stopped === true, checking: chat.inbound.checking === true, controlling, exited, working: !!snapshot?.running, sending: outbox?.phase === "sending", stopping: chat.stopping, whileWorking: chat.whileWorking });
   // The snapshot is what this view renders; the lifecycle's blocked state (from title evidence) can lag it.
   const waiting = snapshot?.blocked === true;
   const lastTurn = chat.lastTurn;
@@ -193,8 +193,8 @@ export function NativeCliChat({ sessionId, providerId, terminalProviderId = prov
     ...(menu.slashCommands ? [{ id: "slash", label: "Slash commands", detail: text ? "Clear the message to start with /" : "Commands and skills", disabled: text !== "", run: () => { nextCaret.current = 1; chat.edit("/"); setCaret(1); field.current?.focus(); } }] : []),
   ];
   // How the CLI stands, for tests and clones to read off the root: what the toolbar status said before the now line.
-  const state = !connected ? "reconnecting" : exited ? "exited" : !snapshot ? (chat.inbound.state.stopped ? "stopped" : chat.inbound.checking ? "checking" : "connecting") : waiting ? "waiting" : snapshot.running ? "working" : "ready";
-  const now = nowLine({ connected, exited, ready: !!snapshot, stopped: chat.inbound.state.stopped === true, checking: chat.inbound.checking === true, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
+  const state = !connected ? "reconnecting" : exited ? "exited" : chat.inbound.state.stopped ? "stopped" : !snapshot ? (chat.inbound.checking ? "checking" : "connecting") : waiting ? "waiting" : snapshot.running ? "working" : "ready";
+  const now = nowLine({ connected, exited, ready: !!snapshot && chat.inbound.state.stopped !== true, stopped: chat.inbound.state.stopped === true, checking: chat.inbound.checking === true, waiting, asking: !!snapshot?.request, working: !!snapshot?.running, activity: snapshot?.transcript?.working });
   // Pending decisions: the tasks this lead suggested that wait, and the messages other sessions sent that it holds.
   const waitingTasks = chat.suggestions.cards.reduce((sum, card) => sum + card.items.filter((item) => item.state === "pending").length, 0);
   // A bot's lead: its posts that wait for the person are Pending decisions too. All but the held replies are also rows in

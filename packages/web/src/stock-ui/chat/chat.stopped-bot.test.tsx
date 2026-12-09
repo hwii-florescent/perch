@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
-const bot = vi.hoisted(() => ({ stopped: true, settled: true }));
+const bot = vi.hoisted(() => ({ stopped: true, settled: true, snapshot: false }));
 vi.mock("../../agentTerminals", async (original) => ({
   ...await original<typeof import("../../agentTerminals")>(),
   agentInputGeneration: () => undefined,
@@ -13,7 +13,11 @@ vi.mock("../../agentTerminals", async (original) => ({
 }));
 vi.mock("../../nativeUi", async (original) => ({
   ...await original<typeof import("../../nativeUi")>(),
-  subscribeNativeUi: () => () => {},
+  // A transcript the window kept from before the bot was stopped: the bot was working.
+  subscribeNativeUi: (_session: string, _provider: string, listener: (snapshot: unknown) => void) => {
+    if (bot.snapshot) queueMicrotask(() => listener({ messages: [], running: true, blocked: false, revision: 1 }));
+    return () => {};
+  },
   requestNativeUi: () => new Promise(() => {}),
 }));
 vi.mock("../../inbound", async (original) => ({
@@ -25,8 +29,9 @@ import { usePerchStore } from "../../store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-async function shown(stopped: boolean, lead = false, settled = true) {
+async function shown(stopped: boolean, lead = false, settled = true, snapshot = false) {
   bot.stopped = stopped;
+  bot.snapshot = snapshot;
   bot.settled = settled;
   usePerchStore.setState({ connected: true, activeHostId: "local", sessions: [{ id: "s1", title: "", cwd: "/tmp/p", createdAt: 0, status: "idle", hostId: "local", ...(lead ? { botName: "Night" } : {}) }] as never });
   const host = document.createElement("div");
@@ -55,4 +60,13 @@ it("says nothing for a bot's lead until the core has answered whether it is stop
   const chat = await shown(false, true, false);
   expect(chat.now).toBeUndefined();
   expect(chat.state).toBe("checking");
+});
+
+it("says a stopped bot is stopped even over a transcript kept from while it worked", async () => {
+  const chat = await shown(true, true, true, true);
+  expect(chat.now).toMatch(/^This bot is stopped/);
+  expect(chat.state).toBe("stopped");
+  // Without the stop, the same transcript says the bot works.
+  const working = await shown(false, true, true, true);
+  expect([working.now, working.state]).toEqual(["Working", "working"]);
 });
