@@ -6,10 +6,11 @@ Release contract recorded 2026-10-04. Implementation summary refreshed against
 `2e9eb2fc` (2026-12-10, `main`); this documentation refresh does not certify a release candidate.
 
 Releases up to 0.0.5 were built from this repository; 0.0.5 was published on GitHub as a pre-release on 2026-12-01
-(0.0.3 and 0.0.4 are drafts), ad-hoc signed and not notarized. None of them passes the gates below, and whether any counts as
+(0.0.3 and 0.0.4 are drafts without notes), ad-hoc signed and not notarized. No release has demonstrated all the gates below, and whether any counts as
 the public alpha launch is the owner's call, not a result of this file. Built since 0.0.5 and not changing any gate below: bots
-in the sidebar, keyboard navigation in the native screens (waiting for the owner's check), the browser for agents and its
-consent cards, everyday browsing, chat visuals, and the Git view's large comparisons ([ROADMAP](ROADMAP.md) "Built since 0.0.5").
+in the sidebar, keyboard navigation in the native screens (waiting for the owner's check), the browser for agents through its
+phase 10D and its consent cards, everyday browsing, chat visuals, the Git view's large comparisons, the agent identity fix
+(a macOS temp cleanup no longer revokes a live agent's token) and a cheaper script heap check ([ROADMAP](ROADMAP.md) "Built since 0.0.5").
 
 **Goal: the earliest differentiated release, not the earliest release of today's agent-terminal application.** The repository is already public. Here, launch means a publicly promoted, downloadable alpha with a demonstrated product distinction—not merely changing GitHub visibility or publishing a terminal wrapper.
 
@@ -351,8 +352,8 @@ Preserve existing features/data during migration; excluded does not mean delete 
 The repository is public and already contains GPL-3.0-only LICENSE and
 THIRD_PARTY_NOTICES; a tracked root README and public security/privacy guidance
 are still absent at this source refresh (2026-12-10; only `relay/README.md` exists). Published-release status needs a live
-check at release time: 0.0.5 is a GitHub pre-release with release notes, a macOS disk image, Linux packages, and `perch-core`
-and `perchd` binaries with checksums. The existing release workflow builds draft macOS/Linux
+check at release time: 0.0.5 is a GitHub pre-release with release notes, a macOS disk image, Linux packages, `perch-core` binaries with
+checksums and `perchd` binaries. The existing release workflow builds draft macOS/Linux
 installers and Linux daemon artifacts; use it rather than inventing distribution
 infrastructure.
 
@@ -401,7 +402,7 @@ Maintain evidence against the actual candidate commit. Existing tests or earlier
 | Performance | Partial: [measured](evidence/perf-2026-11.md) at `93a7f150`, one gate ticked, no approved exceptions | Reproducible release-build distributions and approved exceptions. |
 | Differentiation | Not tested | Comparison observations and owner go/no-go. |
 | Packaged install | Not verified | Actual installer/clean-environment/upgrade result. |
-| Public docs/license | Not complete | README, limitations/privacy/security guidance. GPL-3.0-only and THIRD_PARTY_NOTICES exist; each release has notes on GitHub. |
+| Public docs/license | Not complete | README, limitations/privacy/security guidance. GPL-3.0-only and THIRD_PARTY_NOTICES exist; 0.0.5 has notes on GitHub. |
 
 Every evidence entry should include date, candidate commit, platform/provider versions, command/scenario, result, retained report location and remaining limitations. Record implementation progress here rather than changing unchecked requirements into ambiguous prose.
 

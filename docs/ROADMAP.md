@@ -65,7 +65,7 @@ Ordered by what unblocks something, not a dependency chain. The remote workspace
 Each line was checked against `git log v0.0.5..main` and the code. These are implementation facts, not acceptance runs.
 
 - **Bots in the sidebar.** A Bots group above Projects (always drawn in the desktop app, with its +); every saved bot has a
-  row, and a stopped one reads Stopped and opens Settings > Bots at that bot; Start, Stop and a new bot are in the sidebar;
+  row, and a stopped one reads Stopped (its row opens Settings > Bots at that bot, and its pending items can still be answered); Start, Stop and a new bot are in the sidebar;
   a bot waiting for its person is one Needs you item; its jobs show under the bot; Bots, Projects and Quickchat fold; closing
   a bot's tab keeps the bot running. New session and Search sessions share one top row.
 - **Keyboard navigation in the native screens** (see item 1 above).
@@ -76,12 +76,15 @@ Each line was checked against `git log v0.0.5..main` and the code. These are imp
   Consent is answered only by the signed Mac app. Phases and decisions: [DECISIONS](DECISIONS.md) 2026-11-30 to 2026-12-02;
   contracts: [ARCHITECTURE-BROWSER-AGENTS](ARCHITECTURE-BROWSER-AGENTS.md).
 - **Everyday browsing in the native app.** Failed loads with Retry, Find, page zoom, popups and downloads; web links open in
-  Perch by default and Cmd-click opens the system browser, in terminals and every screen; profiles with their own logins; a
+  Perch by default and Cmd-click opens the system browser, in terminals and every screen (a phone's browser opens them in the system
+  browser; a terminal program that reports the mouse keeps the plain click); profiles with their own logins; a
   page drawn at a size of its own.
 - **Chat visuals.** `perch show` puts pictures and SVG into the chat; Mermaid diagrams and display math are drawn by
-  perch-core; an agent's HTML page shows as a card and opens beside the chat with no network; `perch-ui` blocks draw natively.
+  perch-core; an agent's HTML page shows as a card and opens beside the chat (in the native app with no network at all; on the web and the phone in
+  a sandboxed frame, DECISIONS 2026-12-01); `perch-ui` blocks draw natively.
 - **The Git view** shows big comparisons in parts, has a clearer Compare menu and shows pictures before and after.
-- **A Project's setup command** runs once in each new worktree.
+- **A Project's setup command** runs once in a new local worktree's own Run terminal when the create form has it ticked (for agents'
+  checkouts only with the Project's switch on; a remote workspace does not run it).
 - **Agent identity fix.** A macOS temp cleanup of an agent's launch marker no longer revokes a live agent's token, a token is
   revived only for the very process it was issued to, and Perch keeps a run's private files from the cleaning.
 - **A cheaper script heap check.** The collection between native frames reads the script heap's size from the allocator's
@@ -100,8 +103,8 @@ Each line was checked against `git log v0.0.5..main` and the code. These are imp
   search; image/PDF/audio/video viewing, archive extraction and downloads.
 - Local desktop Open in Default App / Reveal in Finder.
 - Git/review/commit/push, anchored feedback packets, worktree lifecycle guards.
-- Local attention (By status sidebar view) and bounded Context Bridge (Claude direct send;
-  other providers Copy).
+- Local attention (By status sidebar view) and bounded Context Bridge (direct send to Claude, Codex, Pi and OMP
+  when their prompt is empty, otherwise Copy; [CONTEXT-BRIDGE](CONTEXT-BRIDGE.md)).
 - Browser tabs/drawer and desktop native child webviews; phone/PWA pairing and
   shared CLI input; terminal search, kitty keyboard, OSC 52, imported profiles,
   plan usage, spend estimates and usage alerts.
@@ -278,8 +281,8 @@ marked in [NATIVE-UI-PARITY](NATIVE-UI-PARITY.md)):
 
 Perch builds its own version of Anthropic's Claude Projects and sub-sessions on its own sessions, so Claude, Codex, Pi and OMP
 work together: an ordinary lead session the user picks, children that are ordinary Perch sessions nested under it, a `perch`
-CLI instead of an MCP server, reports that are claims and never proof, limits enforced in the core (4 live children, 8 in
-total, depth 1, 50 messages and 10 automatic wakes per human message). The decisions, the ten questions they settle and the
+CLI instead of an MCP server, reports that are claims and never proof, and limits enforced in the core (a live-children limit,
+depth 1, 50 messages per run, set in Settings > Sub-sessions; the 2026-11-06 plan's total of 8 and wake cap were removed later). The decisions, the ten questions they settle and the
 slices are in the [archive](archive/ROADMAP-2026-11.md); the contracts are in [ARCHITECTURE-AGENTS](ARCHITECTURE-AGENTS.md) and the
 choices not to reverse in [PROJECTS-WORKER-GUIDE](PROJECTS-WORKER-GUIDE.md).
 
@@ -296,7 +299,8 @@ The same feature set as Claude Code Projects, across providers ([DECISIONS](DECI
 3. **Project home:** built as a tab (`stock:project-home`) with the Overview grouped by state. Not built: the reference list on
    it, a search box and a per-thread PR refresh button.
 4. **Branch and PR status per thread:** built (`thread_pr.rs`; the Landing and Ready for review groups use it). No refresh button.
-5. **Limits:** unchanged (4 live and 8 in total per lead); due for a look now that memory and Project home exist.
+5. **Limits:** a live-children limit (4 by default) and 50 messages per run, set in Settings > Sub-sessions; the per-run total and the wake
+   cap were removed (DECISIONS 2026-11-09 and the later change to the live limit only). Due for a look now that memory and Project home exist.
 6. **Cross-session search:** built as `perch search`. Not built: a person's search box on Project home.
 7. **Archive:** not planned. Close deletes, and Perch has no recycle bin ([DECISIONS](DECISIONS.md) 2026-11-10).
 
@@ -344,7 +348,7 @@ app keeps them). The Tauri app is to be removed, then the browser web client ([D
 updates itself: a new version is a new download.
 
 **Before a notarized macOS release** ([plan](../plans/261121-1519-macos-release-readiness/plan.md)): the UX ledger
-and its fixes, the narrow Git view and dropdown toggling, a real cloud remote, a README, and a signed and
+fixes (in progress), a real cloud remote (blocked on a VM), a README, and a signed and
 notarized build installed on a clean account. The releases so far are ad-hoc signed, not notarized (0.0.5, a pre-release on GitHub,
 published 2026-12-01). Not in it: closed-tab history and Reopen, Linux and Windows
 builds of the native client (untried), highlighting in Git review diffs.
@@ -396,7 +400,7 @@ Open from the November 2026 runs:
 - Security ([evidence](evidence/security-gates-2026-11.md)): project-open, Run/external-open,
   Markdown/HTML/SVG, untrusted web content and remote installer gates are open.
 
-Public README/demo and security/privacy/retention/support guidance remain work (release notes exist per version on GitHub; the 0.0.6 draft is
+Public README/demo and security/privacy/retention/support guidance remain work (0.0.5 has release notes on GitHub; the 0.0.6 draft is
 [plans/reports/release-notes-v0.0.6.md](../plans/reports/release-notes-v0.0.6.md)). GPL-3.0-only and THIRD_PARTY_NOTICES already exist; review
 distribution obligations rather than reopening license selection. Resolve the
 npm/pnpm contributor workflow deliberately; do not delete a lockfile here.

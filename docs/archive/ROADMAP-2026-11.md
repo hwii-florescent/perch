@@ -8,6 +8,7 @@ app, Project home); the code, [ARCHITECTURE](../ARCHITECTURE.md), [ARCHITECTURE-
 [NATIVE-UI-PARITY](../NATIVE-UI-PARITY.md) are current, and ROADMAP lists what is open today. `NativeCliChat.tsx` and
 `WorkspaceFiles.tsx` named below no longer exist.
 
+
 ## Next: native UI mode, then Projects and sub-sessions
 
 Owner direction 2026-11-05 ([decision](../DECISIONS.md),
@@ -178,7 +179,7 @@ subagents, that a lead and the user can see, message and stop.
 - **Workstream changes:** one combined changed-files view across a run.
 
 Start: `crates/perch-core/src/native_ui/`, `agent_fleet.rs`,
-`server/agent_history.rs`, `context_bridge.rs`, `NativeCliChat.tsx` (gone).
+`server/agent_history.rs`, `context_bridge.rs`, `packages/web/src/views/NativeCliChat.tsx`.
 
 #### Perch's version of Claude Projects and sub-sessions (decided 2026-11-06)
 
@@ -432,4 +433,3 @@ Later: Claude stream-json mode (queue cards, rewind, streaming); remote runs.
 
 **Probed live first (2026-11-06):** see slice 0 above and the evidence table; nothing
 there changed the plan.
-

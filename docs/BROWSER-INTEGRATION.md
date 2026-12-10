@@ -249,7 +249,7 @@ limitations and rollback implications. Unsupported/unverified stays explicit.
 
 ## Intended implementation footprint
 
-Start with `crates/perch-desktop/src/browser.rs` and its existing callers,
+Start (as of the 2026-11 plan; the native client's equivalent is `crates/perch-native/src/browser/`) with `crates/perch-desktop/src/browser.rs` and its existing callers,
 `packages/web/src/components/WorkspaceBrowser.tsx`, `browserNative.ts`,
 `drawerBrowsers.ts`, and focused tests. Native authorization may require a small
 platform-specific helper. Packaging may touch `Entitlements.plist`, `Info.plist`

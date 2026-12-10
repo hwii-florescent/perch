@@ -57,6 +57,56 @@ for acceptance evidence, not this dated audit as a second backlog.
 Source anchors:
 `terminal`, `daemon client`, `agent runtime`, `lifecycle`, `daemon server`, `daemon protocol`, `daemon stream client`, `filesystem`, `buffers`, `Git`, `review`, `worktree operations`, `workspace adapter`, `hub`, `SSH`, `server`, `native bridges`, `file tabs`, `layout`, `socket`, `terminal setup`, `file UI`.
 
+
+### 2026-10 snapshot
+
+Sources E1–E18 are linked in section 25.
+
+| Product | Evidence / overlap | Interpretation for Perch |
+|---|---|---|
+| Orca | CLI agents, worktrees, daemon restoration, mixed resources, remote/mobile, CLI automation and browser tools. | Closest breadth competitor. Generic surfaces and durability are not unique; avoid parity-led development. |
+| T3 Code | Harness control surface; desktop/web/mobile, background service, multiple providers and review/source-control workflows. | Bring-your-subscription and multi-client agent control are established. Keep the actual CLI interaction rather than create another conversation product. |
+| Emdash | Parallel agents, task/worktree workflow, SSH remote projects, diffs, PR/CI and issue integrations. | Agent + worktree + remote is already a category. Avoid mandatory task objects and integration breadth. |
+| Conductor | Isolated workspace, setup/run context, agents, review/checks and PR workflow. Its docs distinguish worktree isolation from permission isolation. | Learn its complete loop without forcing every shell/file through task → PR → archive. |
+| cmux | Swift/AppKit, Ghostty-based terminals, notifications, programmable surfaces, browser panes, SSH and remote-tmux beta. | Strongest challenge to a lightweight terminal workspace. Native UX and terminal quality are occupied territory. |
+| Herdr | Background-server panes, agent states, SSH attachment, saved machines and remote continuity. | Durability/remote/status are not vacant niches. Perch's graphical resource/review workflow matters more. |
+| Warp | Terminal/agent/editor integration, command-oriented UX, SSH and cloud-agent features; SSH capabilities have documented limits. | Preserve real terminal input instead of adopting another composer or harness. |
+| Zed | Native editor, remote development, terminals and ACP external agents. | Native speed and open agents are insufficient positioning. Let it be a good external editor. |
+| Cursor | Editor agents, isolated worktrees, cloud/background work and review. | Agent/worktree coordination is mainstream. Remain useful without Cursor's editor or harness model. |
+| VS Code | Mature files/terminals/extensions/remote; newer agent sessions, worktrees, remote hosts and browser access, some experimental. | Moving competitive baseline; remote agent access is not uncontested. |
+| GitButler | Parallel branch and agent workflows within a shared working directory. | Do not invent another branch model. Worktrees are useful for separate checkout/runtime state, not mandatory for every agent. |
+| GitKraken | Worktree/agent visibility, approvals, Git graph and review workflows; documented in Desktop 12.4. | Agent visibility/review are increasingly normal Git-client features. |
+| Claude Code | CLI interaction, hooks, session continuity, tools and permissions. | Observe and integrate; do not reproduce its harness. |
+| Codex CLI/app | CLI, shared app-server harness, worktrees and desktop agent workflow. | Useful integration boundary and a competitor. App-server transport stability warnings matter. |
+| OpenCode | CLI with server/OpenAPI/SSE and SDK interfaces. | Prefer supported observations tied to the real session, not screen scraping or a second UI. |
+| Pi / OMP | Extensible terminal harnesses; RPC/SDK/extensions. OMP also owns substantial tool/coordination features. | Agent extensibility belongs primarily inside the agent. Treat their evolving APIs independently. |
+| Superset and similar workspaces | Worktree-backed agents, terminals, review, tasks and automation. | Feature-bundle differentiation will decay quickly. |
+
+**FACT:** Every individual proposed differentiator has substantial overlap elsewhere.
+
+**INTERPRETATION:** The opportunity is the combination of real CLIs, durable execution, optional worktrees, general project resources, remote continuity and low conceptual overhead.
+
+**RECOMMENDATION:** Compare actual end-to-end tasks against cmux, Orca and a user's terminal/editor baseline before claiming the combination is meaningfully better.
+
+### Source-risk follow-up
+
+| Original concern | Current implementation / remaining evidence |
+|---|---|
+| Unreachable daemon treated as dead; silent in-process fallback; attach-time resize | Local runtime now has Alive / Exited / Unknown, fail-closed persistent launch and attach-only recovery preserving size. Retest supported recovery/authority paths against the release candidate. |
+| Unbounded output, retention gaps and ignored history errors | Bounded daemon/client/WS/parser stages and visible gap/storage-failure reporting now exist. Fault/load evidence remains a release gate; history is bounded, not a complete transcript. |
+| Worktree removal under live work/drafts | Preflight now refuses open work, live/unknown daemon state and durable drafts. Disconnected untransmitted edits remain outside a server-only guard. |
+| Session-owned file/layout/focus | Canonical surfaces, mixed splits and per-viewer local restoration now exist; remote presentation and session-free connect remain incomplete. |
+| Hub missing workspace metadata/fs/runtime families | Still a core gap: finish the host-owned managed remote workspace path. |
+| Heuristic status and transcript coupling | Local durable attention labels uncertainty; provider capabilities still differ and Hosted UI remains frozen. Remote attention remains unfinished. |
+| Automatic hibernation weakens process continuity | Idle hibernation is now opt-in via `PERCH_HIBERNATE_AFTER_SECS`; wake is a new launch, not preservation of the old process. |
+
+Provider-launch wrapper, daemon-end and shell-exit are different events.
+Use [ROADMAP](../ROADMAP.md) for actionable remaining work and [PUBLIC-ALPHA](../PUBLIC-ALPHA.md)
+for acceptance evidence, not this dated audit as a second backlog.
+
+Source anchors:
+[terminal](../../crates/perch-core/src/terminal.rs), [daemon client](../../crates/perch-core/src/daemon.rs), [agent runtime](../../crates/perch-core/src/agent_runtime.rs), [lifecycle](../../crates/perch-core/src/agent_fleet.rs), [daemon server](../../crates/perchd/src/server.rs), [daemon protocol](../../crates/perchd/src/proto.rs), [daemon stream client](../../crates/perchd/src/client.rs), [filesystem](../../crates/perch-core/src/filesystem.rs), [buffers](../../crates/perch-core/src/db/file_buffers.rs), [Git](../../crates/perch-core/src/source_control.rs), [review](../../crates/perch-core/src/review.rs), [worktree operations](../../crates/perch-core/src/worktree.rs), [workspace adapter](../../crates/perch-core/src/server/workspace.rs), [hub](../../crates/perch-core/src/hub.rs), [SSH](../../crates/perch-core/src/ssh.rs), [server](../../crates/perch-core/src/server/mod.rs), [native bridges](../../crates/perch-core/src/native_ui/mod.rs), [file tabs](../../packages/web/src/fileTabs.ts), [layout](../../packages/web/src/dockview/DockviewShell.tsx), [socket](../../packages/web/src/ws.ts), [terminal setup](../../packages/web/src/xtermSetup.ts), file UI (`../packages/web/src/components/WorkspaceFiles.tsx`).
+
 ## 7. Target architecture and ownership
 
 ```text

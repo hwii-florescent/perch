@@ -368,7 +368,7 @@ FileService owns confined, bounded access and versioned saves. Durable buffers,
 save intents/receipts and external-change conflicts protect drafts. Never save
 a truncated preview over the original or bypass confinement for a new viewer.
 Context Bridge's bounded copy/explicit delivery rules live in
-[CONTEXT-BRIDGE](CONTEXT-BRIDGE.md); direct send is currently Claude-only.
+[CONTEXT-BRIDGE](CONTEXT-BRIDGE.md); direct send covers Claude, Codex, Pi and OMP when their prompt is empty.
 
 Instructions (`instructions.rs`, `db/instructions.rs`) are private text and reference
 files and folders on a Project or Nest (the stored list is still `folders`; an entry may be a file),

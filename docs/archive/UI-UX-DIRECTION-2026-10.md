@@ -8,6 +8,7 @@ architecture and migration plan (§12, §13) and the research appendices A to C.
 `TabBar.tsx`, `WorkspaceFiles.tsx`, `StatusBar.tsx` and others) have since moved or gone, because the web screens
 became stock screens (`packages/web/src/stock-ui/`) and the native client draws them.
 
+
 ## 1. Evidence, baseline and diagnosis
 
 ### Evidence labels
@@ -43,7 +44,7 @@ and ARCHITECTURE before choosing implementation work.
 | The current status bar shows connection, session state, cwd, branch, and reported context/cost. | It can display session context even while another resource occupies the canvas. Make metadata follow the focused surface. |
 | The current visual baseline uses monochrome tokens, monospace UI chrome and a 36px top row. | Retain neutrality, but use system-sans chrome and more legible row targets. Terminal style remains independent. |
 
-Source anchors: [AGENTS](../../AGENTS.md), [architecture](../ARCHITECTURE.md), [parity inventory](../ORCA-PARITY.md), [App](../../packages/web/src/App.tsx), `Sidebar`, `WorkspaceOverview`, `TabBar`, [fileTabs](../../packages/web/src/fileTabs.ts), [DockviewShell](../../packages/web/src/dockview/DockviewShell.tsx), [WorkspaceTools](../../packages/web/src/components/WorkspaceTools.tsx), `WorkspaceFiles`, [filesystemStore](../../packages/web/src/filesystemStore.ts), [filesystem service](../../crates/perch-core/src/filesystem.rs), [selectors](../../packages/web/src/store/selectors.ts), [Navigator](../../packages/web/src/components/Navigator.tsx), [keybinds](../../packages/web/src/keybinds.ts), [statusDot](../../packages/web/src/statusDot.ts), [xtermSetup](../../packages/web/src/xtermSetup.ts), `StatusBar`, [base tokens](../../packages/web/src/styles/base.css).
+Source anchors: [AGENTS](../../AGENTS.md), [architecture](../ARCHITECTURE.md), [parity inventory](../ORCA-PARITY.md), [App](../../packages/web/src/App.tsx), Sidebar (`../packages/web/src/Sidebar.tsx`), WorkspaceOverview (`../packages/web/src/components/WorkspaceOverview.tsx`), TabBar (`../packages/web/src/components/TabBar.tsx`), [fileTabs](../../packages/web/src/fileTabs.ts), [DockviewShell](../../packages/web/src/dockview/DockviewShell.tsx), [WorkspaceTools](../../packages/web/src/components/WorkspaceTools.tsx), WorkspaceFiles (`../packages/web/src/components/WorkspaceFiles.tsx`), [filesystemStore](../../packages/web/src/filesystemStore.ts), [filesystem service](../../crates/perch-core/src/filesystem.rs), [selectors](../../packages/web/src/store/selectors.ts), [Navigator](../../packages/web/src/components/Navigator.tsx), [keybinds](../../packages/web/src/keybinds.ts), [statusDot](../../packages/web/src/statusDot.ts), [xtermSetup](../../packages/web/src/xtermSetup.ts), StatusBar (`../packages/web/src/StatusBar.tsx`), [base tokens](../../packages/web/src/styles/base.css).
 
 ### Diagnosis
 
