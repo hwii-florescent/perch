@@ -3,7 +3,7 @@
 How a person sets up a bot in Settings > Bots and links it to the services people will message it from. For what a bot is, see
 [DECISIONS](DECISIONS.md) ("Perch bots"). The tab sits between Agents and Mods.
 
-> Status: written from the Settings > Bots source on `nm/bots-merge`. The screen has not yet been checked by hand in a window with
+> Status: written from the Settings > Bots source before the bots work reached `main` (it was on the `nm/bots-merge` branch); the screen is in `main` now (`crates/perch-native/mods/settings/settings-bots/`). The screen has not yet been checked by hand in a window with
 > real accounts; [Trying it beside your real Perch](#trying-it-beside-your-real-perch) is how to do that. Where this page says
 > "check", the app's own wording is the authority.
 
