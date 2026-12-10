@@ -281,8 +281,8 @@ marked in [NATIVE-UI-PARITY](NATIVE-UI-PARITY.md)):
 
 Perch builds its own version of Anthropic's Claude Projects and sub-sessions on its own sessions, so Claude, Codex, Pi and OMP
 work together: an ordinary lead session the user picks, children that are ordinary Perch sessions nested under it, a `perch`
-CLI instead of an MCP server, reports that are claims and never proof, and limits enforced in the core (a live-children limit,
-depth 1, 50 messages per run, set in Settings > Sub-sessions; the 2026-11-06 plan's total of 8 and wake cap were removed later). The decisions, the ten questions they settle and the
+CLI instead of an MCP server, reports that are claims and never proof, and limits enforced in the core (a live-children limit and a per-run message limit, set in Settings > Sub-sessions,
+and depth 1; the 2026-11-06 plan's total of 8 and wake cap were removed later). The decisions, the ten questions they settle and the
 slices are in the [archive](archive/ROADMAP-2026-11.md); the contracts are in [ARCHITECTURE-AGENTS](ARCHITECTURE-AGENTS.md) and the
 choices not to reverse in [PROJECTS-WORKER-GUIDE](PROJECTS-WORKER-GUIDE.md).
 
@@ -299,7 +299,7 @@ The same feature set as Claude Code Projects, across providers ([DECISIONS](DECI
 3. **Project home:** built as a tab (`stock:project-home`) with the Overview grouped by state. Not built: the reference list on
    it, a search box and a per-thread PR refresh button.
 4. **Branch and PR status per thread:** built (`thread_pr.rs`; the Landing and Ready for review groups use it). No refresh button.
-5. **Limits:** a live-children limit (4 by default) and 50 messages per run, set in Settings > Sub-sessions; the per-run total and the wake
+5. **Limits:** a live-children limit (4 by default) and a per-run message limit (50 by default), both set in Settings > Sub-sessions; the per-run total and the wake
    cap were removed (DECISIONS 2026-11-09 and the later change to the live limit only). Due for a look now that memory and Project home exist.
 6. **Cross-session search:** built as `perch search`. Not built: a person's search box on Project home.
 7. **Archive:** not planned. Close deletes, and Perch has no recycle bin ([DECISIONS](DECISIONS.md) 2026-11-10).

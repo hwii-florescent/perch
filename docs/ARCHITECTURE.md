@@ -272,7 +272,7 @@ Terminal-specific contracts:
   CSP, `nosniff`, same-origin CORP, `no-store`). A page (kind `html`: at most 512 KiB of UTF-8 that names no
   script but Perch's libraries, `<script src="perch:chart.js|mermaid.js|katex.js">` (Mermaid's tiny build: no mindmap or
   architecture diagrams, no math in labels), and no stylesheet but `data:`) is
-  served with its own single policy, `visuals::HTML_CSP` (scripts in an opaque-origin sandbox, no network), each
+  served with its own single policy, `visuals::HTML_CSP` (scripts in an opaque-origin sandbox; no network in the native client's view, and on the web and the phone only WebKit's accepted connection-hint exception, DECISIONS 2026-12-01), each
   library inlined once, and a bootstrap before any byte of the page: the same policy as a `<meta>`, the theme's
   colours as CSS variables, and a script that reports the page's height and asks for a pressed web link. It is also
   at `GET visual/<id>`, the address a frame policy can name exactly. Clients show a page as a card; Open shows it

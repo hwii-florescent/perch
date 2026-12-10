@@ -22,7 +22,7 @@ This is an **alpha**. Expect rough edges; please report them in [GitHub Issues](
 
 - Agents can open and read pages in Perch's own browser, click, type, drag and press keys, wait for a result, and read a page's console, failed requests and PDF. An agent can test your local site this way without a separate browser-automation tool.
 - **You stay in charge.** Before an agent uses a page, Perch asks on a card: **Allow**, **Not now** or **Stop**. You can allow all of a Project's local pages until Perch quits; Stop, or the window that gave the Allow losing its connection, ends it sooner. Only the Perch app itself can answer a card, not an agent. Pictures and PDFs of a site that is not on your own computer ask first, per site and per run.
-- Agents' pages open as ordinary tabs, even when nobody is looking at them, and share one **Agent** browser profile that keeps their logins between launches (macOS 14 or later); a page an agent opens fresh starts with none.
+- Agents' pages open as ordinary tabs, even when nobody is looking at them, and share one **Agent** browser profile that keeps their logins between launches (macOS 14 or later); a page an agent opens fresh starts with an empty store, so it keeps no login.
 - **Design mode:** point at things on a page, write a note on each, and send the notes to an agent.
 - Some pages hold a frame from another address, such as `localhost:3000` inside `localhost:5173`. Agents cannot read or act inside such a frame yet.
 
@@ -42,13 +42,13 @@ This is an **alpha**. Expect rough edges; please report them in [GitHub Issues](
 ### Git and worktrees
 
 - The Git view shows a very large comparison in parts instead of failing. Compare explains each choice, and pictures show before and after.
-- A Project can have a **setup command** that Perch runs once in each new local worktree, in its own terminal (for an agent's worktree, only if the Project allows it). Remote workspaces do not run it.
+- A Project can have a **setup command** that Perch runs once in a new local worktree, in its own terminal, when the create form has it ticked (for an agent's worktree, only if the Project allows it). Remote workspaces do not run it.
 
 ### Fixes and speed
 
 - A long-running agent no longer loses its ability to use the `perch` command after macOS cleans up old temporary files.
-- Pressing Tab in a large review is faster, and an idle Perch uses less CPU.
-- Clicking a link in a terminal opens it on a plain click, and a drag still selects text.
+- Large reviews do less housekeeping after each key press (a check that took about 7 ms in a 300-file review now takes under 1 ms), and an idle Perch uses less CPU.
+- Clicking a link in a terminal opens it on a plain click, and a drag still selects text. A program that uses the mouse (vim, tmux) keeps the plain click; Cmd-click opens the link.
 
 ## Downloads
 
@@ -74,8 +74,8 @@ This is an **alpha**. Expect rough edges; please report them in [GitHub Issues](
 - **Linux desktop and remote hosts:** built, but not yet verified on real machines for this release.
 - **Windows:** not supported.
 - **Agents and the browser:** only on the macOS app, and only for the pages and computers you allow. Agents cannot yet read or act inside a frame from another address, and the phone cannot answer an agent's Allow card yet.
-- **Memory:** the app's window can grow past 400 MB in long sessions.
-- **Links:** clickable links printed by programs (OSC 8) become plain text after a terminal redraws.
+- **Memory:** the app's window can grow past 400 MB in long sessions (seen in 0.0.5).
+- **Links:** clickable links printed by programs (OSC 8) become plain text after a terminal repaints, for example when a tab is reattached or reopened.
 
 ---
 

@@ -23,7 +23,8 @@ and [TESTING](TESTING.md) continue to apply.
 2026-12-01 ([DECISIONS](DECISIONS.md), "everyday browsing"; the network and security section of
 [ARCHITECTURE](ARCHITECTURE.md)), and pages with profiles of their own logins followed. The file names and
 `WKWebView` details below are of the Tauri app (`crates/perch-desktop`), which is being removed, so re-read the
-native client (`crates/perch-native/src/browser/`) before starting any phase.
+native client (`crates/perch-native/src/browser/`) before starting any phase. The phases below are the 2026-11 plan as written: only the
+passkey work (phases 1 to 3A) is still open, and the popup, Find, zoom and download slices of phases 3B and 4 are built.
 
 ## Starting point and uncertainties
 
