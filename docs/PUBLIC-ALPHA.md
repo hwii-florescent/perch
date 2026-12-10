@@ -3,7 +3,13 @@
 ## Release intent and status
 
 Release contract recorded 2026-10-04. Implementation summary refreshed against
-`3b8b2b3d` (2026-11-26); this documentation refresh does not certify a release candidate.
+`2e9eb2fc` (2026-12-10, `main`); this documentation refresh does not certify a release candidate.
+
+Releases up to 0.0.5 were built from this repository; 0.0.5 was published on GitHub as a pre-release on 2026-12-01
+(0.0.3 and 0.0.4 are drafts), ad-hoc signed and not notarized. None of them passes the gates below, and whether any counts as
+the public alpha launch is the owner's call, not a result of this file. Built since 0.0.5 and not changing any gate below: bots
+in the sidebar, keyboard navigation in the native screens (waiting for the owner's check), the browser for agents and its
+consent cards, everyday browsing, chat visuals, and the Git view's large comparisons ([ROADMAP](ROADMAP.md) "Built since 0.0.5").
 
 **Goal: the earliest differentiated release, not the earliest release of today's agent-terminal application.** The repository is already public. Here, launch means a publicly promoted, downloadable alpha with a demonstrated product distinction—not merely changing GitHub visibility or publishing a terminal wrapper.
 
@@ -333,14 +339,20 @@ If this fails, revise the workflow or positioning. Do not answer failure by addi
 - Floating terminal or third navigation palette.
 - Exact historical semantic-event recovery while core was stopped, unless a concrete alpha workflow requires it.
 
+Since this list was written the owner has decided or built several of its items, none of them as an alpha gate: the native
+GPUI client with libghostty-vt is the macOS product (DECISIONS 2026-11-21); an embedded browser, agents' use of it and Design mode
+are built (computer use is a proposed plan with no code); Perch sub-sessions, bots and a native Chat view exist; and a native
+mobile app is decided, with nothing built ([ROADMAP](ROADMAP.md)). Read this list as "not required for the alpha", not "not built".
+
 Preserve existing features/data during migration; excluded does not mean delete working code indiscriminately. Optional additions may ship only if they do not delay or weaken the required differentiated workflow.
 
 ## 11. Packaging and public-facing readiness
 
 The repository is public and already contains GPL-3.0-only LICENSE and
 THIRD_PARTY_NOTICES; a tracked root README and public security/privacy guidance
-are still absent at this source refresh. Published-release status needs a live
-check at release time. The existing release workflow builds draft macOS/Linux
+are still absent at this source refresh (2026-12-10; only `relay/README.md` exists). Published-release status needs a live
+check at release time: 0.0.5 is a GitHub pre-release with release notes, a macOS disk image, Linux packages, and `perch-core`
+and `perchd` binaries with checksums. The existing release workflow builds draft macOS/Linux
 installers and Linux daemon artifacts; use it rather than inventing distribution
 infrastructure.
 
@@ -389,7 +401,7 @@ Maintain evidence against the actual candidate commit. Existing tests or earlier
 | Performance | Partial: [measured](evidence/perf-2026-11.md) at `93a7f150`, one gate ticked, no approved exceptions | Reproducible release-build distributions and approved exceptions. |
 | Differentiation | Not tested | Comparison observations and owner go/no-go. |
 | Packaged install | Not verified | Actual installer/clean-environment/upgrade result. |
-| Public docs/license | Not complete | README, license decision, limitations/privacy/security/release notes. |
+| Public docs/license | Not complete | README, limitations/privacy/security guidance. GPL-3.0-only and THIRD_PARTY_NOTICES exist; each release has notes on GitHub. |
 
 Every evidence entry should include date, candidate commit, platform/provider versions, command/scenario, result, retained report location and remaining limitations. Record implementation progress here rather than changing unchecked requirements into ambiguous prose.
 

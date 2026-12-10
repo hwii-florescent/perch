@@ -345,8 +345,8 @@ updates itself: a new version is a new download.
 
 **Before a notarized macOS release** ([plan](../plans/261121-1519-macos-release-readiness/plan.md)): the UX ledger
 and its fixes, the narrow Git view and dropdown toggling, a real cloud remote, a README, and a signed and
-notarized build installed on a clean account. Versions 0.0.1 to 0.0.5 shipped as ad-hoc signed, not notarized, disk images
-(0.0.5 on 2026-12-01, a pre-release on GitHub). Not in it: closed-tab history and Reopen, Linux and Windows
+notarized build installed on a clean account. The releases so far are ad-hoc signed, not notarized (0.0.5, a pre-release on GitHub,
+published 2026-12-01). Not in it: closed-tab history and Reopen, Linux and Windows
 builds of the native client (untried), highlighting in Git review diffs.
 
 - **Decided 2026-11-12:** graphemes cluster from the start (the phone's browser view, on xterm.js, can
