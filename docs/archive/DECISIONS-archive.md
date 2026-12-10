@@ -1,6 +1,6 @@
 # Decisions archive
 
-Entries moved out of [DECISIONS](DECISIONS.md) on 2026-12-10 because a later entry replaced them, the owner
+Entries moved out of [DECISIONS](../DECISIONS.md) on 2026-12-10 because a later entry replaced them, the owner
 withdrew them, or they were proposals the owner never approved. The text of each entry is unchanged; newest first.
 Nothing here is current: where an entry and DECISIONS disagree, DECISIONS wins.
 
