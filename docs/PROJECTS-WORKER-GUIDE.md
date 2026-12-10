@@ -1,6 +1,6 @@
 # Worker guide: rules for Projects, sub-session and native-chat slices
 
-How to build the next slice of [ROADMAP](ROADMAP.md) ("Projects parity", native UI mode)
+How to build the next slice of [ROADMAP](ROADMAP.md) ("Projects parity", native UI mode; the slice record is in the [archive](archive/ROADMAP-2026-11.md))
 without repeating earlier mistakes. What each landed slice does is in the code (module `//!`
 headers) and [ARCHITECTURE](ARCHITECTURE.md); what the real CLIs do is in
 [evidence/cli-probes-2026-11](evidence/cli-probes-2026-11.md). Earlier versions of this file

@@ -1,0 +1,485 @@
+# Architecture: sub-sessions, messages and the family strip
+
+Part of [ARCHITECTURE](ARCHITECTURE.md), which holds ownership, terminal continuity, resources, attention and the network
+and security boundaries. This file holds the contracts of agents that work with other agents through the `perch` CLI:
+sub-sessions, messages, the family strip and its actions, the cheap-model reporter, suggested tasks, inbound control,
+searching and reading sub-sessions, and sender cards. How agents read and act on browser pages is in
+[ARCHITECTURE-BROWSER-AGENTS](ARCHITECTURE-BROWSER-AGENTS.md). The plan behind them is [ROADMAP](ROADMAP.md) ("Perch's
+version of Claude Projects and sub-sessions", archived in [archive/ROADMAP-2026-11.md](archive/ROADMAP-2026-11.md)) and
+[PROJECTS-WORKER-GUIDE](PROJECTS-WORKER-GUIDE.md).
+
+**Sub-sessions** (`sub_sessions.rs` rules, `db/sub_sessions.rs` records, `server/sub_sessions.rs`
+routes `/agent/spawn`, `list`, `stop`). A lead starts children in its own Workspace with `perch spawn`;
+the core, not the agent, decides:
+
+- *Admission before dispatch*, in one transaction that also writes the child's session row
+  (`sessions.parent_session_id`) and its record (`sub_sessions`): not a child itself (depth 1),
+  at most `live` live children (`RunLimits`, below; no per-run total), and the key (`--key`, else one per
+  invocation) names the spawn, so a retry returns the first child and starts nothing. A refusal
+  creates nothing and names the limit and where it is set.
+- *Runs go on without a person's prompt* (owner decision 2026-11-08). Spawn, steer and interrupt need
+  no turn a person opened: any turn of the lead may use them, including one a delivered message
+  started, so the core no longer tracks who opened a turn (the in-memory origin mark and its
+  listeners are gone). What bounds a run is `RunLimits` (`sub_sessions.rs`), every counter **per run**
+  and never reset by a person's message: live sub-sessions 4, messages 50,
+  interrupts per sub-session 3, waiting suggestion cards 10. Automatic lead notifications have no
+  per-run delivery limit (owner decision 2026-11-09). The remaining limits are the
+  person's settings (Settings > Sub-sessions; `Settings.run_limits`, flat optional `max_*` fields on
+  the wire `Settings`/`SettingsPatch`), validated on update (each 1 to its ceiling: 16, 1000,
+  20, 50) and repaired to the defaults if a stored file is out of range. The
+  core holds them in `HistoryDb::limits()`, set at boot and on every settings update, and each
+  admission rule reads them there. A limit reached refuses with the reason (and, for spawn, a 409
+  naming Settings > Sub-sessions); nothing is queued silently. Unchanged: depth 1, a message is
+  information and never approval, holds and refusals, and a person can stop anything.
+- *The child* is launched like any session (same registration, Instructions pin, own token and
+  native bridge) with nobody viewing it, and its first message is the task: the last argument of
+  its command line, so no input lease is taken and nothing is typed into a prompt. Provider flags go
+  before it and parse after it (checked on all four CLIs).
+- *Unknown is not exit.* A launch not confirmed either way is `start_unknown`; a stop not confirmed
+  is `stop_unknown`; both, and `starting`/`stopping`, still count against the limits. Only a
+  perchd-confirmed exit settles a record (`exited`, or `stopped` after a stop). A launch in flight
+  when the core stopped becomes `start_unknown` at boot. A child confirmed never to have started
+  leaves nothing behind.
+- *Stop* is by the lead for its own children only. The record goes `stopping`, the core terminates the
+  process and confirms it is gone (`stop_confirmed`, like session delete), and only then records
+  `stopped`. A person stopping a lead (`terminal.kill`, after the close guard's question when it has
+  children) stops the lead first (`sub_sessions::stop_lead`); with `stopSubSessions` its live children
+  are stopped the same way once the lead's stop is confirmed (its exit does not promote them meanwhile),
+  otherwise they are promoted. If the lead's stop fails, its children keep running as its children.
+- *A confirmed stop closes the child* like a person's Close (`session::close_stopped_child`): its
+  agents and shells end, its runtime records and saved snapshot go (so no restart restores it as
+  `reconnecting`), and `session.deleted` reaches every window, which drops its tabs and sidebar row.
+  Its session row, report, title and sub-session record stay; the record's `stopped` state keeps it
+  out of every session list (`SESSION_VISIBILITY_FILTER`), and `perch list` shows it `exited`. The
+  same applies when `stop_unknown` later settles to `stopped`. An unconfirmed stop changes nothing. On
+  start, a `stopped` child that still has a runtime record or a shell (stopped by an older build) is
+  closed by the same rule; nothing else is touched. A `session.delete` of a lead with
+  `stopSubSessions` (the close guard's "Close all sub-sessions"; archiving its Workspace, removing a
+  project and purging archived sessions always) first stops its live children, each confirmed; if one
+  cannot be shown stopped (a stop not confirmed, a launch still in flight) the delete is refused and the
+  lead and its records are kept. Its closed children are deleted with it. Without it (the default, and an
+  older client) the live children are promoted (`promote_children_of`): their records go, their
+  `parent_session_id` is cleared and they take the lead's place in the chat order, running on as
+  ordinary sessions; a lead whose agent exits on its own promotes them the same way. Children that
+  exited on their own remain as ordinary sessions without a parent. Deleting a child drops its record.
+  **Esc in the chat is not a stop:** it interrupts the lead's own turn (a keystroke into its prompt), and
+  its children keep running; only a terminal kill, a delete and `perch stop` stop them.
+- *`--worktree`*: after the child is recorded, the core makes a new checkout of the lead's repository
+  (checkout and branch named from `--name`, else the task's first line), registers it under the lead's
+  Workspace in the same Project, **hidden** (no sidebar row while it only hosts the sub-session; a person
+  can show it), points the child's record at it and starts the child there. The child's session stays in
+  the lead's Workspace, so it nests under the lead and joins the lead's tabs like any sub-session; its
+  `cwd` is the checkout, which the sidebar marks with the branch. A worktree is not deleted while a
+  session runs in it. Any failure discards the child, which never started.
+- *Placement:* a new sub-session goes right after its lead and the lead's earlier children in the chat
+  order, when it already lists the lead; clients nest it under its lead in the sidebar and the strip
+  anyway, and a person may reorder it only among its lead's sub-sessions.
+- *Reports are claims.* `perch list` returns lifecycle, whether the agent needs a person (Perch's own
+  blocked state, never something the agent said), the dispatch record, and a report: the child's own
+  `perch report` of its latest turn (kept per run, outliving it), else the running summary a cheap model
+  wrote ("Cheap-model reporter", below), else the first 400 characters of its last assistant message,
+  labelled a fallback. None marks anything done.
+- Local only; a lead on a remote host cannot spawn.
+
+**Messages** (`agent_mail.rs` rules, `db/agent_mail.rs` queue, `server/agent_mail.rs` routes `/agent/send`,
+`inbox`, `cancel` and the delivery loop). Written before the code, slice 5; the behaviour below is the
+contract the tests hold it to.
+
+- *Who and what.* The members of a run are a lead and its children; a member may message any other
+  member of its run, never itself, never another run, and only one with a live identity (its
+  incarnation is recorded on the message). A body is at most 64 KiB without control characters; up to
+  2,000 characters it travels whole, a longer one is written to a private file under the run's notes folder
+  (`/tmp/perch-native-<uid>/notes/<run>/`, 0700/0600) and the receiver gets a 300-character preview and the
+  path. Two kinds exist: `message` (an agent's `perch send`) and `note` (Perch's own status line from a
+  child to its lead, below). 50 messages per run (notes do not count), 32 pending per receiver, and a key
+  (`--key`, else one per invocation) per sender: the same key returns the first message and queues nothing.
+  All of it is decided in one transaction before anything is queued; a refusal queues nothing.
+- *Receipts.* `queued` (with the reason it is still waiting), `delivered`, `unconfirmed`, `undelivered`
+  (with a reason). `delivered` only when the receiver's own bridge or hook confirmed it took the text
+  (Claude: the `UserPromptSubmit` event; Pi, OMP, Codex: the bridge's acknowledgement). Bytes written
+  without that proof are `unconfirmed`, never `delivered` and never `undelivered`: unknown is not failure.
+  *Hand-off (owner decision, 2026-11-08).* A `delivered` receipt also says how the text reached the agent,
+  as the optional `handoff` word (`agent_mail::Handoff`, column `agent_mail.handoff`, `CrewLatest.handoff`,
+  `perch send`/`inbox` JSON; absent from an older core): none = it started a turn ("delivered"),
+  `queued_in_agent` = it sits in the CLI's own follow-up queue for after the running turn ("queued in
+  the agent"), `steered` = it joined the running turn: a `steer` row (`perch steer`, derived from the
+  kind), or a message to a busy Claude or Codex (stored on the row).
+  The agent's acknowledgement confirms it took the text, not that the follow-up has started; Perch records
+  the hand-off from the state it re-read under the lock, so a Pi/OMP turn that ended between that read and
+  the extension's own `isIdle()` shows `queued_in_agent` although it started a turn.
+- *Messages reach the receiving agent at once.* A CLI with no follow-up queue (Claude, Codex) gets a
+  message that arrives during a turn as a steer into the running turn (owner decision 2026-11-08,
+  amended), through the paths `perch steer` uses (see "Family strip actions"); `perch steer` itself stays
+  the explicit action. `agent_mail::route(facts)` decides, over: the recorded incarnation
+  is still its live one; its runtime is alive and its native bridge has reported; nothing is blocked and
+  no question or approval is open (that always waits, with the reason); and then
+  1. **idle** (lifecycle Idle or Done, the bridge says no turn runs) → the message **starts a turn**, for
+     a lead too: an idle lead gets each report at once, whatever its other children are doing (owner,
+     2026-11-15; an earlier rule held it until no child worked, so one long child silenced the rest);
+  2. **a turn is running** and the CLI has a follow-up queue (`has_followup_queue`: Pi, OMP) → it goes into
+     that queue (`QueuedInAgent`);
+  3. **a turn is running** and the CLI has none but Perch can steer it (Codex, Claude: `can_steer`) → the
+     message **steers** the running turn (`Steered`, receipt "steered");
+  4. **a turn is running** and the CLI is neither (anything else) → it waits for idle and the receipt's
+     reason says so ("... Perch cannot put a message into a running opencode turn, so it gets this when its
+     turn ends");
+  5. anything else (state unreadable, lifecycle not provably idle) is not idle and waits.
+  In 1 to 3 the input line must also be readable and empty (a person's draft, a dialog or an overlay is
+  not empty). Automatic deliveries to the lead have no per-run count limit.
+  Otherwise nothing is written and the message stays `queued` with the reason. The loop runs the moment
+  something is queued (`mail_notify`), so "at once" is one pass, not a poll. Nothing wakes a sleeping
+  session, relaunches an exited one or restarts a process.
+- *Per provider.* Pi and OMP: the bridge's `prompt`, which the extension turns into
+  `sendUserMessage(text, {deliverAs: "followUp"})` when a turn runs and a plain start when idle
+  (`pi-extension.test.mjs` checks both). Codex: `turn/start` through the bridge when idle; when a turn
+  runs, `enqueue_steer` (`turn/steer` with the turn the bridge saw), the call `perch steer` makes, with no
+  PTY write. Claude: the bridge's prompt plus a paste into a verified empty prompt, idle or not: when a
+  turn runs, Claude's prompt queue feeds the text into it at its next step (the behaviour `perch steer`
+  uses). Its `UserPromptSubmit` hook confirms it took the text; then, off the delivery loop, its transcript
+  is read as for `perch steer` (`crew_actions::wait_absorbed`, up to 25 s) and, if the text is not seen
+  joining the turn, the delivered receipt gains that caveat (`note_delivered_mail`). A message that
+  steers or queues behind a running turn leaves the running turn's change record alone. Every provider
+  goes through one critical section (`dispatch_under_current_lease`, under
+  `agent_operation_lock` and the runtime's authority lock, the one every PTY write and lease change takes):
+  the PTY has heard no input from any client for 2 s, the receiver's state is re-read (idle, or busy with a
+  follow-up queue or a steer, nothing open), its
+  input line is empty (Claude: its real PID and empty prompt, `claude::prepare_input`; the others: nothing
+  typed, no dialog or overlay, `typed::input_ready`), then claim, enqueue the confirmation with the bridge
+  and, for Claude only, paste. Typed into a shell (`terminal` provider) cannot receive messages.
+- *Lease contention (owner decision, 2026-11-07).* **Any open chat or terminal view of a session takes and
+  keeps its input lease while attached** (seen live: a first version that refused to write while a view
+  held it never delivered to a lead someone was watching). So delivery writes **under the holder's current
+  lease**: the same client and generation, nothing taken, released, recorded or flipped (no "Take control"
+  button appears), checked by a unit test. With no holder the core's own client borrows the lease for the
+  one call and gives it back before the lock is released. The extra guard is a quiet window: no input bytes
+  from any client reached that PTY in the last 2 s (the core stamps every client write at the one place
+  input is prepared; a terminal's own reports count; a session never heard from since the core started is
+  *recent*, not quiet, until the core is 2 s old). Any failed check leaves the message `queued` with its
+  reason ("someone is typing in its terminal, or did a moment ago") and the next pass, every 2 s while
+  mail waits, tries again; nothing loops tightly. **Chat composer drafts live in the browser, not the PTY**,
+  so a half-typed chat message is invisible to the core and is not protected: a delivery can open a turn
+  while the person is mid-sentence in the composer (their draft stays in the box and sends as the next
+  message). **Residual risk:** a keystroke typed into the terminal in the same instant between the checks
+  and the paste (the lock covers the 250 ms between paste and Enter, so a later keystroke waits behind it
+  but is not read first). Confirmation is only Claude's `UserPromptSubmit` (or the bridge's own answer);
+  an unconfirmed write is `unconfirmed` and never repeated.
+- *Why a message waits is logged.* A receipt keeps only the latest reason, so the delivery loop also logs
+  (`info`, "queued mail is waiting") each change of a receiver's reason. A Pi or OMP extension that last said
+  "running" looks again every second until the turn is over, so a missed settle event cannot leave an idle
+  prompt reading as working.
+- *Duplicates and restarts.* The claim is one atomic `queued` to `delivering` update before any byte or
+  bridge call, so a message is attempted at most once. A core that stops with a message `delivering` finds
+  it `unconfirmed` at boot and never retries it blindly. Queued messages survive restarts; before any
+  attempt the incarnation is checked again, so a message is never handed to a later launch of the session
+  it was not addressed to (the receiver restarted: `undelivered`, "addressed to its previous run").
+  A delivery failure before the claim leaves the message queued; after it, `unconfirmed`.
+- *Cancel.* The sender may cancel its own message while it is `queued` (`perch cancel <id>`): `undelivered`,
+  "cancelled by sender". Once `delivering` it cannot be taken back. Receivers that end (identity revoked on
+  a confirmed exit, session deleted) turn their queued mail `undelivered`; deleting a lead deletes the
+  run's mail with it (its children become ordinary sessions, like their records).
+- *Envelope and neutralising.* The prompt always begins with Perch's own header naming the sender (name,
+  provider, session, kind); the body follows as a quoted block, every line prefixed, so a leading `/`, `!`
+  or `#` can never be a command or a mode switch (the prompt starts with a `────` rule line, never a
+  character from the sender). The standing disclaimer sentence under the header was dropped (owner,
+  2026-11-15); `parse_envelope` still reads banners written with it. Peer text is data; the guide tells agents the
+  same. A message never answers a dialog and never approves anything: delivery refuses while one is open.
+- *Notes from children.* When a child's turn ends, it becomes blocked, or its exit is confirmed, Perch
+  queues a `note` for its lead: status words, whether it is waiting on a person (Perch's own state), and
+  the first 400 characters of its own `perch report`, else the cheap model's summary (`summary by <model>`),
+  else of its last message (a finished turn is noted even when the child said and reported nothing:
+  "nothing reported"). Each is one line: the child's session name and short id, its status, then what it
+  said (`Editor research (0407a72d) · reported: ...`). The summary is kept before the note is queued, so a slow or
+  absent model only delays a note, never changes what it can say. A
+  newer note from the same child replaces one still queued. Queued notes of a lead go in **one** delivery
+  (a roster headed `──── Sub-session reports (HH:MM UTC) ────`, one line per child, with no disclaimer:
+  owner, 2026-11-15); messages go one per delivery.
+- *Sub-session names.* A spawned or suggested child gets a name: `perch spawn|suggest --name`, else the
+  task's first sentence cut to about 40 characters (`sub_sessions::session_name`). It is written as the
+  session's auto-title (`cli_title`), so the sidebar, tabs, `perch list` and the notes show it and a
+  person's rename (`title_override`) still wins. A suggestion keeps its name until Start.
+- *Effort and what started.* `perch spawn|suggest --effort` (and the Start card's Options) set the
+  reasoning effort at launch from each harness's own list (`sub_sessions::effort_levels`: Claude Code
+  2.1.330 `--effort`, codex-cli 0.166.0 `-c model_reasoning_effort`, Pi 1.5.0 and OMP 19.1.0
+  `--thinking`); a level the harness does not take, or a harness with none, is refused, never dropped,
+  and only a listed level reaches argv. The request is kept (`sub_sessions.effort`, `suggestions.effort`);
+  `perch list` and the family strip show `requested` beside `effective` (the provider's own report;
+  unreported fields stay empty).
+- *`perch report --outcome|--files`* are kept with the report and shown as the agent's claim.
+  *`perch open <path>[:line]|--diff`* is scoped to the agent's Workspace (`server/agent_open.rs`) and
+  broadcast as `open.request` (`open.v1`); the native window opens a preview or review tab without
+  raising the app (the line is carried, the editor cannot take it yet).
+- *The guide* (`perchd/src/guide.rs`) is a core under 120 lines plus `perch guide <topic>`
+  (`commands`, `memory`, `mods`, `showing`). `perch mod dom|status|shot|check|do` are answered only by the
+  Tauri app's page, not by the native window.
+- *No wake cap* (owner decision 2026-11-09). Reports and quiet-child notes keep reaching the lead
+  throughout a run, subject to the existing process and input checks. The legacy
+  `runLimits.wakes` / `maxLeadWakesPerRun` setting and historical delivery counts no longer gate
+  delivery. The wire field is retained for compatibility but no longer emitted, and Settings shows no
+  wake-limit control. Notifications already marked `undelivered` remain so; an update never replays them.
+
+**Family strip and notes folder** (`crew.rs` read model, `server/crew.rs`, `packages/web/src/crew.ts`,
+slice 6). The read model sends, stops and approves nothing. Since 2026-11-21 the chat draws no strip: sub-sessions
+live in the sidebar, nested under their lead with a state dot, as in Terminal mode, and `useNativeChat().family` keeps
+the rows for a clone. The actions (next section) stay the core's, with no button in the chat.
+
+- *Protocol.* `crew.get {sessionId}` answered by `crew.state {rows}` (capability `crew.v1`, local
+  sessions only; the hub does not relay it), and the optional `SessionSummary.parentSessionId` that the
+  sidebar nests by. A session in no run, or a lead with no children, gets no rows.
+- *Rows.* A lead sees each child as a `worker`; a child sees its lead as the `manager` and a sibling as a
+  `peer` only once they exchanged a message or the sibling is waiting on a person. Rows with the newest
+  message come first, the rest in run order. **What a member is doing is four separate records, never one
+  status word:** `lifecycle` (Perch's runtime state; unreadable is `unknown`, never idle) with the child's
+  `dispatch` record, `needsYou` (a pending approval or question from Perch's own blocked state and
+  request, never an agent's claim), the newest message with its delivery `receipt` and reason, and the
+  agent's `report` with its source (`report`, or `summary` with the `model` that wrote it; none when there is neither, and the
+  child's last message is never shown in their place). The strip's headline counts working, waiting on you
+  and reported (a report or a summary).
+- *Branch and pull request* (`thread_pr.rs`, capability `crew.pr.v1`; optional `CrewRow.branch` and `pr`). The
+  branch is read from the member's Workspace (`.git/HEAD`), local sessions only. The pull request is whatever
+  the person's own `gh` login answers for that branch (`gh pr view`, read only, 4 s limit, `https` links only). A
+  request reads the cache only (60 s); a miss starts one background lookup per branch and the strip and
+  overview ask once more after 5 s. Absent `pr` means unknown or none, never "no PR": no `gh`, no login, no remote, a timeout or
+  unreadable output all show nothing. The strip words it as a claim from GitHub, not as Perch verifying the work.
+- *Project overview* (`overview.rs` rules, `server/overview.rs`, `project.overview.get` / `project.overview`, capability
+  `project.overview.v1`, `packages/web/src/projectOverview.ts`). A Project's threads are the sub-sessions of its
+  leads; each comes with the same row the strip shows and sits in one group: Needs you, Working, Ready for
+  review, Landing, Idle, State unknown, Resolved. Groups come from Perch's records only: a pending approval,
+  the lifecycle, the dispatch record and the PR state `gh` reports. A report only suggests review, and a
+  thread whose start, stop or lifecycle is unknown is never Idle or Resolved. Local Projects only. The Project
+  home tab shows it (`stock:project-home`, bound by `components/ProjectHomeTab.tsx`; opened by the command
+  `project.home`, one tab per Project): the screen only draws the core's groups.
+- *Freshness.* The strip asks again when a family member's session updates. Mail receipts change without
+  one, so the mail code calls `notify_session_updated` for both ends when a message is queued, cancelled
+  or settled. No polling.
+- *Sidebar.* A sub-session's row sits under its lead's wherever both are listed together (By project, in
+  compact dots its dot follows its lead's and is set in; By status within one section; Quickchat); in another section it is an ordinary row, so Needs you stays
+  complete. "In one list" stays purely chronological. No panel, tab or drawer. A lead with sub-sessions is a filled
+  row whose chevron folds them (the folded ids are a per-device list, `perch.sidebar.foldedSessions`, and a folded
+  lead shows the most urgent state among the hidden ones); each sub-session is a filled row as wide as any
+  other, its content set in behind an elbow connector drawn from the lead's icon. Every session row's "…" button
+  (hover, focus, or the open row) opens the row menu, where Close is; a saved bot's has Start or Stop and its settings
+  instead.
+- *Bots in the sidebar.* By project has a Bots group above Projects: each bot's session
+  by the bot's name, then its jobs with their Project's name, which are then in no Project's list (`navigation.ts`,
+  native `sidebar/navigation.rs`). The native client also keeps the saved bots (`bots.list`, asked on connect and on
+  `bots.changed`), so there every bot has a row, Stopped or Unknown when it does not run, and a menu with Start or Stop.
+  The group is always drawn there, as its heading and + with no bots and no empty-state text (owner, 2026-12-03); it is drawn
+  where the client has the saved list (`navigation.savedBots`), and from the first frame while that core lists them and has not yet
+  (`navigation.savedBotsPending`), so the Projects header below it does not move when the list arrives. The web and the phone list the bots that have a session,
+  and draw the group only when there are some. A bot's session is in By status and the Needs you count whatever runs in it; the filter for plain terminals does not apply to it. Bots, Projects and Quickchat fold from their
+  headers into the per-device list that also keeps folded projects (`perch.sidebar.collapsedProjects`; native `.sidebar.json`).
+- *Notes folder.* One per run under the private native directory (`/tmp/perch-native-<uid>/notes/<lead
+  session id>/`, 0700), created on first use and removed when the lead is deleted. `perch whoami` and the
+  end of `perch guide` give the path; the guide says what it is for. Nothing in it is ever injected into a
+  prompt, and an agent reading it treats it as a peer's text. (Project memory, above, is the durable
+  counterpart: same pointer, different folder and lifetime.)
+- *Open* goes to that child's chat, where typing needs the input lease like any chat. The phone gets the
+  same strip because it is part of the same chat view.
+
+**Family strip actions** (`crew_actions.rs` rules, `server/crew_actions.rs`, `/agent/steer`, `/agent/interrupt`,
+`crew.act`; slice 7). Each worker row of a lead's strip offers Message (default), Steer, Interrupt and Stop.
+
+- *Who.* A **person** at the lead's chat (desktop or phone) sends `crew.act` (capability `crew.actions.v1`)
+  with the chat's input-lease `generation`, exactly as typing in it needs; without the lease the core
+  refuses and sends nothing. The **lead** may steer and interrupt its own children with `perch steer` and
+  `perch interrupt` (agent token). A child cannot do either to anyone (403), and a lead cannot reach a
+  session that is not its child (404). `perch send` never steers (it starts a turn or
+  queues behind the running one, per "Messages"), and a person's Message is the only queued text with a
+  person as sender.
+- *One engine.* `crew_actions::availability(action, actor, facts)` decides, with the reason shown on the
+  disabled item and in a refusal, and the core decides again under the locks mail delivery uses
+  (`agent_operation_lock`, `dispatch_under_current_lease`) before anything is handed to a provider. The
+  rows of `crew.state` carry the person's `actions` with each reason. The strip asks again while its menu
+  is open, since what can be sent changes with the child's turn without a session update.
+- *Message* (person only): the slice 5 queue with sender `person` (`record_person_mail`): same limits
+  except that it does not count toward the run's message limit and spends no wake;
+  the banner names the person, still opens with Perch's rule line and leaves the person's words unquoted.
+- *Steer* (person or lead): only while a turn runs and never while the child waits on a person's approval
+  or answer (a steer cannot answer or approve anything). A `steer` row in `agent_mail` is claimed as it is
+  sent (never queued): it gives the receipt and the idempotency key, and counts toward a lead's 50
+  messages (a person's does not). Text up to 2,000 characters, control characters refused, never moved to a
+  notes file; a lead's steer is quoted under Perch's header like any peer's. Per provider: Codex
+  `turn/steer` with `expectedTurnId` (the turn the bridge saw), Pi and OMP `deliverAs: "steer"` through the
+  extension, Claude through its own prompt queue: written into a verified empty prompt after 2 s of PTY
+  quiet, confirmed by its `UserPromptSubmit` hook and then by its transcript showing the text absorbed
+  into the running turn (`queue-operation remove` / `absorbed_mid_turn`, probed 2.1.319); not seen joining
+  within 25 s is `not confirmed`.
+- *Interrupt*: the chat's Stop path (`queue_cancel`: Claude's Esc into a verified process, Codex
+  `turn/interrupt`, Pi/OMP abort), confirmed only when the provider answers **and** reports the turn over.
+  A lead's is refused while the child waits on a person and capped per child for the run (3 by default, a
+  setting; `agent_interrupts`, never reset; counted when sent, confirmed or not), refused with the limit
+  and where to change it.
+  A person's may also stop a turn that waits on a prompt (as the chat's Stop does).
+- *Stop*: `stop_child` unchanged: confirmed by perchd, otherwise `Stop not confirmed`.
+- *Receipts, never retried.* `crew.act.result` carries `queued`, `sent` (the provider has it, answer
+  awaited), `confirmed`, `not_confirmed` (it may have taken effect) or `refused` (nothing was done). The
+  same request id again returns the first result and sends nothing twice; a restart leaves a `delivering`
+  steer `unconfirmed`. A lead reads the same words from `perch steer` and `perch interrupt`. Nothing here
+  is ever relaunched or typed into a shell, and a provider with no confirmable mechanism has the action
+  disabled with the reason.
+
+**Cheap-model reporter** (`reporter.rs` rules, `server/reporter.rs`, `db/reporter.rs`; slice 8). A child's
+finished turn is summarised by a small model so the expensive one never writes a report.
+
+- *When.* Once per turn end of a child (never a lead), from the same transition that queues the lead's note,
+  after the transcript has caught up with the hook. No timer and no model call between turns: the live
+  "working" line is `transcript.rs`'s and costs nothing.
+- *Running notes, not history.* The model is shown the child's **previous summary** (at most 400 characters,
+  `session_summaries`) and **only the turn that just ended**: the message that opened it, one line per run of
+  tool calls (`transcript.rs`'s run sentence), the files its landed edits changed (`turn_diffs`), any question
+  it waits on and the last thing it said, at most 12,000 characters in all, never a tool's output or a file's
+  contents. What one summary costs therefore stays flat however long the child runs.
+- *Which model.* One setting per harness, each run through that harness's own CLI in one-shot mode under the
+  user's login, the prompt on stdin, cwd the child's Workspace, 60 s: `claude -p --model <m> --tools ""
+  --no-session-persistence --disable-slash-commands --strict-mcp-config --setting-sources ""` with Perch's own
+  system prompt; `codex exec -m <m> -s read-only --ephemeral --ignore-user-config --ignore-rules --disable
+  shell_tool …`; `pi --print --mode json --model <m> --thinking off --no-session --no-tools --no-extensions
+  --no-skills --no-prompt-templates --no-context-files --no-mcp --offline`; `omp --print --mode json --model <m>
+  --thinking off --no-session --no-tools --no-extensions --no-skills --no-rules --no-context-files --no-lsp
+  --no-title` (the last two read the answer and the usage from the JSON event stream's final assistant
+  message). A child is summarised by its own harness when that harness has a reporter, else by the first that
+  has one, in the order Claude, Codex, Pi, OMP. A harness has one when its CLI is installed and its model is
+  set: defaults are `haiku` (Claude's alias for the current Haiku) and `gpt-6-luna`; **Pi and OMP have no
+  default** (`provider/model`, e.g. an OpenRouter model, empty = none). Settings `reporterEnabled`,
+  `reporterClaudeModel`, `reporterCodexModel`, `reporterPiModel`, `reporterOmpModel` (Settings,
+  Notifications). Nothing runs for a CLI that is not installed, and a signed-out CLI fails like any failed call. (Probed live, Claude Code 2.1.319: a haiku call
+  with these flags is about 540 input tokens; Codex 0.166 gpt-5.6-luna about 1,900 in total, mostly its own
+  prompt.)
+- *Output.* `{status, text}` with status `done`, `blocked`, `needs_you` or `failed`; the object is found in
+  the answer (a code fence or a line of talk is tolerated), a bad status or an empty text is refused, a text
+  over 160 characters (one short sentence) is cut and marked. Refused or failed, or a turn with no events to
+  summarise: nothing is written and the earlier notes stay.
+- *Precedence.* The child's own `perch report` made since the notes were last written (that is, during this
+  turn) wins and is stored as the notes without asking a model; else the model's summary; else nothing
+  (`sub_sessions::choose_report`). A finished turn wakes no lead: the lead is woken only by a child's
+  explicit `perch report` (`server/agent_mail.rs` `note_report`) or by a child going quiet (working with no
+  output past its lead's `--quiet-after`, default 10 minutes; one note per stall, re-armed when it speaks
+  again: `tell_leads_of_quiet_children`), and reads the summary and the `QUIET` marker with `perch list`.
+  The first message asks a child to report when it is done or blocked.
+- *Guards.* One call per child at a time (`reporter_in_flight`; a turn that ends meanwhile keeps the earlier
+  notes), none for a child that is stopping or stopped, none once the run's agents sent 50 messages, none
+  with the setting off, none without a runnable CLI. Never blocks the child. Each call is a `reporter_runs`
+  row, counted in the usage popover's spend estimate as "Perch reporter" (`usage::spend::spend_with`; the
+  CLIs are run without a saved session, so no agent log holds them). Codex gives one total, counted as input.
+- *Not verified:* a summary is the model's reading of a transcript slice, no more than a report is.
+
+**Suggested tasks** (`suggestions.rs` rules, `db/suggestions.rs`, `server/suggestions.rs`, route `/agent/suggest`,
+WebSocket `suggestions.get|state|changed` and `suggestion.act|act.result`, capability `suggestions.v1`; slice 9a).
+A lead puts tasks in front of the person instead of starting them; nothing starts until a person clicks.
+
+- *Records.* One `suggestions` row per task, grouped by `card_id`; the lead's key names the card, so a retry
+  returns it and adds nothing. At most 5 tasks per card and 10 waiting per lead, checked with the insert in one
+  transaction. A task is plain text that cannot begin with `/`, `!` or `#`, because Do it here sends it to the
+  lead as the person's own message. A sub-session cannot suggest (depth 1, as for spawn); local leads only.
+- *`perch spawn` becomes a card* while the setting "Let leads start sub-sessions without asking"
+  (`leadsStartWithoutAsking`, default **off**) is off: the same request is stored as a card of one and the verb
+  says nothing was started. With it on, `perch spawn` is exactly as before (the person-opened-turn rule).
+- *A stopped bot* (`bots::while_stopped`). No view can hold the input of an agent that does not run, so while a bot is
+  confirmed stopped its session takes **Dismiss** here, and `inbound.act` on the bot's posts, without the lease. The bot's
+  lock is held meanwhile, so a Start waits for the answer or the answer is refused; an unknown state is not stopped.
+  Everything that types into the agent or starts one still needs the lease. `inbound.state.stopped` tells the clients.
+- *Person's actions* (`suggestion.act`, under the lead chat's input lease, as typing in it): **Start** takes
+  `pending` to `starting` once (a second click finds it taken), then runs `sub_sessions::start` with the click
+  standing for the person-opened turn: the same depth, limit (4 live), key (`suggestion-<id>`),
+  worktree and launch as `perch spawn`, and a refusal puts the task back to `pending` with the core's reason.
+  A launch that left a record (`start_unknown`) keeps the card following that sub-session; it is never started
+  a second time. **Start all** does the same for every waiting task in order, each refusal named. **Options**
+  are Start with an agent, model or worktree chosen. **Do it here** is sent by the chat to the lead as the
+  person's message through the composer's path, and only then recorded (`handed`); a task that did not reach
+  the lead stays on the card. **Dismiss** answers one task or the card. A Start in flight when the core stops
+  is `started` at boot if its sub-session was recorded, else waits again.
+- *The card* is read from these rows (a card whose tasks are all answered and whose sub-sessions are not live
+  leaves). The chat answers them in its Pending decisions dialog (`DecisionsDialog`, the `stock:terminal-decisions`
+  source, with Do it here), opened from the chip on the composer's edge. It is not in the
+  provider's transcript. Cards go with their lead when it is deleted.
+- *A lead shown as its terminal* has no chat on screen, so `PersistentAgentTerminal` draws
+  `nativeChat/TerminalSuggestions.tsx`: nothing when no task waits, else a small count over the terminal that
+  opens the same `SuggestionCards` (Start, Start all, Dismiss, Options) and acts under the terminal's input
+  lease through the same `suggestion.act`. The count is `waitingCount` in `suggestions.ts`; no domain logic is new.
+  A bot's session counts the bot's waiting posts and held messages too, and opens the Pending decisions dialog.
+- *In the native window* a lead shown as its terminal carries one chip, "Pending decisions (N)" (`stock:terminal-suggestions`,
+  `stock-ui/terminal-suggestions`, one copy per agent terminal on screen, `terminal-suggestions#<tab id>`), right-aligned
+  in one reserved row under the terminal at the bottom of its pane while a task waits, and only in the pane of the lead
+  whose cards they are. The terminal's grid shrinks once when the chip comes and once when it goes. Pressing it opens
+  `stock:terminal-decisions`, a modal screen over the window listing each waiting task with Approve and Cancel, its
+  details, and Approve all / Cancel all; Escape returns the keyboard to the terminal. `workspace/suggestions.rs` asks
+  `suggestions.get` on the window's connection (again on `suggestions.changed`), keeps the open dialog's props current, and
+  puts a click, as `suggestion.act`, on the terminal's own connection, the one holding the input lease (the attach task
+  fills in its generation); a terminal without the lease refuses, and the dialog's buttons are disabled with the reason.
+  A bot's terminal counts and lists the bot's posts and held messages too (`inbound.get`, again on `inbound.changed`);
+  while the bot is stopped its answers go on the window's own connection.
+- *`perch suggestions`, `perch start <id|all>`, `perch dismiss <id>`* (routes `/agent/suggestions`, `/agent/answer`).
+  The list is read-only. The two answers run with the agent's token, so they are **person-only by proof, not by
+  trust**: the core does one only if a client typed that exact line (with or without Claude's and Pi's leading `!`)
+  and Enter into the caller's own terminal in the last 2 minutes (`typed_lines.rs`, fed from
+  `AgentRuntimeAdapter::prepare_input`, the one place a view's keystrokes and pastes reach the PTY; edits and
+  escape sequences are applied or skipped; a line proves one request and is then spent). Perch's own writes, a
+  delivered message and everything an agent runs from its shell never pass there, so an agent cannot make the
+  proof true. The answer is then the same `act` as a click: same limits, key and launch. Without the proof the
+  verb is refused (403) and nothing changes. An id may be shortened to six or more characters naming one waiting
+  task. Not a defence against a process that speaks the WebSocket as a viewer: that is as open for the card's own
+  buttons today.
+
+**Inbound control** (`agent_mail::{InboundMode, gate}`, `sessions.inbound_mode`, `db/agent_mail.rs`, `server/inbound.rs`,
+`inbound.get|state|act|act.result|changed`, capability `inbound.v1`, the chat's Pending decisions dialog, the session row menu; slice
+9d). Each session says what it does with messages other sessions send it: **accept** (default), **hold** for its
+person's approval, or **refuse**. It is the person's setting, in the session's row menu; held messages wait in the chat's Pending decisions dialog
+(Deliver, Discard, Deliver all), counted in its chip.
+
+- *Where it applies.* An agent's `perch send` and `perch steer` to the session. **Never** a person's own text through
+  the family strip (any kind), and not Perch's status notes from a child to its lead (Perch's own words, not an
+  agent's message), and not `perch interrupt` (no text). `agent_mail::gate(mode, kind, from_person)` is the rule.
+- *Hold.* The message is admitted as `held` (a seventh receipt, beside `queued`, `delivering`, `delivered`,
+  `unconfirmed`, `undelivered`): the delivery engine never sees it, it counts against the receiver's 32 waiting, and
+  the sender's receipt says it waits for the receiving person. The sender may still `perch cancel` it. The person's
+  chat shows a card (sender, text, **Deliver**, **Discard**, and all of them at once). Deliver moves it to `queued`
+  and it is delivered like any other message, at once (the hand-off rules of "Messages" apply);
+  Discard makes it `undelivered: discarded by the person using that session`. Both need the chat's input lease
+  (they decide text that would be typed into the session); both are done once, so a second click does nothing.
+- *Refuse.* The message gets a row at once, `undelivered`, reason `refused: that session does not accept messages
+  from other sessions`, so the sender's `perch send` and `perch inbox` say so. It counts toward the run's 50 like
+  any message the agent sent.
+- *Steers.* A steer is only worth anything while the turn it corrects runs, so it is never held: under Hold or
+  Refuse it is refused with words that say which, and nothing is recorded or sent.
+- *Changing the mode* applies it to what already waits in one transaction: Hold holds each agent message still
+  `queued`; Refuse turns each one away; Accept changes nothing already held (the person still decides it). A message
+  already `delivering` or settled is untouched. Setting the mode a session already has moves nothing. Setting a mode
+  is a setting, not a keystroke, so it needs no input lease (the sidebar can do it).
+- *Hidden from the receiving agent.* `perch inbox` lists what was sent to a session without any held, refused or
+  discarded message: what the person holds back or turned away is not for the agent to read. Nothing is hidden
+  from the person or from the sender's own view.
+- *Not changed:* the delivery rules ("Messages"), quoting, the envelope, limits, receipts' retry rules.
+
+**Searching a Project's sessions** (`session_search.rs` rules, `server/session_search.rs`, route `/agent/search`,
+`perch search <text> [--limit N]`; owner decision 2026-11-10). Any agent of a Project, a sub-session included,
+may search the other sessions of that Project: literal, case-insensitive, 3 to 200 characters, newest message
+first, 1 to 10 matches (default 5), a 240-character snippet each. Only user and assistant words are read, from
+the conversation each session's native bridge holds, never a tool's output or a file's contents and never
+another Project's. Sessions on another computer or whose chat is not connected are counted as `unreadable`,
+not silently skipped. The caller's own session is not searched. A hit is another session's claim, labelled
+so, and never an instruction. Unlike `perch read` this is not limited to the caller's own sub-sessions.
+
+**Reading a sub-session** (`child_read.rs` rules, `sub_sessions::read`, route `/agent/read`, `perch read <session>
+[--turns N]`; slice 9c). A lead reads a bounded tail of its own child's conversation, on demand, with no model call:
+the last N turns (default 2, at most 5) from the snapshot the child's native bridge holds, through the same
+`transcript::project` the chat and the reporter use. Per turn: what opened it (a delivered message reads as who
+sent it), one sentence per run of tool calls, the files its landed edits changed with their line counts, the
+last thing the agent said, and a pending question or "still running". **Never** a tool's output or a file's
+contents; at most 8,000 characters in all, dropping the oldest turn first (the newest is kept, and a single turn is
+cut with a marker). Only a lead may ask, and only about a session it started (`parent_session_id` matches);
+another session or a non-existent one is `not one of your sub-sessions`, a sub-session asking is refused, and a
+child whose bridge Perch cannot reach (not connected, or after a core restart) says so instead of guessing. It
+changes nothing and is not counted against any limit. The text is the child's own account of its work: the CLI
+says so and that it is not checked.
+
+**Sender cards** (`agent_mail::parse_envelope`, `native_ui/transcript.rs`, web `SenderCard.tsx`; slice 9b). A
+message Perch delivered reaches the receiver as a banner in an ordinary user row (see "Messages"). When the
+core projects the transcript it reads that row back: a user row whose text is exactly a banner this module
+wrote (header, standing sentence, a closing hint naming the same session, the closing rule, every body line
+quoted) gets `sender` on its `message` block, and the chat draws a card (title "Message from codex “title”",
+time, the text, a link that opens the sending session, the file a long body went to) instead of the row's
+text. Anything that is not exactly that, including an assistant row quoting one, stays plain text. The same
+holds for the person's text through the family strip ("You, from the family strip") and a lead's roster of
+status notes. It is done in Rust once for all four providers because it reads the snapshot's user rows, which
+every bridge produces; nothing about a provider's own transcript format is parsed. Find and the prompt rail
+use the card's title; the banner is still what the agent was shown.

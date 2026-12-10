@@ -16,8 +16,15 @@ agents, files, workspace restoration or remote execution.
 Keep the existing native engine and pane architecture first. This is not a
 promise of Safari/Chrome parity or guaranteed Google sign-in. Product and safety
 contracts in [DECISIONS](DECISIONS.md), [ARCHITECTURE](ARCHITECTURE.md)
-and [TESTING](TESTING.md) continue to apply. Not started as of 2026-11-07; the
-[ROADMAP](ROADMAP.md) does not schedule it.
+and [TESTING](TESTING.md) continue to apply.
+
+**Status 2026-12-10.** The passkey phases (1 to 3A) are not started and not scheduled. The everyday features of phases
+3B and 4 (popups, failed loads with Retry, find, page zoom and downloads) were built in the native client on
+2026-12-01 ([DECISIONS](DECISIONS.md), "everyday browsing"; the network and security section of
+[ARCHITECTURE](ARCHITECTURE.md)), and pages with profiles of their own logins followed. The file names and
+`WKWebView` details below are of the Tauri app (`crates/perch-desktop`), which is being removed, so re-read the
+native client (`crates/perch-native/src/browser/`) before starting any phase. The phases below are the 2026-11 plan as written: only the
+passkey work (phases 1 to 3A) is still open, and the popup, Find, zoom and download slices of phases 3B and 4 are built.
 
 ## Starting point and uncertainties
 
@@ -243,9 +250,9 @@ limitations and rollback implications. Unsupported/unverified stays explicit.
 
 ## Intended implementation footprint
 
-Start with `crates/perch-desktop/src/browser.rs` and its existing callers,
+Start (as of the 2026-11 plan; the native client's equivalent is `crates/perch-native/src/browser/`) with `crates/perch-desktop/src/browser.rs` and its existing callers,
 `packages/web/src/components/WorkspaceBrowser.tsx`, `browserNative.ts`,
-`DrawerBrowser.tsx`, and focused tests. Native authorization may require a small
+`drawerBrowsers.ts`, and focused tests. Native authorization may require a small
 platform-specific helper. Packaging may touch `Entitlements.plist`, `Info.plist`
 and Tauri configuration only after the approval/signing gate.
 

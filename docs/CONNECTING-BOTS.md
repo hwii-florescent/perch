@@ -3,19 +3,20 @@
 How a person sets up a bot in Settings > Bots and links it to the services people will message it from. For what a bot is, see
 [DECISIONS](DECISIONS.md) ("Perch bots"). The tab sits between Agents and Mods.
 
-> Status: written from the Settings > Bots source on `nm/bots-merge`. The screen has not yet been checked by hand in a window with
+> Status: written from the Settings > Bots source before the bots work reached `main` (it was on the `nm/bots-merge` branch); the screen is in `main` now (`crates/perch-native/mods/settings/settings-bots/`). The screen has not yet been checked by hand in a window with
 > real accounts; [Trying it beside your real Perch](#trying-it-beside-your-real-perch) is how to do that. Where this page says
 > "check", the app's own wording is the authority.
 
 ## What you do, in order
 
-1. **Settings > Bots > New bot.** Give it a Name, a Project (its session and its jobs' worktrees live there), an Agent, and optionally a
-   Model, Effort and an Instructions file (relative to the Project, for example `BOT.md`).
+1. **Settings > Bots > New bot.** Give it a Name, an Agent, and optionally a Model and Effort. The **Default Project** is where a job that
+   names none runs (the bot works in every Project; with none set, it asks). Once saved, the bot has a home folder of its own, with
+   `SOUL.md` (who it is; you write it) and `MEMORY.md` (what it remembers) under **Soul and memory** ([DECISIONS](DECISIONS.md) 2026-11-26).
 2. **Approval** decides what happens when the bot starts a job (`perch spawn`):
    *Ask* makes each job a Pending decision for you; *Start* lets it start within the sub-session limits. Start with **Ask**.
 3. **Posting** decides what Perch does with a reply: *Post at once*, or *Hold in an outbox* ("Replies waiting to be posted": Post, Edit or
    Discard each one). Use the outbox for a first test against real accounts.
-4. **Sources:** tick *Use* for each service, fill in its settings, and add **Who can ask** (see below).
+4. **Connectors** (this page also says *source*): tick *Use* for each service, fill in its settings, and add **Who can ask** (see below).
 5. **Save.** Tokens can only be entered after the bot is saved: reopen it with **Edit** and paste each token into its field.
    A token field is write-only: it shows "Set" or "Not set", never the value. **Clear** removes it.
 6. **Start** the bot from the list. It shows Running, Stopped or State unknown. A source's last problem (a refused token, a repository the

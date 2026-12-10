@@ -1,7 +1,7 @@
 # Native UI parity with Orca
 
 **Target changed 2026-11-06:** UI mode now aims at Claude desktop's Code tab
-([decision](DECISIONS.md), ranked gaps in [ROADMAP](ROADMAP.md) step 0,
+([decision](DECISIONS.md), ranked gaps in the [archived roadmap](archive/ROADMAP-2026-11.md) step 0,
 [evidence](evidence/claude-projects-subsessions-2026-11-06.md)). The rows below stay the
 code reference for terminal-backed features; rows marked "structured only" are the
 candidates for the later Claude stream-json mode.
@@ -78,7 +78,7 @@ live e2e, update this file, commit.
    fully; slice 2 only did the send).
 5. Older-history paging for Codex, Pi, OMP and OpenCode (Claude's is done), remote-host attachments, OMP tool
    approvals and plan review, restore open chats after restart, rewind.
-6. Then ROADMAP steps: SubagentStart/Stop hooks (also feeds the task strip and subagent rows),
+6. Then the [archived roadmap](archive/ROADMAP-2026-11.md) steps: SubagentStart/Stop hooks (also feeds the task strip and subagent rows),
    Projects, sub-sessions.
 
 Known flakes, not regressions: OMP and Codex bridges sometimes fail to connect at e2e start
@@ -105,7 +105,7 @@ Known flakes, not regressions: OMP and Codex bridges sometimes fail to connect a
 | Find (with match navigation) and message rail | `NativeChatFindBar.tsx`, `NativeChatMessageRail.tsx` | ✅ basic; the core decides what matches (`agent.ui.find`, looks inside runs) |
 | Font size / appearance settings | `use-native-chat-font-size.ts`, `native-chat-appearance*.ts` | 🟡 per-device Chat text size (Settings > Appearance, `chatFont.ts`); Orca's per-appearance options not ported |
 | Empty state, loading cue, session gate, retained transcript while reconnecting | `NativeChatEmptyState.tsx`, `NativeChatSessionGate.tsx`, `use-native-chat-retained-session.ts` | 🟡 |
-| Inline visuals | HTML visuals at `c65c4996` (`src/shared/native-chat/visuals/`) | 🟡 Perch's own: a fenced `perch-ui` block (callout, stats, table, steps, bars; JSON, text only, invalid shows as code), parsed in `uiBlocks.ts` and drawn by `UiBlocksView.tsx` on the web and natively: the native `Markdown` lifts each block with `uiSegments` (`mods-runtime/react/markdown.mjs`; while a message streams, only once its fence closes). A message's blocks share one budget of 400 elements: a block draws its first items and says how many it leaves out (rows, columns past 20, tiles, steps, bars), and a block that does not fit is left out with the ones after it, with a line saying how many. A message draws at most 20 fences as blocks; a later one shows as code. A table wider than the message keeps each column at least as wide as its longest text, up to about 8 characters, and scrolls sideways inside its block on both clients (the block takes focus, so keys scroll it too) (parity state `chat/perch-ui-phone`, 375 px). Natively a text selection cannot cross a block: the Markdown before and after it are separate engine slots. Two differences from the web: a fence indented by one to three spaces stays code natively (the web lifts it when it is not in a list), and while a message streams a block is drawn natively once its fence closes (the web: once its JSON parses). Taught to agents in `perch guide` ("Showing results"). Terminal view shows the raw block. No HTML visuals |
+| Inline visuals | HTML visuals at `c65c4996` (`src/shared/native-chat/visuals/`) | 🟡 Perch's own: a fenced `perch-ui` block (callout, stats, table, steps, bars; JSON, text only, invalid shows as code), parsed in `uiBlocks.ts` and drawn by `UiBlocksView.tsx` on the web and natively: the native `Markdown` lifts each block with `uiSegments` (`mods-runtime/react/markdown.mjs`; while a message streams, only once its fence closes). A message's blocks share one budget of 400 elements: a block draws its first items and says how many it leaves out (rows, columns past 20, tiles, steps, bars), and a block that does not fit is left out with the ones after it, with a line saying how many. A message draws at most 20 fences as blocks; a later one shows as code. A table wider than the message keeps each column at least as wide as its longest text, up to about 8 characters, and scrolls sideways inside its block on both clients (the block takes focus, so keys scroll it too) (parity state `chat/perch-ui-phone`, 375 px). Natively a text selection cannot cross a block: the Markdown before and after it are separate engine slots. Two differences from the web: a fence indented by one to three spaces stays code natively (the web lifts it when it is not in a list), and while a message streams a block is drawn natively once its fence closes (the web: once its JSON parses). Taught to agents in `perch guide` ("Showing results"). Terminal view shows the raw block. An agent's HTML page is a separate card that opens beside the chat (`perch show`, DECISIONS 2026-12-01; Orca's own HTML visuals are not copied) |
 
 ## Composer
 
@@ -132,5 +132,5 @@ Known flakes, not regressions: OMP and Codex bridges sometimes fail to connect a
 | Toggle shortcut Chat ↔ Terminal | `use-native-chat-toggle-shortcut.ts` | ⬜ |
 | Files dropped onto the pane | `NativeChatPaneFileDropSurface.tsx` | ✅ composer drop |
 | Per-agent Chat/CLI choice (Orca) | Settings → Agents | decided: one global setting |
-| Resume saved conversation in chat/terminal | tab/session history menus | ⬜ (ROADMAP: restore open chats) |
-| Crew / agent messaging panel | `orchestration-crew/*` | ⬜ (ROADMAP step 3) |
+| Resume saved conversation in chat/terminal | tab/session history menus | ⬜ (archived roadmap: restore open chats) |
+| Crew / agent messaging panel | `orchestration-crew/*` | ⬜ (archived roadmap step 3; sub-sessions and the family strip are built, see ARCHITECTURE-AGENTS) |

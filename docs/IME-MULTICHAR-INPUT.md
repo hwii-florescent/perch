@@ -43,7 +43,7 @@ Cursor integrated terminals, Hyper, Tabby. Terminals that read the whole string
 
 `vietnativekey` sends text one key event per character for the bundle id
 `dev.hwii.perch` (also `co.zeit.hyper`, `org.tabby`): see the `char:xterm.js`
-branch in `platforms/macos/RustBridge.swift`. That makes Perch work only with
+branch in `platforms/macos/RustBridge.swift` of that repository (not this one). That makes Perch work only with
 that IME build and costs ~8 ms per restored letter.
 
 ## The fix in Perch
