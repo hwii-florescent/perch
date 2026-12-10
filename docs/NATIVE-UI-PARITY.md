@@ -1,7 +1,7 @@
 # Native UI parity with Orca
 
 **Target changed 2026-11-06:** UI mode now aims at Claude desktop's Code tab
-([decision](DECISIONS.md), ranked gaps in [ROADMAP](ROADMAP.md) step 0,
+([decision](DECISIONS.md), ranked gaps in the [archived roadmap](archive/ROADMAP-2026-11.md) step 0,
 [evidence](evidence/claude-projects-subsessions-2026-11-06.md)). The rows below stay the
 code reference for terminal-backed features; rows marked "structured only" are the
 candidates for the later Claude stream-json mode.
@@ -78,7 +78,7 @@ live e2e, update this file, commit.
    fully; slice 2 only did the send).
 5. Older-history paging for Codex, Pi, OMP and OpenCode (Claude's is done), remote-host attachments, OMP tool
    approvals and plan review, restore open chats after restart, rewind.
-6. Then ROADMAP steps: SubagentStart/Stop hooks (also feeds the task strip and subagent rows),
+6. Then the [archived roadmap](archive/ROADMAP-2026-11.md) steps: SubagentStart/Stop hooks (also feeds the task strip and subagent rows),
    Projects, sub-sessions.
 
 Known flakes, not regressions: OMP and Codex bridges sometimes fail to connect at e2e start
@@ -132,5 +132,5 @@ Known flakes, not regressions: OMP and Codex bridges sometimes fail to connect a
 | Toggle shortcut Chat ↔ Terminal | `use-native-chat-toggle-shortcut.ts` | ⬜ |
 | Files dropped onto the pane | `NativeChatPaneFileDropSurface.tsx` | ✅ composer drop |
 | Per-agent Chat/CLI choice (Orca) | Settings → Agents | decided: one global setting |
-| Resume saved conversation in chat/terminal | tab/session history menus | ⬜ (ROADMAP: restore open chats) |
-| Crew / agent messaging panel | `orchestration-crew/*` | ⬜ (ROADMAP step 3) |
+| Resume saved conversation in chat/terminal | tab/session history menus | ⬜ (archived roadmap: restore open chats) |
+| Crew / agent messaging panel | `orchestration-crew/*` | ⬜ (archived roadmap step 3; sub-sessions and the family strip are built, see ARCHITECTURE-AGENTS) |
