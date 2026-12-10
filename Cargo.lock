@@ -3345,7 +3345,7 @@ dependencies = [
 
 [[package]]
 name = "ghostty-sys"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "bindgen",
 ]
@@ -7176,7 +7176,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "perch-core"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -7222,7 +7222,7 @@ dependencies = [
 
 [[package]]
 name = "perch-desktop"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7246,7 +7246,7 @@ dependencies = [
 
 [[package]]
 name = "perch-native"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7282,7 +7282,7 @@ dependencies = [
 
 [[package]]
 name = "perchd"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "base64 0.22.1",
  "ghostty-sys",
