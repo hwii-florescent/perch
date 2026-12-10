@@ -390,7 +390,7 @@ assertions match with `contains`, not equality.
 ```sh
 cargo test -p perch-native            # everything below
 cargo test -p perch-native --lib      # state reduction, actions, frames, launch correlation and reconnect against a stand-in core, hand-off URL; tab and split model, key resolution, command palette filtering, terminal settings
-cargo test -p perch-native --test mods_sidebar_window    # the stock sidebar in a headless GPUI window (project and By status views, nested rows, bots); no window opens
+cargo test -p perch-native --test mods_sidebar_window    # the stock sidebar in a headless GPUI window (project and By status views, nested rows); no window opens
 cargo test -p perch-native --test workspace_render  # the window drawn offscreen: tabs, a split with different content in each pane, the palette, attention on a tab, keys.json and chosen keys
 cargo test -p perch-native --test workspace_shell   # the window shell: backdrop, rounded cards, 44 px heads, toggles, the drawer and its tabs, column handles; PERCH_NATIVE_SHOT_DIR=dir saves the four states as PNGs (compare with `PARITY_SCREENS=window npm run parity:web` in e2e, which is not in the default list)
 cargo test -p perch-native --test mods_chrome_screens_window  # the stock screens in the real window, offscreen; Settings: Cmd+, opens the web's page, a Keyboard binding changed there changes what the window does for that key, Escape clears the search, then closes; Storage: Scan, a locked item has no tick box, Delete asks first and the clean sends ids only
